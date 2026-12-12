@@ -205,3 +205,80 @@ fn an_untouched_pr_whose_file_the_baseline_still_renders_the_same_is_not_rewritt
     );
     assert!(!out.contains("Refreshed"), "{out}");
 }
+
+/// The definition of a bundle PR: a synced `LICENSE` and a security policy.
+fn bundle(license_text: &str) -> DefinitionDir {
+    license(license_text).file("layers/base/synced/SECURITY.md", "Report privately.\n")
+}
+
+#[test]
+fn the_untouched_bundle_pr_is_refreshed_too() {
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("fresh"));
+    bundle("Apache License\n").check(&mut org, &[]);
+
+    let out = bundle("Apache License 2.0\n").check(&mut org, &[]);
+
+    let [pr] = org.pull_requests("fresh")[..] else {
+        panic!("{out}")
+    };
+    let files = org.pull_request_files("fresh", pr.number);
+    assert_eq!(
+        files,
+        [
+            ("LICENSE".into(), "Apache License 2.0\n".into()),
+            ("SECURITY.md".into(), "Report privately.\n".into()),
+        ]
+        .into()
+    );
+    let [_, refresh] = &commits(&org, 1)[..] else {
+        panic!("{out}")
+    };
+    assert!(refresh.is_the_checks(), "{}", refresh.message);
+    assert!(
+        out.contains(
+            "Refreshed #1: bundle PR \"Adopt the baseline\", updating 1 file:\n\
+             - file:LICENSE (missing)\n\n"
+        ),
+        "{out}"
+    );
+    assert_eq!(summary_row(&out, "fresh"), Some(row(2, 0, 2)), "{out}");
+}
+
+#[test]
+fn a_bundle_pr_whose_commit_someone_amended_is_left_as_is() {
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("fresh"));
+    bundle("Apache License\n").check(&mut org, &[]);
+    org.amend("fresh", "baseline/adopt", &[("SECURITY.md", "Mail us.\n")]);
+    let before = org.clone();
+
+    let out = bundle("Apache License 2.0\n").check(&mut org, &[]);
+
+    assert_eq!(org, before, "{out}");
+    assert!(
+        out.contains(
+            "Already reported in #1:\n\
+             - file:LICENSE (missing)\n\
+             - file:SECURITY.md (missing)\n\n## Summary"
+        ),
+        "{out}"
+    );
+    assert_eq!(summary_row(&out, "fresh"), Some(row(2, 0, 2)), "{out}");
+}
+
+#[test]
+fn the_bundle_pr_stays_as_is_while_drift_it_lacks_waits_for_it() {
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("fresh"));
+    license("Apache License\n").check(&mut org, &[]);
+    let before = org.clone();
+
+    let out = bundle("Apache License 2.0\n").check(&mut org, &[]);
+
+    assert_eq!(org, before, "{out}");
+    assert!(
+        out.contains(
+            "Waits for #1 to be merged or closed:\n\
+             - file:SECURITY.md (missing)\n\n## Summary"
+        ),
+        "{out}"
+    );
+}
