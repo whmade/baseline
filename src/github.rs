@@ -1,6 +1,7 @@
 //! The GitHub port: the only interface to GitHub.
 
 pub mod fake;
+pub mod rest;
 
 use std::collections::BTreeMap;
 use std::fmt;

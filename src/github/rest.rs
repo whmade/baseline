@@ -1,0 +1,246 @@
+//! The GitHub port on GitHub's REST API, acting as whoever the token belongs to.
+
+use std::time::Duration;
+
+use anyhow::{Context, bail};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use ureq::http::{self, Method};
+
+use super::{
+    CheckRun, Commit, CommitStatus, GitHub, Issue, NewPullRequest, PullRequest, PullRequestCommit,
+    Repo, Ruleset, Setting, SettingValue, StackedPullRequest, Visibility,
+};
+
+#[cfg(test)]
+mod tests;
+
+const API: &str = "https://api.github.com";
+const JSON: &str = "application/vnd.github+json";
+
+/// The org `owner` on github.com.
+pub struct RestOrg {
+    owner: String,
+    transport: Box<dyn Transport>,
+}
+
+/// GitHub's answer to one request, whatever its status.
+struct Response {
+    status: u16,
+    body: String,
+}
+
+/// Carries requests to GitHub; tests replay recorded answers instead.
+trait Transport {
+    /// Sends `method path` (such as `GET /orgs/whmade`) with `body` as JSON.
+    fn send(
+        &self,
+        method: &Method,
+        path: &str,
+        accept: &str,
+        body: Option<&Value>,
+    ) -> anyhow::Result<Response>;
+}
+
+impl RestOrg {
+    /// The org `owner`, as the holder of `token` sees it.
+    pub fn new(owner: &str, token: String) -> Self {
+        Self::with_transport(owner, Box::new(Ureq::new(token)))
+    }
+
+    fn with_transport(owner: &str, transport: Box<dyn Transport>) -> Self {
+        Self {
+            owner: owner.to_string(),
+            transport,
+        }
+    }
+
+    /// GitHub's answer to `method path`, read with `read`; an error names the request.
+    fn request<T>(
+        &self,
+        method: Method,
+        path: &str,
+        accept: &str,
+        body: Option<&Value>,
+        read: impl FnOnce(Response) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
+        self.transport
+            .send(&method, path, accept, body)
+            .and_then(read)
+            .with_context(|| format!("{method} {path}"))
+    }
+
+    fn get_list<T: DeserializeOwned>(&self, path: &str) -> anyhow::Result<Vec<T>> {
+        json(&self.request(Method::GET, path, JSON, None, success)?)
+    }
+}
+
+/// `response` if GitHub answered with success, else the error.
+fn success(response: Response) -> anyhow::Result<Response> {
+    if (200..300).contains(&response.status) {
+        return Ok(response);
+    }
+    bail!(
+        "GitHub answered {}: {}",
+        response.status,
+        message(&response)
+    )
+}
+
+/// The `message` of GitHub's answer, else its whole body.
+fn message(response: &Response) -> String {
+    let body: Option<Value> = serde_json::from_str(&response.body).ok();
+    let message = body.as_ref().and_then(|body| body["message"].as_str());
+    message.unwrap_or(&response.body).to_string()
+}
+
+fn json<T: DeserializeOwned>(response: &Response) -> anyhow::Result<T> {
+    serde_json::from_str(&response.body).context("reading GitHub's answer")
+}
+
+#[derive(Deserialize)]
+struct RepoJson {
+    name: String,
+    private: bool,
+    archived: bool,
+    default_branch: String,
+}
+
+impl GitHub for RestOrg {
+    fn list_repos(&self) -> anyhow::Result<Vec<Repo>> {
+        let path = format!("/orgs/{}/repos?per_page=100", self.owner);
+        let repos: Vec<RepoJson> = self.get_list(&path)?;
+        let repos = repos.into_iter().map(|repo| Repo {
+            owner: self.owner.clone(),
+            name: repo.name,
+            visibility: match repo.private {
+                true => Visibility::Private,
+                false => Visibility::Public,
+            },
+            archived: repo.archived,
+            default_branch: repo.default_branch,
+        });
+        Ok(repos.collect())
+    }
+
+    fn read_file(&self, _: &Repo, _: &str) -> anyhow::Result<Option<String>> {
+        bail!("the REST port can't read files yet")
+    }
+
+    fn latest_release(&self, _: &str) -> anyhow::Result<Option<String>> {
+        bail!("the REST port can't read releases yet")
+    }
+
+    fn read_setting(&self, _: &Repo, _: Setting) -> anyhow::Result<Option<SettingValue>> {
+        bail!("the REST port can't read settings yet")
+    }
+
+    fn read_rulesets(&self, _: &Repo) -> anyhow::Result<Vec<Ruleset>> {
+        bail!("the REST port can't read rulesets yet")
+    }
+
+    fn list_open_pull_requests(&self, _: &Repo) -> anyhow::Result<Vec<PullRequest>> {
+        bail!("the REST port can't list PRs yet")
+    }
+
+    fn list_open_issues(&self, _: &Repo) -> anyhow::Result<Vec<Issue>> {
+        bail!("the REST port can't list issues yet")
+    }
+
+    fn list_pull_request_commits(
+        &self,
+        _: &Repo,
+        _: u64,
+    ) -> anyhow::Result<Vec<PullRequestCommit>> {
+        bail!("the REST port can't list a PR's commits yet")
+    }
+
+    fn list_check_runs(&self, _: &Repo, _: &str) -> anyhow::Result<Vec<CheckRun>> {
+        bail!("the REST port can't read check runs yet")
+    }
+
+    fn list_statuses(&self, _: &Repo, _: &str) -> anyhow::Result<Vec<CommitStatus>> {
+        bail!("the REST port can't read commit statuses yet")
+    }
+
+    fn branch_exists(&self, _: &Repo, _: &str) -> anyhow::Result<bool> {
+        bail!("the REST port can't read branches yet")
+    }
+
+    fn create_branch_deleting(
+        &mut self,
+        _: &Repo,
+        _: &str,
+        _: &Commit,
+        _: &[String],
+    ) -> anyhow::Result<()> {
+        bail!("the REST port can't create branches yet")
+    }
+
+    fn open_pull_request(&mut self, _: &Repo, _: &NewPullRequest) -> anyhow::Result<u64> {
+        bail!("the REST port can't open PRs yet")
+    }
+
+    fn open_stack(&mut self, _: &Repo, _: &[StackedPullRequest]) -> anyhow::Result<Vec<u64>> {
+        bail!("the REST port can't open stacks of PRs yet")
+    }
+
+    fn create_issue(&mut self, _: &Repo, _: &str, _: &str) -> anyhow::Result<u64> {
+        bail!("the REST port can't open issues yet")
+    }
+
+    fn squash_merge(&mut self, _: &Repo, _: u64, _: &str) -> anyhow::Result<()> {
+        bail!("the REST port can't merge PRs yet")
+    }
+}
+
+/// The transport to github.com.
+struct Ureq {
+    agent: ureq::Agent,
+    token: String,
+}
+
+impl Ureq {
+    fn new(token: String) -> Self {
+        let config = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(60)));
+        Self {
+            agent: config.build().into(),
+            token,
+        }
+    }
+}
+
+impl Transport for Ureq {
+    fn send(
+        &self,
+        method: &Method,
+        path: &str,
+        accept: &str,
+        body: Option<&Value>,
+    ) -> anyhow::Result<Response> {
+        let request = http::Request::builder()
+            .method(method)
+            .uri(format!("{API}{path}"))
+            .header("Accept", accept)
+            .header("Authorization", format!("Bearer {}", self.token))
+            .header(
+                "User-Agent",
+                concat!("baseline/", env!("CARGO_PKG_VERSION")),
+            )
+            .header("X-GitHub-Api-Version", "2022-11-28");
+        let mut response = match body {
+            None => self.agent.run(request.body(())?)?,
+            Some(body) => {
+                let request = request.header("Content-Type", "application/json");
+                self.agent.run(request.body(body.to_string())?)?
+            }
+        };
+        Ok(Response {
+            status: response.status().as_u16(),
+            body: response.body_mut().read_to_string()?,
+        })
+    }
+}
