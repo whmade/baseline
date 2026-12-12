@@ -24,6 +24,8 @@ pub enum Action {
     OpenPr { drift: Drift },
     /// The single issue a new repo gets, with every drifted setting.
     OpenBundleIssue(BundleIssue),
+    /// The issue an adopted repo gets for one drifted setting.
+    OpenIssue { drift: Drift },
 }
 
 pub struct BundlePr {
@@ -72,8 +74,16 @@ pub fn plan(status: RepoStatus, drifts: Vec<Drift>, open: &OpenReports) -> Plan 
             .map(|drift| Action::OpenPr { drift })
             .collect(),
     };
-    if status == RepoStatus::New && !settings.is_empty() {
-        actions.push(Action::OpenBundleIssue(BundleIssue { drifts: settings }));
+    match status {
+        RepoStatus::New if settings.is_empty() => {}
+        RepoStatus::New => actions.push(Action::OpenBundleIssue(BundleIssue { drifts: settings })),
+        RepoStatus::Adopted => {
+            actions.extend(
+                settings
+                    .into_iter()
+                    .map(|drift| Action::OpenIssue { drift }),
+            );
+        }
     }
     Plan {
         already_reported,
@@ -88,7 +98,7 @@ impl Action {
         match self {
             Action::OpenBundlePr(bundle) => bundle.drifts.len(),
             Action::OpenBundleIssue(bundle) => bundle.drifts.len(),
-            Action::OpenPr { .. } => 1,
+            Action::OpenPr { .. } | Action::OpenIssue { .. } => 1,
         }
     }
 }
@@ -203,6 +213,7 @@ impl fmt::Display for Action {
                 }
                 Ok(())
             }
+            Action::OpenIssue { drift } => write!(f, "issue for {drift}"),
         }
     }
 }
