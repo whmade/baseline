@@ -80,6 +80,20 @@ pub enum SettingValue {
     Text(String),
 }
 
+/// The error of a call GitHub refuses because of the org's plan. On GitHub
+/// Free: 403 "Upgrade to GitHub Pro or make this repository public to
+/// enable this feature." Observed only; GitHub's REST docs don't list it.
+#[derive(Debug)]
+pub struct RefusedByPlan;
+
+impl fmt::Display for RefusedByPlan {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("GitHub refused the call: the org's plan doesn't offer it on this repo")
+    }
+}
+
+impl std::error::Error for RefusedByPlan {}
+
 /// An issue of a repo.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Issue {

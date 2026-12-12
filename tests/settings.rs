@@ -294,6 +294,53 @@ fn settings_github_free_hides_on_a_private_repo_are_warnings_not_issue_entries()
     assert_eq!(summary_row(&out, "hidden"), Some(warned), "{out}");
 }
 
+fn alerts_and_wiki() -> DefinitionDir {
+    DefinitionDir::new().file(
+        "layers/base/settings.yml",
+        "has_wiki: false\ndependabot_alerts: true\n",
+    )
+}
+
+#[test]
+fn a_setting_the_plan_refuses_on_a_private_repo_is_a_warning() {
+    let definition = alerts_and_wiki();
+    let mut org = FakeOrg::new("whmade").with_repo(
+        FakeRepo::new("hidden")
+            .private()
+            .refusing(Setting::DependabotAlerts),
+    );
+
+    let out = definition.check(&mut org, &[]);
+
+    let body = &org.issues("hidden")[0].body;
+    assert!(!body.contains("dependabot_alerts"), "{body}");
+    assert!(
+        out.contains("Warning: setting:dependabot_alerts not checked"),
+        "{out}"
+    );
+    let warned = SummaryRow {
+        warnings: 1,
+        ..row(1)
+    };
+    assert_eq!(summary_row(&out, "hidden"), Some(warned), "{out}");
+}
+
+#[test]
+fn a_setting_the_plan_refuses_on_a_public_repo_fails_the_run() {
+    let definition = alerts_and_wiki();
+    let mut org =
+        FakeOrg::new("whmade").with_repo(FakeRepo::new("open").refusing(Setting::DependabotAlerts));
+
+    let error = definition.check_error(&mut org, &[]);
+
+    assert!(
+        error
+            .starts_with("checking whmade/open: reading setting:dependabot_alerts: GitHub refused"),
+        "{error}"
+    );
+    assert!(org.issues("open").is_empty(), "{:#?}", org.issues("open"));
+}
+
 #[test]
 fn a_new_repo_whose_settings_all_match_gets_no_issue() {
     let definition = DefinitionDir::new().file(

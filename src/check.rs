@@ -5,9 +5,10 @@ use std::io::Write;
 
 use anyhow::{Context, bail};
 
+use crate::check_id::CheckId;
 use crate::definition::Definition;
 use crate::drift::{self, Drift, RepoState};
-use crate::github::{GitHub, Repo, Setting, SettingValue, Visibility};
+use crate::github::{GitHub, RefusedByPlan, Repo, Setting, SettingValue, Visibility};
 use crate::marker::{Kind, OpenReports};
 use crate::repo_file::RepoStatus;
 use crate::reporter::Action;
@@ -73,11 +74,20 @@ fn check_repo(
         }
     }
     let expected_settings = definition.settings(&layers);
-    for &setting in expected_settings.keys() {
-        let value = github.read_setting(repo, setting)?;
-        actual.settings.insert(setting, value);
-    }
     actual.private = repo.visibility == Visibility::Private;
+    for &setting in expected_settings.keys() {
+        match github.read_setting(repo, setting) {
+            Ok(value) => {
+                actual.settings.insert(setting, value);
+            }
+            Err(error) if actual.private && error.is::<RefusedByPlan>() => {
+                actual.refused.insert(setting);
+            }
+            Err(error) => {
+                return Err(error.context(format!("reading {}", CheckId::setting(setting))));
+            }
+        }
+    }
     let (drifts, warnings) = drift::detect(&expected, &expected_settings, &actual);
     let open_prs = github.list_open_pull_requests(repo)?;
     let open_issues = github.list_open_issues(repo)?;
