@@ -11,7 +11,10 @@ jobs:
   post-comment:
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.conclusion != 'skipped'
+      github.event.workflow_run.conclusion != 'skipped' &&
+      github.event.workflow_run.conclusion != 'cancelled'
+    concurrency:
+      group: sticky-pr-comment-${{ github.event.workflow_run.head_sha }}
     runs-on: ubuntu-latest
     steps:
       - name: Download the comment

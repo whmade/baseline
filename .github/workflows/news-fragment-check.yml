@@ -14,6 +14,9 @@ env:
 jobs:
   check:
     if: github.event.pull_request.user.login != 'dependabot[bot]'
+    concurrency:
+      group: news-fragment-check-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     env:
       PR_NUMBER: ${{ github.event.pull_request.number }}
