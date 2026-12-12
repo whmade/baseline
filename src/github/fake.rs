@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context, bail};
 
 use super::{
-    CheckRun, Commit, CommitStatus, GitHub, HeadMoved, Issue, MOST_LISTED_COMMITS, NewPullRequest,
-    PullRequest, PullRequestCommit, RefusedByPlan, Repo, Ruleset, Setting, SettingValue,
-    StackedPullRequest, Visibility,
+    CheckRun, Commit, CommitStatus, GitHub, HeadMoved, Issue, MOST_LISTED_COMMITS, MergeRefused,
+    NewPullRequest, PullRequest, PullRequestCommit, RefusedByPlan, Repo, Ruleset, Setting,
+    SettingValue, StackedPullRequest, Visibility,
 };
 
 /// The default branch of every fake repo.
@@ -68,6 +68,16 @@ pub struct DependabotPr {
     /// Oldest first; the last is the head.
     commits: Vec<PullRequestCommit>,
     push_before_merge: Option<PullRequestCommit>,
+    failed_merge: Option<FailedMerge>,
+}
+
+/// How GitHub answers each merge of a PR instead of merging it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum FailedMerge {
+    /// It refuses, giving this reason.
+    Refused(String),
+    /// The request fails with this error, as on a 5xx.
+    Failed(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,6 +90,7 @@ struct FakePullRequest {
     merged_head: Option<String>,
     /// The commit someone pushes when the merger asks for the merge.
     push_before_merge: Option<PullRequestCommit>,
+    failed_merge: Option<FailedMerge>,
 }
 
 impl FakeOrg {
@@ -351,8 +362,9 @@ impl FakeRepo {
             head_sha,
             from_fork: pr.from_fork,
         };
-        self.add_pull_request(pull_request, pr.commits)
-            .push_before_merge = pr.push_before_merge;
+        let added = self.add_pull_request(pull_request, pr.commits);
+        added.push_before_merge = pr.push_before_merge;
+        added.failed_merge = pr.failed_merge;
         self
     }
 
@@ -437,6 +449,7 @@ impl FakeRepo {
             commits,
             merged_head: None,
             push_before_merge: None,
+            failed_merge: None,
         });
         self.pull_requests.last_mut().expect("just added")
     }
@@ -488,6 +501,7 @@ impl DependabotPr {
             from_fork: false,
             commits: vec![dependabot_commit(head_sha)],
             push_before_merge: None,
+            failed_merge: None,
         }
     }
 
@@ -530,6 +544,19 @@ impl DependabotPr {
     /// merge.
     pub fn pushed_before_merge(mut self, commit: PullRequestCommit) -> Self {
         self.push_before_merge = Some(commit);
+        self
+    }
+
+    /// Has GitHub refuse each merge of it with `reason`, as for a conflict.
+    pub fn unmergeable(mut self, reason: &str) -> Self {
+        self.failed_merge = Some(FailedMerge::Refused(reason.to_string()));
+        self
+    }
+
+    /// Has each request to merge it fail with `error`, as on a 5xx or a
+    /// network error.
+    pub fn failing_merge(mut self, error: &str) -> Self {
+        self.failed_merge = Some(FailedMerge::Failed(error.to_string()));
         self
     }
 }
@@ -712,6 +739,14 @@ impl GitHub for FakeOrg {
         }
         if pr.pull_request.head_sha != sha {
             return Err(HeadMoved.into());
+        }
+        match &pr.failed_merge {
+            Some(FailedMerge::Refused(reason)) => {
+                let reason = reason.clone();
+                return Err(MergeRefused { reason }.into());
+            }
+            Some(FailedMerge::Failed(error)) => bail!("{error}"),
+            None => {}
         }
         pr.open = false;
         pr.merged_head = Some(sha.to_string());

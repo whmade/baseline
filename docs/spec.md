@@ -250,6 +250,8 @@ exceptions:
 - Merges a candidate with squash once every required check has passed. The required checks are the ruleset's, adjusted by the repo's `expected` exception if it has one.
 - On public repos GitHub enforces the ruleset on the App like on anyone else; the App has no bypass. On private repos, where Free enforces no ruleset, the merger verifies the required checks itself.
 - Never merges with failing or pending required checks. Up to an hour of delay is accepted.
+- A merge request that fails skips that PR with the error, and the run goes on with the other PRs and repos; the next run checks the PR from the start. That covers GitHub refusing the merge, for example for a conflict or a ruleset it enforces, with GitHub's reason, as well as a 5xx or a network error.
+- An error reading a repo's PRs, their commits or their checks still fails the run.
 
 ### GitHub App
 
