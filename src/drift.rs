@@ -1,0 +1,45 @@
+//! Drift engine: compares the rendered baseline with a repo's actual state.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use crate::definition::ExpectedFile;
+
+/// What a repo actually has.
+#[derive(Default)]
+pub struct RepoState {
+    /// Files on the default branch, by path.
+    pub files: BTreeMap<String, String>,
+}
+
+/// A difference between a repo and the baseline.
+pub enum Drift {
+    /// A file doesn't exist.
+    MissingFile { path: String },
+    /// A file's content differs from the rendered one.
+    ChangedFile { path: String },
+}
+
+impl fmt::Display for Drift {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (path, what) = match self {
+            Drift::MissingFile { path } => (path, "missing"),
+            Drift::ChangedFile { path } => (path, "differs"),
+        };
+        write!(f, "file:{path} ({what})")
+    }
+}
+
+pub fn detect(expected: &[ExpectedFile], actual: &RepoState) -> Vec<Drift> {
+    expected
+        .iter()
+        .filter_map(|file| {
+            let path = file.path.clone();
+            match actual.files.get(&file.path) {
+                None => Some(Drift::MissingFile { path }),
+                Some(content) if *content != file.content => Some(Drift::ChangedFile { path }),
+                Some(_) => None,
+            }
+        })
+        .collect()
+}

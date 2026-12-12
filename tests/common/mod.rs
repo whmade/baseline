@@ -1,3 +1,5 @@
+use std::fs;
+
 use baseline::Cli;
 use baseline::github::fake::FakeOrg;
 use clap::Parser;
@@ -13,6 +15,14 @@ impl DefinitionDir {
         Self {
             dir: TempDir::new().expect("temp dir"),
         }
+    }
+
+    /// Adds a file at `path`, relative to the definition root.
+    pub fn file(self, path: &str, content: &str) -> Self {
+        let path = self.dir.path().join(path);
+        fs::create_dir_all(path.parent().expect("file has a parent dir")).expect("create dirs");
+        fs::write(path, content).expect("write file");
+        self
     }
 
     /// Runs `baseline check <args>` against `org` and returns its output.

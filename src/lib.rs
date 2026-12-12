@@ -1,6 +1,8 @@
 //! `baseline`: keeps every repo of an org in line with the baseline.
 
 mod check;
+mod definition;
+mod drift;
 pub mod github;
 mod merger;
 
@@ -9,6 +11,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
+use crate::definition::Definition;
 use crate::github::GitHub;
 
 #[derive(Debug, Parser)]
@@ -33,7 +36,10 @@ pub enum Command {
 /// sees to `out`.
 pub fn run(cli: Cli, github: &mut impl GitHub, out: &mut impl Write) -> anyhow::Result<()> {
     match cli.command {
-        Command::Check(_) => check::run(github, out),
+        Command::Check(_) => {
+            let definition = Definition::load(&cli.definition)?;
+            check::run(&definition, github, out)
+        }
         Command::Automerge => merger::run(),
     }
 }
