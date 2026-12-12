@@ -64,3 +64,70 @@ fn dry_run_on_a_repo_without_the_ruleset_lists_each_ruleset_item_by_check_id() {
     assert_eq!(summary_row(&out, "fresh"), Some(row(5)), "{out}");
     assert_eq!(org, before);
 }
+
+#[test]
+fn the_bundle_issue_shows_what_each_ruleset_item_expects_and_has() {
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("fresh"));
+
+    let out = definition().check(&mut org, &[]);
+
+    let [issue] = org.issues("fresh") else {
+        panic!("{out}")
+    };
+    for expected in [
+        "\n### `ruleset:conditions`\n\n\
+         Expected `{\"ref_name\":{\"exclude\":[],\"include\":[\"~DEFAULT_BRANCH\"]}}`, \
+         actual `none`.\n",
+        "\n### `ruleset:deletion`\n\nExpected `true`, actual `none`.\n",
+        "\n### `ruleset:required_status_checks`\n\n\
+         Expected `[\"ci-summary\"]`, actual `none`.\n",
+        "  - check: ruleset:deletion\n    reason: <why this repo differs>\n",
+        "\n<!-- baseline-report bundle\n\
+         ruleset:conditions\n\
+         ruleset:deletion\n\
+         ruleset:pull_request\n\
+         ruleset:required_status_checks\n\
+         ruleset:bypass_actors\n\
+         -->\n",
+    ] {
+        assert!(issue.body.contains(expected), "{expected}\n{}", issue.body);
+    }
+}
+
+/// A repo whose default branch has a baseline file.
+fn adopted(name: &str) -> FakeRepo {
+    FakeRepo::new(name).with_file(".github/baseline.yml", "layers: [base]\n")
+}
+
+#[test]
+fn an_adopted_repo_gets_one_issue_per_ruleset_item() {
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("grown"));
+
+    let out = definition().check(&mut org, &[]);
+
+    let issues = org.issues("grown");
+    let titles: Vec<&str> = issues.iter().map(|issue| issue.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Add conditions to the ruleset",
+            "Add deletion to the ruleset",
+            "Add pull_request to the ruleset",
+            "Add required_status_checks to the ruleset",
+            "Add bypass_actors to the ruleset",
+        ],
+        "{out}"
+    );
+    let deletion = &issues[1].body;
+    for expected in [
+        "\n### `ruleset:deletion`\n\nExpected `true`, actual `none`.\n",
+        "\n  - check: ruleset:deletion\n    reason: <why this repo differs>\n",
+        "\n<!-- baseline-report item\nruleset:deletion\n-->\n",
+    ] {
+        assert!(deletion.contains(expected), "{expected}\n{deletion}");
+    }
+    assert!(
+        out.contains("Opened #2: issue for ruleset:deletion (missing)\n"),
+        "{out}"
+    );
+}
