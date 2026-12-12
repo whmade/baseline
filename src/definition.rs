@@ -1,6 +1,6 @@
 //! Baseline definition: loads the layers and renders their files for a repo.
 //!
-//! The definition is a directory: `layers/<layer>/synced/<path>`.
+//! The definition is a directory: `layers/<layer>/{synced,starter}/<path>`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -15,12 +15,22 @@ pub struct Definition {
 struct DefinedFile {
     /// Where the file goes in a repo.
     path: String,
+    kind: FileKind,
     content: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileKind {
+    /// Must match the baseline's version, rendered for the repo.
+    Synced,
+    /// Must exist; its content is never compared.
+    Starter,
 }
 
 /// A file a repo must have, rendered for that repo.
 pub struct ExpectedFile {
     pub path: String,
+    pub kind: FileKind,
     pub content: String,
 }
 
@@ -49,6 +59,7 @@ impl Definition {
             for file in files {
                 let rendered = ExpectedFile {
                     path: file.path.clone(),
+                    kind: file.kind,
                     content: file.content.clone(),
                 };
                 expected.insert(file.path.clone(), rendered);
@@ -61,14 +72,20 @@ impl Definition {
         let mut files = Vec::new();
         for entry in read_dir(dir)? {
             let (kind_dir, path) = entry?;
-            if kind_dir != "synced" {
-                bail!("unexpected {} in the baseline definition", path.display());
-            }
+            let kind = match kind_dir.as_str() {
+                "synced" => FileKind::Synced,
+                "starter" => FileKind::Starter,
+                _ => bail!("unexpected {} in the baseline definition", path.display()),
+            };
             let mut tree = Vec::new();
             read_tree(&path, "", &mut tree)?;
             for (path, source) in tree {
+                if files.iter().any(|file: &DefinedFile| file.path == path) {
+                    bail!("{path} is both synced and starter in {}", dir.display());
+                }
                 files.push(DefinedFile {
                     path,
+                    kind,
                     content: source,
                 });
             }
