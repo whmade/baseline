@@ -4,7 +4,7 @@ use baseline::github::fake::{FakeOrg, FakeRepo};
 use common::DefinitionDir;
 
 #[test]
-fn dry_run_on_an_empty_new_repo_lists_every_base_file_and_writes_nothing() {
+fn dry_run_on_an_empty_new_repo_lists_every_base_file_in_the_bundle_pr_and_writes_nothing() {
     let definition = DefinitionDir::new()
         .file("layers/base/synced/LICENSE", "Apache License\n")
         .file(
@@ -19,7 +19,8 @@ fn dry_run_on_an_empty_new_repo_lists_every_base_file_and_writes_nothing() {
 
     assert!(
         out.contains(
-            "- file:.github/SECURITY.md (missing)\n\
+            "Would open bundle PR \"Adopt the baseline\" with 3 files:\n\
+             - file:.github/SECURITY.md (missing)\n\
              - file:LICENSE (missing)\n\
              - file:README.md (missing)\n"
         ),
@@ -43,9 +44,12 @@ fn a_differing_synced_file_is_drift_but_a_starter_file_with_any_content_is_not()
 
     let out = definition.check(&mut org, &["--dry-run"]);
 
-    assert_eq!(
-        out,
-        "## whmade/mixed\n\nNew repo, layers: base\n\n- file:LICENSE (differs)\n"
+    assert!(
+        out.contains(
+            "Would open bundle PR \"Adopt the baseline\" with 1 file:\n\
+             - file:LICENSE (differs)\n\n"
+        ),
+        "{out}"
     );
 }
 
@@ -66,6 +70,7 @@ fn a_new_repo_with_cargo_toml_gets_the_base_and_rust_layers() {
     assert!(
         out.contains(
             "## whmade/rusty\n\nNew repo, layers: base, rust\n\n\
+             Would open bundle PR \"Adopt the baseline\" with 2 files:\n\
              - file:README.md (missing)\n\
              - file:rustfmt.toml (missing)\n"
         ),
@@ -100,7 +105,8 @@ fn the_rust_layer_replaces_the_base_file_at_the_same_path() {
         out,
         "## whmade/rust-current\n\nNew repo, layers: base, rust\n\n\
          ## whmade/rust-with-base-file\n\nNew repo, layers: base, rust\n\n\
-         - file:.gitattributes (differs)\n"
+         Would open bundle PR \"Adopt the baseline\" with 1 file:\n\
+         - file:.gitattributes (differs)\n\n"
     );
 }
 
@@ -160,7 +166,7 @@ fn an_unexpected_entry_in_a_layer_fails_the_run() {
 }
 
 #[test]
-fn a_repo_with_a_baseline_file_uses_its_layers() {
+fn a_repo_with_a_baseline_file_uses_its_layers_and_gets_one_pr_per_drifted_file() {
     let definition = DefinitionDir::new()
         .file("layers/base/synced/LICENSE", "Apache License\n")
         .file("layers/base/synced/SECURITY.md", "Report privately.\n")
@@ -186,8 +192,8 @@ fn a_repo_with_a_baseline_file_uses_its_layers() {
     assert!(
         out.contains(
             "## whmade/adopted\n\nAdopted repo, layers: base, rust\n\n\
-             - file:LICENSE (differs)\n\
-             - file:rustfmt.toml (missing)\n"
+             Would open PR for file:LICENSE (differs)\n\n\
+             Would open PR for file:rustfmt.toml (missing)\n\n"
         ),
         "{out}"
     );

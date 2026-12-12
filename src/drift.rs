@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use crate::check_id::CheckId;
 use crate::definition::{ExpectedFile, FileKind};
 
 /// What a repo actually has.
@@ -20,13 +21,21 @@ pub enum Drift {
     ChangedFile { path: String },
 }
 
+impl Drift {
+    pub fn check_id(&self) -> CheckId {
+        match self {
+            Drift::MissingFile { path } | Drift::ChangedFile { path } => CheckId::file(path),
+        }
+    }
+}
+
 impl fmt::Display for Drift {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (path, what) = match self {
-            Drift::MissingFile { path } => (path, "missing"),
-            Drift::ChangedFile { path } => (path, "differs"),
+        let what = match self {
+            Drift::MissingFile { .. } => "missing",
+            Drift::ChangedFile { .. } => "differs",
         };
-        write!(f, "file:{path} ({what})")
+        write!(f, "{} ({what})", self.check_id())
     }
 }
 
