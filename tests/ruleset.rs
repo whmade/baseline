@@ -21,7 +21,7 @@ fn standard() -> Value {
             {"type": "pull_request", "parameters": {"required_approving_review_count": 0}},
             {"type": "required_status_checks", "parameters": {
                 "strict_required_status_checks_policy": false,
-                "required_status_checks": [{"context": "ci-summary", "integration_id": 15368}],
+                "required_status_checks": [{"context": "ci-summary"}, {"context": "news / check"}],
             }},
         ],
         "bypass_actors": [{"actor_id": 1, "actor_type": "User", "bypass_mode": "always"}],
@@ -52,7 +52,8 @@ fn dry_run_on_a_repo_without_the_ruleset_lists_each_ruleset_item_by_check_id() {
 
     assert!(
         out.contains(
-            "Would open bundle issue \"Adopt the baseline settings\" with 5 settings:\n\
+            "Would open bundle issue \"Adopt the baseline settings\" with 6 settings:\n\
+             - ruleset:enforcement (missing)\n\
              - ruleset:conditions (missing)\n\
              - ruleset:deletion (missing)\n\
              - ruleset:pull_request (missing)\n\
@@ -61,7 +62,7 @@ fn dry_run_on_a_repo_without_the_ruleset_lists_each_ruleset_item_by_check_id() {
         ),
         "{out}"
     );
-    assert_eq!(summary_row(&out, "fresh"), Some(row(5)), "{out}");
+    assert_eq!(summary_row(&out, "fresh"), Some(row(6)), "{out}");
     assert_eq!(org, before);
 }
 
@@ -80,9 +81,10 @@ fn the_bundle_issue_shows_what_each_ruleset_item_expects_and_has() {
          actual `none`.\n",
         "\n### `ruleset:deletion`\n\nExpected `true`, actual `none`.\n",
         "\n### `ruleset:required_status_checks`\n\n\
-         Expected `[\"ci-summary\"]`, actual `none`.\n",
+         Expected `[\"ci-summary\",\"news / check\"]`, actual `none`.\n",
         "  - check: ruleset:deletion\n    reason: <why this repo differs>\n",
         "\n<!-- baseline-report bundle\n\
+         ruleset:enforcement\n\
          ruleset:conditions\n\
          ruleset:deletion\n\
          ruleset:pull_request\n\
@@ -110,6 +112,7 @@ fn an_adopted_repo_gets_one_issue_per_ruleset_item() {
     assert_eq!(
         titles,
         [
+            "Add enforcement to the ruleset",
             "Add conditions to the ruleset",
             "Add deletion to the ruleset",
             "Add pull_request to the ruleset",
@@ -118,7 +121,7 @@ fn an_adopted_repo_gets_one_issue_per_ruleset_item() {
         ],
         "{out}"
     );
-    let deletion = &issues[1].body;
+    let deletion = &issues[2].body;
     for expected in [
         "\n### `ruleset:deletion`\n\nExpected `true`, actual `none`.\n",
         "\n  - check: ruleset:deletion\n    reason: <why this repo differs>\n",
@@ -127,7 +130,110 @@ fn an_adopted_repo_gets_one_issue_per_ruleset_item() {
         assert!(deletion.contains(expected), "{expected}\n{deletion}");
     }
     assert!(
-        out.contains("Opened #2: issue for ruleset:deletion (missing)\n"),
+        out.contains("Opened #3: issue for ruleset:deletion (missing)\n"),
         "{out}"
     );
+}
+
+/// `ruleset` as GitHub returns it: with fields the baseline doesn't
+/// prescribe, lists in another order, and a rule of the repo's own.
+fn as_github_returns(mut ruleset: Value) -> Value {
+    ruleset["rules"][1]["parameters"]["required_reviewers"] = json!([]);
+    let checks = &mut ruleset["rules"][2]["parameters"]["required_status_checks"];
+    checks.as_array_mut().expect("a list").reverse();
+    let rules = ruleset["rules"].as_array_mut().expect("a list");
+    rules.push(json!({"type": "creation"}));
+    ruleset
+}
+
+#[test]
+fn a_repo_with_the_standard_ruleset_reports_none_of_its_items() {
+    let mut org = FakeOrg::new("whmade")
+        .with_repo(adopted("tidy").with_ruleset(as_github_returns(standard())));
+    let before = org.clone();
+
+    let out = definition().check(&mut org, &[]);
+
+    assert_eq!(org, before, "{out}");
+    assert_eq!(summary_row(&out, "tidy"), Some(row(0)), "{out}");
+}
+
+#[test]
+fn changing_one_rule_reports_exactly_that_item() {
+    let mut ruleset = standard();
+    ruleset["rules"][1]["parameters"]["required_approving_review_count"] = json!(1);
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("lax").with_ruleset(ruleset));
+
+    let out = definition().check(&mut org, &[]);
+
+    let [issue] = org.issues("lax") else {
+        panic!("{out}")
+    };
+    assert_eq!(issue.title, "Update pull_request in the ruleset");
+    for expected in [
+        "\n### `ruleset:pull_request`\n\n\
+         Expected `{\"required_approving_review_count\":0}`, \
+         actual `{\"required_approving_review_count\":1}`.\n",
+        "\n  - check: ruleset:pull_request\n\
+         \x20   expected: {\"required_approving_review_count\":1}\n",
+    ] {
+        assert!(issue.body.contains(expected), "{expected}\n{}", issue.body);
+    }
+    let (_, snippet) = issue.body.split_once("```yaml\n").expect("a snippet");
+    let (snippet, _) = snippet.split_once("```").expect("a closed snippet");
+    serde_norway::from_str::<serde_norway::Value>(snippet).expect("valid YAML");
+    assert!(
+        out.contains("Opened #1: issue for ruleset:pull_request (differs)\n"),
+        "{out}"
+    );
+    assert_eq!(summary_row(&out, "lax"), Some(row(1)), "{out}");
+}
+
+#[test]
+fn a_ruleset_under_another_name_is_not_the_standard_one() {
+    let mut ruleset = standard();
+    ruleset["name"] = json!("main protection");
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("other").with_ruleset(ruleset));
+
+    let out = definition().check(&mut org, &["--dry-run"]);
+
+    assert!(out.contains("with 6 settings:\n"), "{out}");
+    assert_eq!(summary_row(&out, "other"), Some(row(6)), "{out}");
+}
+
+#[test]
+fn a_ruleset_without_a_rule_or_with_an_extra_check_reports_those_items() {
+    let mut ruleset = standard();
+    let checks = &mut ruleset["rules"][2]["parameters"]["required_status_checks"];
+    checks
+        .as_array_mut()
+        .expect("a list")
+        .push(json!({"context": "e2e"}));
+    ruleset["rules"].as_array_mut().expect("a list").remove(0);
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("own").with_ruleset(ruleset));
+
+    let out = definition().check(&mut org, &["--dry-run"]);
+
+    for expected in [
+        "Would open issue for ruleset:deletion (missing)\n",
+        "Would open issue for ruleset:required_status_checks (differs)\n",
+    ] {
+        assert!(out.contains(expected), "{expected}\n{out}");
+    }
+    assert_eq!(summary_row(&out, "own"), Some(row(2)), "{out}");
+}
+
+#[test]
+fn a_disabled_ruleset_reports_its_enforcement() {
+    let mut ruleset = standard();
+    ruleset["enforcement"] = json!("disabled");
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("off").with_ruleset(ruleset));
+
+    let out = definition().check(&mut org, &["--dry-run"]);
+
+    assert!(
+        out.contains("Would open issue for ruleset:enforcement (differs)\n"),
+        "{out}"
+    );
+    assert_eq!(summary_row(&out, "off"), Some(row(1)), "{out}");
 }

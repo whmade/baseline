@@ -212,6 +212,13 @@ impl FakeRepo {
         self
     }
 
+    /// Adds a ruleset; `body` is what GitHub's REST API returns for it.
+    pub fn with_ruleset(mut self, body: serde_json::Value) -> Self {
+        let id = self.rulesets.len() as u64 + 1;
+        self.rulesets.push(Ruleset { id, body });
+        self
+    }
+
     /// Adds an open issue, as if the maintainer had opened it.
     pub fn with_issue(mut self, title: &str, body: &str) -> Self {
         self.open_issue(title, body);
