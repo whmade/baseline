@@ -55,6 +55,14 @@ fn the_base_layer_names_the_repo_where_it_should_and_leaves_no_template_syntax()
     for (path, expected) in [
         ("README.md", "# sample-repo\n"),
         ("GLOSSARY.md", "# sample-repo\n"),
+        (
+            ".github/ISSUE_TEMPLATE/bug_report.md",
+            "- sample-repo Version: [e.g. 0.1.0]\n",
+        ),
+        (
+            "SECURITY.md",
+            "https://github.com/whmade/sample-repo/security/advisories/new",
+        ),
     ] {
         let file = content(&files, path);
         assert!(
