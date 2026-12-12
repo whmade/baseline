@@ -5,7 +5,8 @@
 //! A file whose name ends in `.jinja` is a template, rendered for each repo
 //! and placed at its path without the suffix; any other file is used as is.
 //! `layers/<layer>/settings.yml` maps setting names to the values a repo
-//! with that layer must have.
+//! with that layer must have. `layers/<layer>/retired.yml` lists the files
+//! a repo with that layer must not have.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -16,6 +17,7 @@ use anyhow::{Context, bail};
 use minijinja::syntax::SyntaxConfig;
 use minijinja::value::Value;
 use minijinja::{AutoEscape, Environment, UndefinedBehavior, context};
+use serde::Deserialize;
 
 use crate::github::{Repo, Setting, SettingValue};
 
@@ -23,10 +25,14 @@ const TEMPLATE_SUFFIX: &str = ".jinja";
 
 const SETTINGS_FILE: &str = "settings.yml";
 
+const RETIRED_LIST: &str = "retired.yml";
+
 pub struct Definition {
     layers: BTreeMap<String, Vec<DefinedFile>>,
     /// Each layer's `settings.yml`, by layer.
     settings: BTreeMap<String, BTreeMap<Setting, SettingValue>>,
+    /// Each layer's `retired.yml`, by layer.
+    retired: BTreeMap<String, Vec<RetiredFile>>,
     templates: Environment<'static>,
 }
 
@@ -72,11 +78,19 @@ pub struct ExpectedFile {
     pub content: String,
 }
 
+/// A file a repo must not have.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RetiredFile {
+    pub path: String,
+}
+
 impl Definition {
     pub fn load(root: &Path) -> anyhow::Result<Self> {
         let mut definition = Self {
             layers: BTreeMap::new(),
             settings: BTreeMap::new(),
+            retired: BTreeMap::new(),
             templates: template_environment()?,
         };
         for entry in read_dir(&root.join("layers"))? {
@@ -152,6 +166,17 @@ impl Definition {
             .collect()
     }
 
+    /// The files a repo with `layers` must not have, by path.
+    pub fn retired(&self, layers: &[String]) -> Vec<RetiredFile> {
+        let retired: BTreeMap<&str, &RetiredFile> = layers
+            .iter()
+            .filter_map(|layer| self.retired.get(layer))
+            .flatten()
+            .map(|file| (file.path.as_str(), file))
+            .collect();
+        retired.into_values().cloned().collect()
+    }
+
     fn load_layer(&mut self, layer: &str, dir: &Path) -> anyhow::Result<Vec<DefinedFile>> {
         let mut files = Vec::new();
         for entry in read_dir(dir)? {
@@ -166,6 +191,14 @@ impl Definition {
                     let settings = serde_norway::from_str(&text)
                         .with_context(|| format!("parsing {}", path.display()))?;
                     self.settings.insert(layer.to_string(), settings);
+                    continue;
+                }
+                RETIRED_LIST => {
+                    let text = fs::read_to_string(&path)
+                        .with_context(|| format!("reading {}", path.display()))?;
+                    let retired = serde_norway::from_str(&text)
+                        .with_context(|| format!("parsing {}", path.display()))?;
+                    self.retired.insert(layer.to_string(), retired);
                     continue;
                 }
                 _ => bail!("unexpected {} in the baseline definition", path.display()),

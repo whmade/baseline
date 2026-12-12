@@ -132,6 +132,17 @@ pub trait GitHub {
     /// an existing branch.
     fn create_branch(&mut self, repo: &Repo, name: &str, commit: &Commit) -> anyhow::Result<()>;
 
+    /// Like `create_branch`, but the commit also deletes the files at
+    /// `deleted`, each of which must exist on the default branch. In the Git
+    /// Data API, each is a tree entry with `"sha": null`.
+    fn create_branch_deleting(
+        &mut self,
+        repo: &Repo,
+        name: &str,
+        commit: &Commit,
+        deleted: &[String],
+    ) -> anyhow::Result<()>;
+
     /// Opens `pr` into `repo`'s default branch and returns its number.
     fn open_pull_request(&mut self, repo: &Repo, pr: &NewPullRequest) -> anyhow::Result<u64>;
 

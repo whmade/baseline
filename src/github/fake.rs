@@ -92,6 +92,23 @@ impl FakeOrg {
             .collect()
     }
 
+    /// The files PR `number` of `repo` deletes: paths on the default branch
+    /// that its head branch lacks.
+    pub fn pull_request_deletions(&self, repo: &str, number: u64) -> Vec<String> {
+        let fake = self.named(repo);
+        let pr = fake
+            .pull_requests
+            .iter()
+            .find(|pr| pr.pull_request.number == number)
+            .unwrap_or_else(|| panic!("{repo} has no PR #{number}"));
+        let head = &fake.branches[&pr.pull_request.head];
+        fake.files
+            .keys()
+            .filter(|path| !head.contains_key(*path))
+            .cloned()
+            .collect()
+    }
+
     /// The files on branch `name` of `repo`, the default branch included.
     pub fn branch(&self, repo: &str, name: &str) -> Option<&BTreeMap<String, String>> {
         self.named(repo).branch(name)
@@ -351,6 +368,26 @@ impl GitHub for FakeOrg {
         let mut files = fake.files.clone();
         files.extend(commit.files.clone());
         fake.branches.insert(name.to_string(), files);
+        Ok(())
+    }
+
+    fn create_branch_deleting(
+        &mut self,
+        repo: &Repo,
+        name: &str,
+        commit: &Commit,
+        deleted: &[String],
+    ) -> anyhow::Result<()> {
+        let files = &self.repo(repo)?.files;
+        if let Some(path) = deleted.iter().find(|path| !files.contains_key(*path)) {
+            bail!("{} has no file {path} to delete", repo.name);
+        }
+        self.create_branch(repo, name, commit)?;
+        let branch = self.repo_mut(repo)?.branches.get_mut(name);
+        let branch = branch.expect("the branch just created");
+        for path in deleted {
+            branch.remove(path);
+        }
         Ok(())
     }
 
