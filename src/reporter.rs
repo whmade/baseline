@@ -1,7 +1,7 @@
 //! Reporter: turns drift items into actions and renders their text.
 
 use std::collections::BTreeMap;
-use std::fmt;
+use std::{fmt, slice};
 
 use crate::check_id::CheckId;
 use crate::drift::Drift;
@@ -442,6 +442,10 @@ impl BundleIssue {
             body += "\n";
             body += &setting_entry(drift, repo, expected);
         }
+        if let Some(comply) = ruleset_comply(&self.drifts, repo) {
+            body += "\n### All ruleset items\n";
+            body += &comply;
+        }
         let exceptions: Vec<_> = self.drifts.iter().map(setting_exception).collect();
         body += &format!(
             "\n\
@@ -527,7 +531,8 @@ impl SettingIssue {
              {marker}",
             repo.owner,
             repo.name,
-            setting_entry(&self.drift, repo, expected),
+            setting_entry(&self.drift, repo, expected)
+                + &ruleset_comply(slice::from_ref(&self.drift), repo).unwrap_or_default(),
             repo_file::exceptions_snippet(&[setting_exception(&self.drift)]),
         )
     }
@@ -568,6 +573,33 @@ impl InvalidFileIssue<'_> {
             repo.name,
         )
     }
+}
+
+/// How to comply with every ruleset item among `drifts` of `repo` at once,
+/// after their entries; `None` without any. All of them share the fix.
+fn ruleset_comply(drifts: &[Drift], repo: &Repo) -> Option<String> {
+    let fix = drifts.iter().find_map(|drift| match drift {
+        Drift::ChangedRulesetItem { fix, .. } => Some(fix),
+        _ => None,
+    })?;
+    let name = &fix.standard["name"];
+    let (ui, how) = match fix.existing {
+        None => (
+            "New ruleset > New branch ruleset".to_string(),
+            format!("create the ruleset {name} by running"),
+        ),
+        Some(_) => (
+            name.to_string(),
+            "run this, which replaces that ruleset with the baseline's and drops \
+             whatever the repo added to it"
+                .to_string(),
+        ),
+    };
+    Some(format!(
+        "\nComply with the ruleset in the GitHub UI under Settings > Rules > \
+         Rulesets > {ui}, or {how}:\n\n```sh\n{}\n```\n",
+        fix.gh_api_command(repo),
+    ))
 }
 
 /// The exception that keeps a drifted setting as it is: it expects the
