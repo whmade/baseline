@@ -26,6 +26,8 @@ const PLAN_REFUSAL: &str = "Upgrade to GitHub Pro or make this repository public
 /// GitHub's 404 message when a repo's Dependabot alerts are off; a plain
 /// "Not Found" means the token can't see them.
 const ALERTS_DISABLED: &str = "Vulnerability alerts are disabled.";
+/// The git mode of a file that isn't executable, as every baseline file is.
+const FILE_MODE: &str = "100644";
 
 /// The org `owner` on github.com.
 pub struct RestOrg {
@@ -284,6 +286,23 @@ struct RepoJson {
     default_branch: String,
 }
 
+/// A git object, by its id.
+#[derive(Deserialize)]
+struct Sha {
+    sha: String,
+}
+
+/// A branch's ref, pointing at its head commit.
+#[derive(Deserialize)]
+struct RefJson {
+    object: Sha,
+}
+
+#[derive(Deserialize)]
+struct CommitJson {
+    tree: Sha,
+}
+
 /// A PR or issue GitHub created.
 #[derive(Deserialize)]
 struct Created {
@@ -408,14 +427,37 @@ impl GitHub for RestOrg {
         Ok(found.is_some())
     }
 
+    /// Git Data API: the default branch's head and its tree, a tree on
+    /// top of it, a commit of that tree, and a ref for the new branch,
+    /// which GitHub refuses if the branch exists.
     fn create_branch_deleting(
         &mut self,
-        _: &Repo,
-        _: &str,
-        _: &Commit,
-        _: &[String],
+        repo: &Repo,
+        name: &str,
+        commit: &Commit,
+        deleted: &[String],
     ) -> anyhow::Result<()> {
-        bail!("the REST port can't create branches yet")
+        let path = self.repo_path(&repo.name);
+        let default_branch = &repo.default_branch;
+        let head: RefJson = self.get(&format!("{path}/git/ref/heads/{default_branch}"))?;
+        let head = head.object.sha;
+        let base: CommitJson = self.get(&format!("{path}/git/commits/{head}"))?;
+        let written = commit.files.iter().map(|(file, content)| {
+            json!({"path": file, "mode": FILE_MODE, "type": "blob", "content": content})
+        });
+        let removed = deleted
+            .iter()
+            .map(|file| json!({"path": file, "mode": FILE_MODE, "type": "blob", "sha": null}));
+        let entries: Vec<Value> = written.chain(removed).collect();
+        let tree = json!({"base_tree": base.tree.sha, "tree": entries});
+        let tree: Sha = self.send(Method::POST, &format!("{path}/git/trees"), &tree)?;
+        // Without author and committer, an App's commit is signed by GitHub.
+        let new_commit = json!({"message": commit.message, "tree": tree.sha, "parents": [head]});
+        let new_commit: Sha =
+            self.send(Method::POST, &format!("{path}/git/commits"), &new_commit)?;
+        let branch = json!({"ref": format!("refs/heads/{name}"), "sha": new_commit.sha});
+        let _: Value = self.send(Method::POST, &format!("{path}/git/refs"), &branch)?;
+        Ok(())
     }
 
     fn open_pull_request(&mut self, repo: &Repo, pr: &NewPullRequest) -> anyhow::Result<u64> {
