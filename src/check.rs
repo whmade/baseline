@@ -29,7 +29,14 @@ pub fn run(
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     let repos = github.list_repos()?;
-    let selected = repos.iter().filter(|repo| !repo.archived);
+    let selected: Vec<&Repo> = match &options.repo {
+        Some(name) => match repos.iter().find(|repo| repo.name == *name) {
+            None => bail!("the org has no repo {name}"),
+            Some(repo) if repo.archived => bail!("the repo {name} is archived"),
+            Some(repo) => vec![repo],
+        },
+        None => repos.iter().filter(|repo| !repo.archived).collect(),
+    };
     let mut rows = Vec::new();
     for repo in selected {
         rows.push(

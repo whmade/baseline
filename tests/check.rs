@@ -201,6 +201,39 @@ fn an_unexpected_entry_in_a_layer_fails_the_run() {
 }
 
 #[test]
+fn repo_option_limits_the_run_to_one_repo() {
+    let definition = DefinitionDir::new().file("layers/base/synced/LICENSE", "Apache License\n");
+    let mut org = FakeOrg::new("whmade")
+        .with_repo(FakeRepo::new("one"))
+        .with_repo(FakeRepo::new("two"));
+
+    let out = definition.check(&mut org, &["--dry-run", "--repo", "two"]);
+
+    assert_eq!(summary_row(&out, "two"), Some(base_row(1)), "{out}");
+    assert_eq!(summary_row(&out, "one"), None, "{out}");
+}
+
+#[test]
+fn repo_option_naming_no_repo_of_the_org_fails() {
+    let definition = DefinitionDir::new().file("layers/base/synced/LICENSE", "Apache License\n");
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("one"));
+
+    let error = definition.check_error(&mut org, &["--dry-run", "--repo", "typo"]);
+
+    assert_eq!(error, "the org has no repo typo");
+}
+
+#[test]
+fn repo_option_naming_an_archived_repo_fails() {
+    let definition = DefinitionDir::new().file("layers/base/synced/LICENSE", "Apache License\n");
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("old").archived());
+
+    let error = definition.check_error(&mut org, &["--dry-run", "--repo", "old"]);
+
+    assert_eq!(error, "the repo old is archived");
+}
+
+#[test]
 fn a_repo_with_a_baseline_file_uses_its_layers_and_gets_one_pr_per_drifted_file() {
     let definition = DefinitionDir::new()
         .file("layers/base/synced/LICENSE", "Apache License\n")
