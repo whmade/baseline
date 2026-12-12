@@ -251,6 +251,50 @@ fn the_issue_turns_security_features_on_and_off_where_github_keeps_them() {
 }
 
 #[test]
+fn settings_github_free_hides_on_a_private_repo_are_warnings_not_issue_entries() {
+    let definition = DefinitionDir::new().file(
+        "layers/base/settings.yml",
+        "has_wiki: false\n\
+         allow_auto_merge: true\n\
+         private_vulnerability_reporting: true\n\
+         secret_scanning: enabled\n\
+         secret_scanning_push_protection: enabled\n",
+    );
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("hidden").private());
+
+    let out = definition.check(&mut org, &[]);
+
+    let [issue] = org.issues("hidden") else {
+        panic!("{:#?}", org.issues("hidden"))
+    };
+    assert!(
+        issue.body.contains("### `setting:has_wiki`"),
+        "{}",
+        issue.body
+    );
+    for name in [
+        "allow_auto_merge",
+        "private_vulnerability_reporting",
+        "secret_scanning",
+        "secret_scanning_push_protection",
+    ] {
+        assert!(!issue.body.contains(name), "{name}\n{}", issue.body);
+        assert!(
+            out.contains(&format!(
+                "Warning: setting:{name} not checked: \
+                 GitHub Free doesn't offer it on private repos\n"
+            )),
+            "{out}"
+        );
+    }
+    let warned = SummaryRow {
+        warnings: 4,
+        ..row(1)
+    };
+    assert_eq!(summary_row(&out, "hidden"), Some(warned), "{out}");
+}
+
+#[test]
 fn a_new_repo_whose_settings_all_match_gets_no_issue() {
     let definition = DefinitionDir::new().file(
         "layers/base/settings.yml",
