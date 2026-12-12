@@ -7,6 +7,9 @@
 //! file:README.md
 //! -->
 //! ```
+//!
+//! The first word is the scope: `bundle` for a new repo's bundle, `item`
+//! for the report of one drifted item of an adopted repo.
 
 use std::fmt;
 
@@ -20,6 +23,8 @@ const END: &str = "-->";
 pub enum Scope {
     /// The one PR or issue a new repo gets for all its drift.
     Bundle,
+    /// The PR or issue an adopted repo gets for one drifted item.
+    Item,
 }
 
 /// Whether a report is a PR or an issue.
@@ -46,6 +51,7 @@ impl Marker {
         let mut lines = inside.lines().map(str::trim);
         let scope = match lines.next()? {
             "bundle" => Scope::Bundle,
+            "item" => Scope::Item,
             _ => return None,
         };
         let check_ids = lines
@@ -88,6 +94,7 @@ impl fmt::Display for Marker {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let scope = match self.scope {
             Scope::Bundle => "bundle",
+            Scope::Item => "item",
         };
         writeln!(f, "{START}{scope}")?;
         for check_id in &self.check_ids {

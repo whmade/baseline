@@ -158,7 +158,11 @@ fn execute(
             github.create_branch(repo, &branch, &bundle.commit())?;
             github.open_pull_request(repo, &bundle.pull_request(branch))
         }
-        Action::OpenPr { .. } => bail!("opening a PR per drifted file is not implemented yet"),
+        Action::OpenPr(pr) => {
+            let branch = free_branch(github, repo, &pr.branch())?;
+            github.create_branch(repo, &branch, &pr.commit())?;
+            github.open_pull_request(repo, &pr.pull_request(branch))
+        }
         Action::OpenBundleIssue(bundle) => {
             let body = bundle.body(repo, expected_settings);
             github.create_issue(repo, reporter::BUNDLE_ISSUE_TITLE, &body)

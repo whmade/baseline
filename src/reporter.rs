@@ -21,7 +21,7 @@ pub enum Action {
     /// The single PR a new repo gets, with every drifted file.
     OpenBundlePr(BundlePr),
     /// The PR an adopted repo gets for one drifted file.
-    OpenPr { drift: Drift },
+    OpenPr(FilePr),
     /// The single issue a new repo gets, with every drifted setting.
     OpenBundleIssue(BundleIssue),
     /// The issue an adopted repo gets for one drifted setting.
@@ -30,6 +30,10 @@ pub enum Action {
 
 pub struct BundlePr {
     drifts: Vec<Drift>,
+}
+
+pub struct FilePr {
+    drift: Drift,
 }
 
 pub struct BundleIssue {
@@ -71,7 +75,7 @@ pub fn plan(status: RepoStatus, drifts: Vec<Drift>, open: &OpenReports) -> Plan 
         },
         RepoStatus::Adopted => unreported
             .into_iter()
-            .map(|drift| Action::OpenPr { drift })
+            .map(|drift| Action::OpenPr(FilePr { drift }))
             .collect(),
     };
     match (status, open.bundle(Kind::Issue)) {
@@ -103,7 +107,7 @@ impl Action {
         match self {
             Action::OpenBundlePr(bundle) => bundle.drifts.len(),
             Action::OpenBundleIssue(bundle) => bundle.drifts.len(),
-            Action::OpenPr { .. } | Action::OpenIssue { .. } => 1,
+            Action::OpenPr(_) | Action::OpenIssue { .. } => 1,
         }
     }
 }
@@ -184,13 +188,61 @@ fn diverge(exceptions: &[(CheckId, Option<String>)]) -> String {
     )
 }
 
+impl FilePr {
+    /// The branch to open the PR from, unless an earlier report took it:
+    /// `baseline/` and the check id. Git refs can't hold `:` and none of
+    /// their parts may start with `.`, so each run of characters other than
+    /// letters, digits and `_` becomes one `-`: `baseline/file-SECURITY-md`.
+    pub fn branch(&self) -> String {
+        let mut branch = String::from("baseline/");
+        for c in self.drift.check_id().to_string().chars() {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                branch.push(c);
+            } else if !branch.ends_with('-') {
+                branch.push('-');
+            }
+        }
+        branch
+    }
+
+    /// The commit that brings the file in line.
+    pub fn commit(&self) -> Commit {
+        Commit {
+            message: self.title(),
+            files: BTreeMap::from([file_fix(&self.drift)]),
+        }
+    }
+
+    /// The PR to open from `head`, a branch holding `commit()`.
+    pub fn pull_request(&self, head: String) -> NewPullRequest {
+        let marker = Marker {
+            scope: Scope::Item,
+            check_ids: vec![self.drift.check_id()],
+        };
+        NewPullRequest {
+            head,
+            title: self.title(),
+            body: marker.to_string(),
+        }
+    }
+
+    /// Also the subject of the squash commit, so imperative.
+    fn title(&self) -> String {
+        match &self.drift {
+            Drift::MissingFile { path, .. } => format!("Add {path} from the baseline"),
+            Drift::ChangedFile { path, .. } => format!("Update {path} to the baseline"),
+            Drift::ChangedSetting { .. } => unreachable!("a file PR holds only file drift"),
+        }
+    }
+}
+
 /// The path and content to write to resolve a file drift.
 fn file_fix(drift: &Drift) -> (String, String) {
     match drift {
         Drift::MissingFile { path, expected } | Drift::ChangedFile { path, expected } => {
             (path.clone(), expected.clone())
         }
-        Drift::ChangedSetting { .. } => unreachable!("a bundle PR holds only file drift"),
+        Drift::ChangedSetting { .. } => unreachable!("only file drift has a file fix"),
     }
 }
 
@@ -207,7 +259,7 @@ impl fmt::Display for Action {
                 }
                 Ok(())
             }
-            Action::OpenPr { drift } => write!(f, "PR for {drift}"),
+            Action::OpenPr(pr) => write!(f, "PR for {}", pr.drift),
             Action::OpenBundleIssue(bundle) => {
                 let count = bundle.drifts.len();
                 let settings = if count == 1 { "setting" } else { "settings" };
