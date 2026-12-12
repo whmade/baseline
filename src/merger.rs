@@ -1,8 +1,8 @@
 //! Merger: selects green Dependabot PRs and decides which to merge.
 
+use std::fmt;
 use std::io::Write;
 
-use anyhow::Context;
 use serde::Deserialize;
 
 use crate::check_id::CheckId;
@@ -36,6 +36,39 @@ struct RequiredCheck {
     integration_id: Option<u64>,
 }
 
+// The statuses of a Dependabot PR in the run summary.
+const MERGED: &str = "merged";
+const WOULD_MERGE: &str = "would merge";
+const NOT_READY: &str = "skipped: not ready";
+const MERGE_FAILED: &str = "skipped: error trying to merge";
+
+/// A Dependabot PR and what the merger did with it: a row of the run
+/// summary.
+struct SummaryRow {
+    repo: String,
+    /// The PR as a Markdown link to it.
+    pr: String,
+    status: &'static str,
+}
+
+/// The run summary: a Markdown table with one row per Dependabot PR.
+struct RunSummary(Vec<SummaryRow>);
+
+impl fmt::Display for RunSummary {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "## Summary\n")?;
+        if self.0.is_empty() {
+            return writeln!(f, "No open Dependabot PRs.");
+        }
+        writeln!(f, "| repo | PR | status |")?;
+        writeln!(f, "| --- | --- | --- |")?;
+        for row in &self.0 {
+            writeln!(f, "| {} | {} | {} |", row.repo, row.pr, row.status)?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, clap::Args)]
 pub struct Options {
     /// Print the PRs that would be merged and why the others are skipped,
@@ -50,20 +83,27 @@ pub fn run(
     github: &mut impl GitHub,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
+    let mut summary = RunSummary(Vec::new());
     for repo in github.list_repos()?.iter().filter(|repo| !repo.archived) {
-        merge_repo(definition, options, github, repo, out)
-            .with_context(|| format!("merging the PRs of {}/{}", repo.owner, repo.name))?;
+        if let Err(error) = merge_repo(definition, options, github, repo, &mut summary.0, out) {
+            let error = error.context(format!("merging the PRs of {}/{}", repo.owner, repo.name));
+            // Best effort: a failed write mustn't replace the error naming the repo.
+            let _ = write!(out, "\n{summary}");
+            return Err(error);
+        }
     }
+    write!(out, "{summary}")?;
     Ok(())
 }
 
 /// Merges the open PRs of `repo` that may be merged and says why it skips
-/// the others.
+/// the others; adds a row for each of Dependabot's to `rows`.
 fn merge_repo(
     definition: &Definition,
     options: &Options,
     github: &mut impl GitHub,
     repo: &Repo,
+    rows: &mut Vec<SummaryRow>,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     writeln!(out, "## {}/{}\n", repo.owner, repo.name)?;
@@ -84,15 +124,29 @@ fn merge_repo(
     }
     for pr in &prs {
         let (number, title, sha) = (pr.number, &pr.title, &pr.head_sha);
-        match objection(github, repo, pr, required.as_deref())? {
-            Some(reason) => writeln!(out, "- Skipped #{number} \"{title}\": {reason}")?,
-            None if options.dry_run => {
-                writeln!(out, "- Would merge #{number} \"{title}\" at {sha}")?;
-            }
+        let skipped = |reason: String| format!("Skipped #{number} \"{title}\": {reason}");
+        let (status, line) = match objection(github, repo, pr, required.as_deref())? {
+            Some(reason) => (NOT_READY, skipped(reason)),
+            None if options.dry_run => (
+                WOULD_MERGE,
+                format!("Would merge #{number} \"{title}\" at {sha}"),
+            ),
             None => match merge(github, repo, pr) {
-                None => writeln!(out, "- Merged #{number} \"{title}\" at {sha}")?,
-                Some(reason) => writeln!(out, "- Skipped #{number} \"{title}\": {reason}")?,
+                None => (MERGED, format!("Merged #{number} \"{title}\" at {sha}")),
+                Some(reason) => (MERGE_FAILED, skipped(reason)),
             },
+        };
+        writeln!(out, "- {line}")?;
+        // Only Dependabot's PRs can be merged, so only they get a row.
+        if pr.author == DEPENDABOT {
+            let (owner, name) = (&repo.owner, &repo.name);
+            let link =
+                format!("[#{number} {title}](https://github.com/{owner}/{name}/pull/{number})");
+            rows.push(SummaryRow {
+                repo: name.clone(),
+                pr: link,
+                status,
+            });
         }
     }
     writeln!(out)?;

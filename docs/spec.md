@@ -250,8 +250,12 @@ exceptions:
 - Merges a candidate with squash once every required check has passed. The required checks are the ruleset's, adjusted by the repo's `expected` exception if it has one.
 - On public repos GitHub enforces the ruleset on the App like on anyone else; the App has no bypass. On private repos, where Free enforces no ruleset, the merger verifies the required checks itself.
 - Never merges with failing or pending required checks. Up to an hour of delay is accepted.
+- Merges nothing in a repo whose required checks come out empty or unknown, for example: a repo that opts out, ignores `ruleset:required_status_checks` or has no ruleset requires none, and one with an invalid baseline file has unknown ones.
+- A check the ruleset pins to an app passes only on that app's check runs. A commit status never passes it, because the REST API doesn't say which app set a status.
 - A merge request that fails skips that PR with the error, and the run goes on with the other PRs and repos; the next run checks the PR from the start. That covers GitHub refusing the merge, for example for a conflict or a ruleset it enforces, with GitHub's reason, as well as a 5xx or a network error.
 - An error reading a repo's PRs, their commits or their checks still fails the run.
+- Run summary, after the per repo sections: one row per Dependabot PR with its repo, a link to it and its status: `merged` (`would merge` in a dry run), `skipped: not ready` (not a candidate, a failed guard, no or unknown required checks, or required checks failing or pending) or `skipped: error trying to merge`. Other PRs get no row; a run without Dependabot PRs says so instead of a table. A run that fails in a repo prints it too, with what it did up to the failure.
+- A dry run (`automerge --dry-run`) prints what it would merge and the run summary without writing anything.
 
 ### GitHub App
 
@@ -319,5 +323,5 @@ exceptions:
 - **Private Actions minutes:** called workflows run and bill in the calling repo, so making `baseline` public doesn't restore CI on git-foo and gerrit-pr.
 - **Auto merge on private repos:** Free doesn't offer it, so `setting:allow_auto_merge` on private repos ends up as a warning.
 - **Rollout:** on the first run every existing repo is new and gets a bundle. Expected exceptions: claude-marketplace keeps MIT; cssh-rs keeps its own larger CI and release; gerrit-pr is `base` only and keeps its own release; `.github` opts out with no layers.
-- **Before relying on the tamper guard,** confirm on a real Dependabot PR which author, committer and verification fields its commits carry.
+- **The tamper guard's fields** (settled in the review of #96): a real Dependabot commit, `ad64faa` of whmade/cssh-rs PR #449, carries `.author.login` `dependabot[bot]`, `.committer.login` `web-flow` and `.commit.verification` `{verified: true, reason: "valid"}`, and the PR's head and base repo are both whmade/cssh-rs.
 - **Decision trail:** grilling session of 2026-12-12, questions Q1 to Q35, plus the spec review (Dependabot owns caller versions and the merger merges them; the tamper guard stays).
