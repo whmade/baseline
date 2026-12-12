@@ -185,3 +185,78 @@ fn a_bundle_pr_with_only_the_baseline_file_offers_no_diverge() {
     assert_eq!(prs.len(), 1, "{out}");
     assert!(!prs[0].body.contains("## Diverge"), "{}", prs[0].body);
 }
+
+#[test]
+fn after_the_bundle_pr_is_closed_unmerged_the_next_run_opens_a_new_one() {
+    let definition = DefinitionDir::new()
+        .file("layers/base/synced/LICENSE", "Apache License\n")
+        .file(BASELINE_FILE, BASELINE_FILE_TEMPLATE);
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("empty"));
+    definition.check(&mut org, &[]);
+    let first = org.pull_requests("empty")[0].clone();
+    let first_branch = org.branch("empty", &first.head).cloned();
+    org.close_pull_request("empty", first.number);
+
+    let out = definition.check(&mut org, &[]);
+
+    let prs = org.pull_requests("empty");
+    assert_eq!(prs.len(), 2, "{out}");
+    let second = prs[1];
+    let second_number = second.number;
+    assert_ne!(second.head, first.head);
+    assert_eq!(second.body, first.body);
+    assert_eq!(
+        org.pull_request_files("empty", second.number),
+        files(&[
+            (".github/baseline.yml", "layers: [base]\n"),
+            ("LICENSE", "Apache License\n"),
+        ])
+    );
+    assert_eq!(org.branch("empty", &first.head).cloned(), first_branch);
+    assert_eq!(
+        summary_row(&out, "empty").map(|row| (row.newly_reported, row.already_reported)),
+        Some((2, 0)),
+        "{out}"
+    );
+
+    org.close_pull_request("empty", second_number);
+    let out = definition.check(&mut org, &[]);
+
+    let heads: Vec<_> = org
+        .pull_requests("empty")
+        .iter()
+        .map(|pr| pr.head.clone())
+        .collect();
+    assert_eq!(
+        heads,
+        ["baseline/adopt", "baseline/adopt-2", "baseline/adopt-3"],
+        "{out}"
+    );
+}
+
+#[test]
+fn opening_the_bundle_pr_leaves_the_default_branch_and_other_branches_untouched() {
+    let definition = DefinitionDir::new()
+        .file("layers/base/synced/LICENSE", "Apache License\n")
+        .file(BASELINE_FILE, BASELINE_FILE_TEMPLATE);
+    let mut org = FakeOrg::new("whmade").with_repo(
+        FakeRepo::new("busy")
+            .with_file("LICENSE", "MIT License\n")
+            .with_branch("baseline/adopt", &[("notes.md", "mine\n")])
+            .with_branch("feature", &[("LICENSE", "MIT License, v2\n")]),
+    );
+    let before = org.clone();
+
+    let out = definition.check(&mut org, &[]);
+
+    let prs = org.pull_requests("busy");
+    assert_eq!(prs.len(), 1, "{out}");
+    assert_eq!(prs[0].head, "baseline/adopt-2");
+    for branch in ["main", "baseline/adopt", "feature"] {
+        assert_eq!(
+            org.branch("busy", branch),
+            before.branch("busy", branch),
+            "{branch}"
+        );
+    }
+}
