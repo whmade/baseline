@@ -3,6 +3,8 @@
 //! The definition is a directory: `layers/<layer>/{synced,starter}/<path>`.
 //! A file whose name ends in `.jinja` is a template, rendered for each repo
 //! and placed at its path without the suffix; any other file is used as is.
+//! `layers/<layer>/settings.yml` maps setting names to the values a repo
+//! with that layer must have.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -13,7 +15,7 @@ use minijinja::syntax::SyntaxConfig;
 use minijinja::value::Value;
 use minijinja::{AutoEscape, Environment, UndefinedBehavior, context};
 
-use crate::github::Repo;
+use crate::github::{Repo, Setting, SettingValue};
 
 const TEMPLATE_SUFFIX: &str = ".jinja";
 
@@ -21,8 +23,12 @@ const TEMPLATE_SUFFIX: &str = ".jinja";
 /// context. A placeholder until the check reads the latest release.
 const BASELINE_RELEASE: &str = "v0.0.0";
 
+const SETTINGS_FILE: &str = "settings.yml";
+
 pub struct Definition {
     layers: BTreeMap<String, Vec<DefinedFile>>,
+    /// Each layer's `settings.yml`, by layer.
+    settings: BTreeMap<String, BTreeMap<Setting, SettingValue>>,
     templates: Environment<'static>,
 }
 
@@ -58,6 +64,7 @@ impl Definition {
     pub fn load(root: &Path) -> anyhow::Result<Self> {
         let mut definition = Self {
             layers: BTreeMap::new(),
+            settings: BTreeMap::new(),
             templates: template_environment()?,
         };
         for entry in read_dir(&root.join("layers"))? {
@@ -103,6 +110,17 @@ impl Definition {
         Ok(expected.into_values().collect())
     }
 
+    /// The settings a repo with `layers` must have. When two layers set the
+    /// same setting, the later layer wins.
+    pub fn settings(&self, layers: &[String]) -> BTreeMap<Setting, SettingValue> {
+        layers
+            .iter()
+            .filter_map(|layer| self.settings.get(layer))
+            .flatten()
+            .map(|(setting, value)| (*setting, value.clone()))
+            .collect()
+    }
+
     fn load_layer(&mut self, layer: &str, dir: &Path) -> anyhow::Result<Vec<DefinedFile>> {
         let mut files = Vec::new();
         for entry in read_dir(dir)? {
@@ -110,6 +128,14 @@ impl Definition {
             let kind = match kind_dir.as_str() {
                 "synced" => FileKind::Synced,
                 "starter" => FileKind::Starter,
+                SETTINGS_FILE => {
+                    let text = fs::read_to_string(&path)
+                        .with_context(|| format!("reading {}", path.display()))?;
+                    let settings = serde_norway::from_str(&text)
+                        .with_context(|| format!("parsing {}", path.display()))?;
+                    self.settings.insert(layer.to_string(), settings);
+                    continue;
+                }
                 _ => bail!("unexpected {} in the baseline definition", path.display()),
             };
             let mut tree = Vec::new();

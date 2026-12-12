@@ -3,6 +3,9 @@
 pub mod fake;
 
 use std::collections::BTreeMap;
+use std::fmt;
+
+use serde::Deserialize;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Repo {
@@ -45,6 +48,28 @@ pub struct Commit {
     pub files: BTreeMap<String, String>,
 }
 
+/// A repo setting the baseline can prescribe, in the order the GitHub UI
+/// shows them. Its name is the check id without `setting:`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Setting {
+    HasWiki,
+    HasProjects,
+    AllowMergeCommit,
+    AllowSquashMerge,
+    AllowRebaseMerge,
+    AllowUpdateBranch,
+    AllowAutoMerge,
+    DeleteBranchOnMerge,
+}
+
+/// A setting's value as the GitHub REST API reads and writes it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum SettingValue {
+    Bool(bool),
+}
+
 pub trait GitHub {
     /// Every repo of the org, archived ones included.
     fn list_repos(&self) -> anyhow::Result<Vec<Repo>>;
@@ -52,6 +77,9 @@ pub trait GitHub {
     /// The content of `path` on `repo`'s default branch, `None` if there is
     /// no such file.
     fn read_file(&self, repo: &Repo, path: &str) -> anyhow::Result<Option<String>>;
+
+    /// The value of `setting` on `repo`, `None` if GitHub returns none.
+    fn read_setting(&self, repo: &Repo, setting: Setting) -> anyhow::Result<Option<SettingValue>>;
 
     /// Every open PR of `repo`.
     fn list_open_pull_requests(&self, repo: &Repo) -> anyhow::Result<Vec<PullRequest>>;
@@ -66,4 +94,34 @@ pub trait GitHub {
 
     /// Opens `pr` into `repo`'s default branch and returns its number.
     fn open_pull_request(&mut self, repo: &Repo, pr: &NewPullRequest) -> anyhow::Result<u64>;
+}
+
+impl Setting {
+    /// The setting's name, as `serde` reads it: the REST API's field name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Setting::HasWiki => "has_wiki",
+            Setting::HasProjects => "has_projects",
+            Setting::AllowMergeCommit => "allow_merge_commit",
+            Setting::AllowSquashMerge => "allow_squash_merge",
+            Setting::AllowRebaseMerge => "allow_rebase_merge",
+            Setting::AllowUpdateBranch => "allow_update_branch",
+            Setting::AllowAutoMerge => "allow_auto_merge",
+            Setting::DeleteBranchOnMerge => "delete_branch_on_merge",
+        }
+    }
+}
+
+impl From<bool> for SettingValue {
+    fn from(value: bool) -> Self {
+        SettingValue::Bool(value)
+    }
+}
+
+impl fmt::Display for SettingValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SettingValue::Bool(value) => write!(f, "{value}"),
+        }
+    }
 }

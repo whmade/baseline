@@ -14,14 +14,23 @@ const BUNDLE_PR_TITLE: &str = "Adopt the baseline";
 /// The branch a bundle PR comes from.
 pub const BUNDLE_BRANCH: &str = "baseline/adopt";
 
+pub const BUNDLE_ISSUE_TITLE: &str = "Adopt the baseline settings";
+
+#[allow(clippy::enum_variant_names)]
 pub enum Action {
     /// The single PR a new repo gets, with every drifted file.
     OpenBundlePr(BundlePr),
     /// The PR an adopted repo gets for one drifted file.
     OpenPr { drift: Drift },
+    /// The single issue a new repo gets, with every drifted setting.
+    OpenBundleIssue(BundleIssue),
 }
 
 pub struct BundlePr {
+    drifts: Vec<Drift>,
+}
+
+pub struct BundleIssue {
     drifts: Vec<Drift>,
 }
 
@@ -40,14 +49,16 @@ pub struct Plan {
 pub fn plan(status: RepoStatus, drifts: Vec<Drift>, open: &OpenReports) -> Plan {
     let mut already_reported: BTreeMap<u64, Vec<Drift>> = BTreeMap::new();
     let mut unreported = Vec::new();
+    let mut settings = Vec::new();
     for drift in drifts {
         match open.covering(&drift.check_id()) {
             Some(number) => already_reported.entry(number).or_default().push(drift),
+            None if drift.is_setting() => settings.push(drift),
             None => unreported.push(drift),
         }
     }
     let mut waiting = None;
-    let actions = match status {
+    let mut actions = match status {
         RepoStatus::New if unreported.is_empty() => Vec::new(),
         RepoStatus::New => match open.bundle() {
             Some(number) => {
@@ -61,6 +72,9 @@ pub fn plan(status: RepoStatus, drifts: Vec<Drift>, open: &OpenReports) -> Plan 
             .map(|drift| Action::OpenPr { drift })
             .collect(),
     };
+    if status == RepoStatus::New && !settings.is_empty() {
+        actions.push(Action::OpenBundleIssue(BundleIssue { drifts: settings }));
+    }
     Plan {
         already_reported,
         waiting,
@@ -73,6 +87,7 @@ impl Action {
     pub fn drift_count(&self) -> usize {
         match self {
             Action::OpenBundlePr(bundle) => bundle.drifts.len(),
+            Action::OpenBundleIssue(bundle) => bundle.drifts.len(),
             Action::OpenPr { .. } => 1,
         }
     }
@@ -160,6 +175,7 @@ fn file_fix(drift: &Drift) -> (String, String) {
         Drift::MissingFile { path, expected } | Drift::ChangedFile { path, expected } => {
             (path.clone(), expected.clone())
         }
+        Drift::ChangedSetting { .. } => unreachable!("a bundle PR holds only file drift"),
     }
 }
 
@@ -177,6 +193,16 @@ impl fmt::Display for Action {
                 Ok(())
             }
             Action::OpenPr { drift } => write!(f, "PR for {drift}"),
+            Action::OpenBundleIssue(bundle) => {
+                let count = bundle.drifts.len();
+                let settings = if count == 1 { "setting" } else { "settings" };
+                let title = BUNDLE_ISSUE_TITLE;
+                write!(f, "bundle issue \"{title}\" with {count} {settings}:")?;
+                for drift in &bundle.drifts {
+                    write!(f, "\n- {drift}")?;
+                }
+                Ok(())
+            }
         }
     }
 }
