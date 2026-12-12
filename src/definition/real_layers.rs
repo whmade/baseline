@@ -1,6 +1,6 @@
-//! The real `base` layer at the repo root, rendered for a sample repo. The
-//! CLI shows only paths, so these tests render through the definition
-//! directly.
+//! The real `base` and `rust` layers at the repo root, rendered for a
+//! sample repo. The CLI shows only paths, so these tests render through
+//! the definition directly.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -86,8 +86,62 @@ fn the_base_layer_names_the_repo_where_it_should_and_leaves_no_template_syntax()
 }
 
 #[test]
+fn the_rust_layer_adds_its_starters_and_its_ci_calls_the_rust_checks_caller() {
+    let base = render(&["base"]);
+    let rust = render(&["base", "rust"]);
+
+    let added: Vec<(&str, FileKind)> = rust
+        .iter()
+        .filter(|(path, _)| !base.contains_key(*path))
+        .map(|(path, (kind, _))| (path.as_str(), *kind))
+        .collect();
+    assert_eq!(
+        added,
+        [
+            ("clippy.toml", FileKind::Starter),
+            ("rust-toolchain.toml", FileKind::Starter),
+            ("rustfmt.toml", FileKind::Starter),
+        ]
+    );
+    let ci = ".github/workflows/pre-submit.yml";
+    assert_eq!(rust[ci].0, FileKind::Starter);
+    for expected in [
+        "uses: ./.github/workflows/rust-checks.yml\n",
+        "needs: [rust-checks]\n",
+    ] {
+        let file = content(&rust, ci);
+        assert!(file.contains(expected), "{ci} lacks {expected:?}:\n{file}");
+    }
+    for (path, (_, content)) in &rust {
+        assert!(!has_template_syntax(content), "{path}:\n{content}");
+    }
+}
+
+#[test]
+fn the_rust_layer_replaces_the_claude_settings_and_the_gitignore() {
+    let base = render(&["base"]);
+    let rust = render(&["base", "rust"]);
+
+    let settings = ".claude/settings.json";
+    assert_eq!(rust[settings].0, FileKind::Synced);
+    assert!(!content(&base, settings).contains("rust-analyzer-lsp"));
+    for plugin in [
+        "workflows@whmade",
+        "mattpocock-skills@claude-plugins-official",
+        "rust-analyzer-lsp@whmade",
+    ] {
+        let enabled = format!("\"{plugin}\": true");
+        assert!(content(&rust, settings).contains(&enabled), "{plugin}");
+    }
+    let official = "\"rust-analyzer-lsp@claude-plugins-official\": false";
+    assert!(content(&rust, settings).contains(official));
+    assert_eq!(content(&base, ".gitignore"), "/.scratch/\n");
+    assert_eq!(content(&rust, ".gitignore"), "/target\n/.scratch/\n");
+}
+
+#[test]
 fn no_file_mentions_the_maintainers_personal_workflow() {
-    for (path, (_, content)) in render(&["base"]) {
+    for (path, (_, content)) in render(&["base", "rust"]) {
         let content = content.to_lowercase();
         for personal in ["paseo", "sandbox", "karpathy", "whme"] {
             assert!(!content.contains(personal), "{path} mentions {personal}");
@@ -97,7 +151,7 @@ fn no_file_mentions_the_maintainers_personal_workflow() {
 
 #[test]
 fn configuration_files_carry_no_comment_lines() {
-    for (path, (_, content)) in render(&["base"]) {
+    for (path, (_, content)) in render(&["base", "rust"]) {
         let name = path.rsplit('/').next().unwrap_or(&path);
         let configuration = [".yml", ".yaml", ".toml"]
             .iter()
