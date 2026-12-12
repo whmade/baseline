@@ -9,11 +9,12 @@ use crate::check_id::CheckId;
 use crate::definition::Definition;
 use crate::drift::{self, Drift, RepoState};
 use crate::github::{
-    GitHub, RefusedByPlan, Repo, Setting, SettingValue, StackedPullRequest, Visibility,
+    GitHub, PullRequest, PullRequestCommit, RefusedByPlan, Repo, Setting, SettingValue,
+    StackedPullRequest, Visibility,
 };
-use crate::marker::{Kind, Marker, OpenReports};
+use crate::marker::{Kind, Marker, OpenReports, Scope};
 use crate::repo_file::{RepoBaselineFile, RepoStatus};
-use crate::reporter::Action;
+use crate::reporter::{Action, OpenPr};
 use crate::summary::{RepoSummary, RunSummary};
 use crate::{repo_file, reporter, ruleset};
 
@@ -230,6 +231,8 @@ fn check_repo(
         ..RepoSummary::default()
     };
     let plan = reporter::plan(status, drifts, &open, &definition.groups(layers)?);
+    let prs = inspect(github, repo, &open_prs, &plan.already_reported)?;
+    let refreshes = reporter::refreshes(&plan.already_reported, &prs);
     for (number, drifts) in &plan.already_reported {
         writeln!(out, "Already reported in #{number}:")?;
         for drift in drifts {
@@ -251,6 +254,16 @@ fn check_repo(
         }
         writeln!(out)?;
     }
+    // Refreshed drift stays counted as already reported.
+    for refresh in &refreshes {
+        let number = refresh.number;
+        if options.dry_run {
+            writeln!(out, "Would refresh #{number}: {refresh}\n")?;
+        } else {
+            github.update_branch(repo, &refresh.update)?;
+            writeln!(out, "Refreshed #{number}: {refresh}\n")?;
+        }
+    }
     for action in plan.actions {
         if options.dry_run {
             writeln!(out, "Would open {action}\n")?;
@@ -264,6 +277,43 @@ fn check_repo(
         summary.newly_reported += action.drift_count();
     }
     Ok(summary)
+}
+
+/// The `open_prs` of `repo` as refreshing needs them. Of each that reports
+/// drift (`reported`, by number), it lists the commits; if all are the
+/// check's own, it reads the files the drift's fix writes or deletes at the
+/// head, the last commit listed.
+fn inspect<'a>(
+    github: &impl GitHub,
+    repo: &Repo,
+    open_prs: &'a [PullRequest],
+    reported: &BTreeMap<u64, Vec<Drift>>,
+) -> anyhow::Result<Vec<OpenPr<'a>>> {
+    let mut prs = Vec::new();
+    for pull_request in open_prs {
+        let marker = Marker::find(&pull_request.body);
+        let mut pr = OpenPr {
+            pull_request,
+            bundle: marker.is_some_and(|marker| marker.scope == Scope::Bundle),
+            untouched_head: None,
+            files: BTreeMap::new(),
+        };
+        if let Some(drifts) = reported.get(&pull_request.number) {
+            let commits = github.list_pull_request_commits(repo, pull_request.number)?;
+            if commits.iter().all(PullRequestCommit::is_the_checks) {
+                pr.untouched_head = commits.last().map(|commit| commit.sha.clone());
+            }
+            if let Some(head) = &pr.untouched_head {
+                for path in reporter::paths(drifts) {
+                    if let Some(content) = github.read_file_at(repo, head, &path)? {
+                        pr.files.insert(path, content);
+                    }
+                }
+            }
+        }
+        prs.push(pr);
+    }
+    Ok(prs)
 }
 
 /// Reports the `problems` of `repo`'s baseline file in an issue of its own, unless one

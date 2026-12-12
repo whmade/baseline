@@ -6,13 +6,25 @@ mod common;
 
 use baseline::github::fake::{FakeOrg, FakeRepo};
 use baseline::github::{BranchUpdate, Commit, GitHub, PullRequestCommit};
-use common::DefinitionDir;
+use common::{DefinitionDir, SummaryRow, summary_row};
 
 const BRANCH: &str = "baseline/file-LICENSE";
 
 /// A repo whose default branch has a baseline file.
 fn adopted(name: &str) -> FakeRepo {
     FakeRepo::new(name).with_file(".github/baseline.yml", "layers: [base]\n")
+}
+
+/// A row of a repo with only the base layer, without exceptions or warnings.
+fn row(drift_found: usize, newly_reported: usize, already_reported: usize) -> SummaryRow {
+    SummaryRow {
+        layers: "base".to_string(),
+        drift_found,
+        newly_reported,
+        already_reported,
+        ignored_by_exception: 0,
+        warnings: 0,
+    }
 }
 
 /// A definition whose base layer syncs `LICENSE` with `content`.
@@ -114,4 +126,82 @@ fn a_branch_update_fails_once_someone_pushed_after_the_check_found_the_head() {
 
     assert!(error.to_string().contains("not a fast forward"), "{error}");
     assert_eq!(org, before);
+}
+
+#[test]
+fn a_changed_synced_file_refreshes_the_untouched_pr_instead_of_opening_another() {
+    let mut org = reported();
+    let main = org.branch("drifted", "main").cloned();
+
+    let out = license("Apache License 2.0\n").check(&mut org, &[]);
+
+    let [pr] = org.pull_requests("drifted")[..] else {
+        panic!("{out}")
+    };
+    let files = org.pull_request_files("drifted", pr.number);
+    assert_eq!(
+        files,
+        [("LICENSE".into(), "Apache License 2.0\n".into())].into()
+    );
+    let [_, refresh] = &commits(&org, 1)[..] else {
+        panic!("{out}")
+    };
+    assert!(refresh.is_the_checks(), "{}", refresh.message);
+    assert!(
+        out.contains(
+            "Already reported in #1:\n- file:LICENSE (differs)\n\n\
+             Refreshed #1: PR for file:LICENSE (differs)\n\n"
+        ),
+        "{out}"
+    );
+    assert_eq!(summary_row(&out, "drifted"), Some(row(1, 0, 1)), "{out}");
+    assert_eq!(org.branch("drifted", "main").cloned(), main);
+}
+
+#[test]
+fn a_dry_run_shows_the_refresh_and_writes_nothing() {
+    let mut org = reported();
+    let before = org.clone();
+
+    let out = license("Apache License 2.0\n").check(&mut org, &["--dry-run"]);
+
+    assert_eq!(org, before, "{out}");
+    assert!(
+        out.contains("Would refresh #1: PR for file:LICENSE (differs)\n\n"),
+        "{out}"
+    );
+    assert_eq!(summary_row(&out, "drifted"), Some(row(1, 0, 1)), "{out}");
+}
+
+#[test]
+fn a_pr_with_someone_elses_commit_is_left_as_is_and_still_counts_as_already_reported() {
+    let mut org = reported();
+    org.push("drifted", BRANCH, &[("LICENSE", "Apache License, ours\n")]);
+    let before = org.clone();
+
+    let out = license("Apache License 2.0\n").check(&mut org, &[]);
+
+    assert_eq!(org, before, "{out}");
+    assert!(
+        out.contains("Already reported in #1:\n- file:LICENSE (differs)\n\n## Summary"),
+        "{out}"
+    );
+    assert_eq!(summary_row(&out, "drifted"), Some(row(1, 0, 1)), "{out}");
+}
+
+#[test]
+fn an_untouched_pr_whose_file_the_baseline_still_renders_the_same_is_not_rewritten() {
+    let mut org = reported();
+    let before = org.clone();
+    let definition =
+        license("Apache License\n").file("layers/base/synced/SECURITY.md", "Report privately.\n");
+
+    let out = definition.check(&mut org, &[]);
+
+    assert_eq!(commits(&org, 1), commits(&before, 1));
+    assert!(
+        out.contains("Opened #2: PR for file:SECURITY.md (missing)\n"),
+        "{out}"
+    );
+    assert!(!out.contains("Refreshed"), "{out}");
 }
