@@ -5,6 +5,7 @@ mod definition;
 mod drift;
 pub mod github;
 mod merger;
+mod repo_file;
 
 use std::io::Write;
 use std::path::PathBuf;
