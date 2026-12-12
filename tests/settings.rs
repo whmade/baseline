@@ -12,12 +12,14 @@ use common::{DefinitionDir, SummaryRow, run_check, summary_row};
 
 #[test]
 fn the_base_layer_prescribes_the_settings_of_the_spec() {
-    let mut org = FakeOrg::new("whmade").with_repo(
-        FakeRepo::new("fresh")
-            .with_setting(Setting::AllowSquashMerge, false)
-            .with_setting(Setting::DefaultWorkflowPermissions, "write")
-            .with_setting(Setting::DependabotAlerts, false),
-    );
+    let mut org = FakeOrg::new("whmade")
+        .with_release("baseline", "v1.0.0")
+        .with_repo(
+            FakeRepo::new("fresh")
+                .with_setting(Setting::AllowSquashMerge, false)
+                .with_setting(Setting::DefaultWorkflowPermissions, "write")
+                .with_setting(Setting::DependabotAlerts, false),
+        );
     let definition = Path::new(env!("CARGO_MANIFEST_DIR"));
 
     let (result, out) = run_check(definition, &mut org, &["--dry-run"]);
