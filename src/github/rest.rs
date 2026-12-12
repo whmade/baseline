@@ -13,7 +13,7 @@ use ureq::http::{self, Method};
 use super::{
     BranchUpdate, CheckRun, Commit, CommitStatus, GitHub, Issue, NewPullRequest, PullRequest,
     PullRequestCommit, RefusedByPlan, Repo, Ruleset, Setting, SettingValue, StackedPullRequest,
-    Visibility,
+    Visibility, marked_message,
 };
 
 #[cfg(test)]
@@ -171,6 +171,34 @@ impl RestOrg {
 
     fn repo_path(&self, repo: &str) -> String {
         format!("/repos/{}/{repo}", self.owner)
+    }
+
+    /// Writes `commit`, which also deletes `deleted`, on `head` in the repo at
+    /// `path`, marked as the check's ([`marked_message`]); returns its sha
+    /// and moves no branch.
+    fn write_commit(
+        &self,
+        path: &str,
+        head: &str,
+        commit: &Commit,
+        deleted: &[String],
+    ) -> anyhow::Result<String> {
+        let base: CommitJson = self.get(&format!("{path}/git/commits/{head}"))?;
+        let written = commit.files.iter().map(|(file, content)| {
+            json!({"path": file, "mode": FILE_MODE, "type": "blob", "content": content})
+        });
+        let removed = deleted
+            .iter()
+            .map(|file| json!({"path": file, "mode": FILE_MODE, "type": "blob", "sha": null}));
+        let entries: Vec<Value> = written.chain(removed).collect();
+        let tree = json!({"base_tree": base.tree.sha, "tree": entries});
+        let tree: Sha = self.send(Method::POST, &format!("{path}/git/trees"), &tree)?;
+        let message = marked_message(&commit.message, &tree.sha);
+        // Without author and committer, an App's commit is signed by GitHub.
+        let new_commit = json!({"message": message, "tree": tree.sha, "parents": [head]});
+        let new_commit: Sha =
+            self.send(Method::POST, &format!("{path}/git/commits"), &new_commit)?;
+        Ok(new_commit.sha)
     }
 
     /// The JSON value of `setting` on `repo`, `null` if GitHub returns none.
@@ -506,9 +534,8 @@ impl GitHub for RestOrg {
         Ok(found.is_some())
     }
 
-    /// Git Data API: the default branch's head and its tree, a tree on
-    /// top of it, a commit of that tree, and a ref for the new branch,
-    /// which GitHub refuses if the branch exists.
+    /// Git Data API: the default branch's head, a commit on it, and a ref
+    /// for the new branch, which GitHub refuses if the branch exists.
     fn create_branch_deleting(
         &mut self,
         repo: &Repo,
@@ -519,28 +546,21 @@ impl GitHub for RestOrg {
         let path = self.repo_path(&repo.name);
         let default_branch = &repo.default_branch;
         let head: RefJson = self.get(&format!("{path}/git/ref/heads/{default_branch}"))?;
-        let head = head.object.sha;
-        let base: CommitJson = self.get(&format!("{path}/git/commits/{head}"))?;
-        let written = commit.files.iter().map(|(file, content)| {
-            json!({"path": file, "mode": FILE_MODE, "type": "blob", "content": content})
-        });
-        let removed = deleted
-            .iter()
-            .map(|file| json!({"path": file, "mode": FILE_MODE, "type": "blob", "sha": null}));
-        let entries: Vec<Value> = written.chain(removed).collect();
-        let tree = json!({"base_tree": base.tree.sha, "tree": entries});
-        let tree: Sha = self.send(Method::POST, &format!("{path}/git/trees"), &tree)?;
-        // Without author and committer, an App's commit is signed by GitHub.
-        let new_commit = json!({"message": commit.message, "tree": tree.sha, "parents": [head]});
-        let new_commit: Sha =
-            self.send(Method::POST, &format!("{path}/git/commits"), &new_commit)?;
-        let branch = json!({"ref": format!("refs/heads/{name}"), "sha": new_commit.sha});
+        let new_commit = self.write_commit(&path, &head.object.sha, commit, deleted)?;
+        let branch = json!({"ref": format!("refs/heads/{name}"), "sha": new_commit});
         let _: Value = self.send(Method::POST, &format!("{path}/git/refs"), &branch)?;
         Ok(())
     }
 
-    fn update_branch(&mut self, _: &Repo, _: &BranchUpdate) -> anyhow::Result<String> {
-        bail!("the REST port can't update a branch yet")
+    /// Git Data API: a commit on `update.head`, and the branch's ref moved
+    /// to it without force.
+    fn update_branch(&mut self, repo: &Repo, update: &BranchUpdate) -> anyhow::Result<String> {
+        let path = self.repo_path(&repo.name);
+        let new_commit = self.write_commit(&path, &update.head, &update.commit, &update.deleted)?;
+        let branch = format!("{path}/git/refs/heads/{}", update.branch);
+        let moved = json!({"sha": new_commit, "force": false});
+        let _: Value = self.send(Method::PATCH, &branch, &moved)?;
+        Ok(new_commit)
     }
 
     fn open_pull_request(&mut self, repo: &Repo, pr: &NewPullRequest) -> anyhow::Result<u64> {
