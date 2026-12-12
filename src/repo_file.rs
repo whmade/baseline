@@ -1,5 +1,6 @@
 //! Repo baseline file: the `.github/baseline.yml` declaring a repo's layers.
 
+use std::collections::HashSet;
 use std::fmt;
 
 use serde::{Deserialize, Deserializer, de};
@@ -25,6 +26,9 @@ pub struct RepoBaselineFile {
     pub layers: Vec<String>,
 }
 
+/// The layer every repo's layers start with.
+const BASE_LAYER: &str = "base";
+
 /// Reads a baseline file; `Err` says what makes it invalid.
 pub fn parse(text: &str) -> Result<RepoBaselineFile, String> {
     serde_norway::from_str(text).map_err(|error| format!("unreadable: {error}"))
@@ -36,9 +40,29 @@ fn explicit_layers<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Str
         .ok_or_else(|| de::Error::custom("`layers` has no value; write `layers: []` to opt out"))
 }
 
+impl RepoBaselineFile {
+    /// What makes the declared layers invalid; `has_layer` tells whether the
+    /// baseline defines a layer.
+    pub fn layer_problems(&self, has_layer: impl Fn(&str) -> bool) -> Vec<String> {
+        let mut seen = HashSet::new();
+        let mut problems = Vec::new();
+        for layer in &self.layers {
+            if !seen.insert(layer) {
+                problems.push(format!("duplicate layer `{layer}`"));
+            } else if !has_layer(layer) {
+                problems.push(format!("unknown layer `{layer}`"));
+            }
+        }
+        if self.layers.first().is_some_and(|first| first != BASE_LAYER) {
+            problems.push(format!("the first layer must be `{BASE_LAYER}`"));
+        }
+        problems
+    }
+}
+
 /// The layers of a repo that has no baseline file yet.
 pub fn detect_layers(has_rust_marker: bool) -> Vec<String> {
-    let mut layers = vec!["base".to_string()];
+    let mut layers = vec![BASE_LAYER.to_string()];
     if has_rust_marker {
         layers.push("rust".to_string());
     }

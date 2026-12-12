@@ -7,11 +7,13 @@ mod common;
 use baseline::github::fake::{FakeOrg, FakeRepo};
 use common::{DefinitionDir, SummaryRow, summary_row};
 
-/// LICENSE and `setting:has_wiki` differ on a fresh repo.
+/// LICENSE and `setting:has_wiki` differ on a fresh repo; a `rust` layer
+/// adds `rustfmt.toml`.
 fn license_and_wiki() -> DefinitionDir {
     DefinitionDir::new()
         .file("layers/base/synced/LICENSE", "Apache License\n")
         .file("layers/base/settings.yml", "has_wiki: false\n")
+        .file("layers/rust/starter/rustfmt.toml", "edition = \"2024\"\n")
 }
 
 /// A repo whose default branch has the baseline file `text`.
@@ -65,6 +67,30 @@ fn an_unreadable_baseline_file_gets_an_issue_naming_the_problem() {
          file:.github/baseline.yml\n\
          -->\n"
     );
+}
+
+#[test]
+fn a_baseline_file_naming_a_layer_the_baseline_lacks_gets_an_issue() {
+    let body = invalid_file_issue("layers: [base, rsut]\n");
+
+    assert!(body.contains(":\n\n- unknown layer `rsut`\n\n"), "{body}");
+}
+
+#[test]
+fn a_baseline_file_whose_layers_do_not_start_with_base_gets_an_issue() {
+    let body = invalid_file_issue("layers: [rust, base]\n");
+
+    assert!(
+        body.contains(":\n\n- the first layer must be `base`\n\n"),
+        "{body}"
+    );
+}
+
+#[test]
+fn a_baseline_file_listing_a_layer_twice_gets_an_issue() {
+    let body = invalid_file_issue("layers: [base, rust, base]\n");
+
+    assert!(body.contains(":\n\n- duplicate layer `base`\n\n"), "{body}");
 }
 
 #[test]

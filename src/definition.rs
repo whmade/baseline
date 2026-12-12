@@ -87,6 +87,11 @@ impl Definition {
         Ok(definition)
     }
 
+    /// Whether the baseline defines the layer `name`.
+    pub fn has_layer(&self, name: &str) -> bool {
+        self.layers.contains_key(name)
+    }
+
     /// Whether any layer has a caller.
     pub fn has_callers(&self) -> bool {
         self.layers
