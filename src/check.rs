@@ -80,8 +80,12 @@ fn check_repo(
 ) -> anyhow::Result<RepoSummary> {
     writeln!(out, "## {}/{}\n", repo.owner, repo.name)?;
     let (status, layers) = match github.read_file(repo, repo_file::PATH)? {
-        Some(text) => match repo_file::parse(&text) {
-            Ok(file) if file.layers.is_empty() => {
+        Some(text) => {
+            let file = match repo_file::parse(&text) {
+                Ok(file) => file,
+                Err(problem) => return report_invalid_file(options, github, repo, &[problem], out),
+            };
+            if file.layers.is_empty() {
                 writeln!(out, "{}, layers: {OPTED_OUT}\n", RepoStatus::Adopted)?;
                 return Ok(RepoSummary {
                     repo: repo.name.clone(),
@@ -89,9 +93,12 @@ fn check_repo(
                     ..RepoSummary::default()
                 });
             }
-            Ok(file) => (RepoStatus::Adopted, file.layers),
-            Err(problem) => return report_invalid_file(options, github, repo, &[problem], out),
-        },
+            let problems = file.layer_problems(|layer| definition.has_layer(layer));
+            if !problems.is_empty() {
+                return report_invalid_file(options, github, repo, &problems, out);
+            }
+            (RepoStatus::Adopted, file.layers)
+        }
         None => {
             let has_rust_marker = github.read_file(repo, repo_file::RUST_MARKER)?.is_some();
             (RepoStatus::New, repo_file::detect_layers(has_rust_marker))

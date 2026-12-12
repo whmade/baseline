@@ -354,11 +354,11 @@ fn a_repo_with_a_baseline_file_uses_its_layers_and_gets_one_pr_per_drifted_file(
 }
 
 #[test]
-#[should_panic(expected = "checking whmade/typo")]
+#[should_panic(expected = "checking whmade/rusty")]
 fn an_error_while_checking_a_repo_names_the_repo() {
+    // A `Cargo.toml` asks for a `rust` layer this definition lacks.
     let definition = DefinitionDir::new().file("layers/base/synced/LICENSE", "Apache License\n");
-    let mut org = FakeOrg::new("whmade").with_repo(
-        FakeRepo::new("typo").with_file(".github/baseline.yml", "layers: [base, rsut]\n"),
-    );
+    let mut org = FakeOrg::new("whmade")
+        .with_repo(FakeRepo::new("rusty").with_file("Cargo.toml", "[package]\n"));
     definition.check(&mut org, &["--dry-run"]);
 }
