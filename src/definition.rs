@@ -8,9 +8,9 @@
 //! with that layer must have. `layers/<layer>/retired.yml` lists the files
 //! a repo with that layer must not have. `layers/<layer>/ruleset.json` is
 //! the ruleset a repo with that layer must have, as GitHub's REST API takes
-//! it.
+//! it. `layers/<layer>/groups.yml` lists the layer's file groups.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,6 +31,8 @@ const RETIRED_LIST: &str = "retired.yml";
 
 const RULESET_FILE: &str = "ruleset.json";
 
+const GROUPS_LIST: &str = "groups.yml";
+
 pub struct Definition {
     layers: BTreeMap<String, Vec<DefinedFile>>,
     /// Each layer's `settings.yml`, by layer.
@@ -39,6 +41,8 @@ pub struct Definition {
     retired: BTreeMap<String, Vec<RetiredFile>>,
     /// Each layer's `ruleset.json`, by layer.
     rulesets: BTreeMap<String, serde_json::Value>,
+    /// Each layer's `groups.yml`, by layer.
+    groups: BTreeMap<String, Vec<FileGroup>>,
     templates: Environment<'static>,
 }
 
@@ -93,6 +97,16 @@ pub struct RetiredFile {
     pub replaced_by: Option<String>,
 }
 
+/// Synced files that only work together. An adopted repo gets their PRs
+/// as one stack.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileGroup {
+    /// Their paths in the repo, in the order their PRs stack: each after
+    /// the files it depends on.
+    pub files: Vec<String>,
+}
+
 impl Definition {
     pub fn load(root: &Path) -> anyhow::Result<Self> {
         let mut definition = Self {
@@ -100,6 +114,7 @@ impl Definition {
             settings: BTreeMap::new(),
             retired: BTreeMap::new(),
             rulesets: BTreeMap::new(),
+            groups: BTreeMap::new(),
             templates: template_environment()?,
         };
         for entry in read_dir(&root.join("layers"))? {
@@ -227,6 +242,14 @@ impl Definition {
                     self.rulesets.insert(layer.to_string(), ruleset);
                     continue;
                 }
+                GROUPS_LIST => {
+                    let text = fs::read_to_string(&path)
+                        .with_context(|| format!("reading {}", path.display()))?;
+                    let groups = serde_norway::from_str(&text)
+                        .with_context(|| format!("parsing {}", path.display()))?;
+                    self.groups.insert(layer.to_string(), groups);
+                    continue;
+                }
                 _ => bail!("unexpected {} in the baseline definition", path.display()),
             };
             let mut tree = Vec::new();
@@ -262,6 +285,20 @@ impl Definition {
                     );
                 }
                 files.push(file);
+            }
+        }
+        let groups = self.groups.get(layer).into_iter().flatten();
+        let mut grouped = BTreeSet::new();
+        for path in groups.flat_map(|group| &group.files) {
+            if !grouped.insert(path) {
+                bail!("{} names {path} twice", dir.join(GROUPS_LIST).display());
+            }
+            let synced = |file: &DefinedFile| file.path == *path && file.kind != FileKind::Starter;
+            if !files.iter().any(synced) {
+                bail!(
+                    "{} names {path}, which layer {layer} doesn't sync",
+                    dir.join(GROUPS_LIST).display()
+                );
             }
         }
         Ok(files)
