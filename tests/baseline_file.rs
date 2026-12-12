@@ -124,6 +124,30 @@ fn an_open_issue_about_an_invalid_baseline_file_does_not_keep_the_file_out_of_a_
 }
 
 #[test]
+fn a_repo_declaring_no_layers_opts_out_and_gets_nothing() {
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("brand", "layers: []\n"));
+    let before = org.clone();
+
+    let out = license_and_wiki().check(&mut org, &[]);
+
+    assert_eq!(org, before, "{out}");
+    assert!(
+        out.contains("## whmade/brand\n\nAdopted repo, layers: none (opted out)\n\n## Summary"),
+        "{out}"
+    );
+    let opted_out = row("none (opted out)", 0, 0, 0);
+    assert_eq!(summary_row(&out, "brand"), Some(opted_out), "{out}");
+}
+
+#[test]
+fn a_blank_layers_key_is_invalid_instead_of_opting_out() {
+    let body = invalid_file_issue("layers:\n");
+
+    let problem = "- unreadable: `layers` has no value; write `layers: []` to opt out\n";
+    assert!(body.contains(problem), "{body}");
+}
+
+#[test]
 fn dry_run_on_an_invalid_baseline_file_writes_nothing() {
     let mut org = FakeOrg::new("whmade").with_repo(adopted("broken", "layers: [base\n"));
     let before = org.clone();

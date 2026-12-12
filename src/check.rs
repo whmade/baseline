@@ -19,6 +19,9 @@ use crate::{repo_file, reporter};
 /// releases.
 const BASELINE_REPO: &str = "baseline";
 
+/// Shown as the layers of a repo that opts out by declaring none.
+const OPTED_OUT: &str = "none (opted out)";
+
 #[derive(Debug, clap::Args)]
 pub struct Options {
     /// Only check this repo.
@@ -78,6 +81,14 @@ fn check_repo(
     writeln!(out, "## {}/{}\n", repo.owner, repo.name)?;
     let (status, layers) = match github.read_file(repo, repo_file::PATH)? {
         Some(text) => match repo_file::parse(&text) {
+            Ok(file) if file.layers.is_empty() => {
+                writeln!(out, "{}, layers: {OPTED_OUT}\n", RepoStatus::Adopted)?;
+                return Ok(RepoSummary {
+                    repo: repo.name.clone(),
+                    layers: OPTED_OUT.to_string(),
+                    ..RepoSummary::default()
+                });
+            }
             Ok(file) => (RepoStatus::Adopted, file.layers),
             Err(problem) => return report_invalid_file(options, github, repo, &[problem], out),
         },

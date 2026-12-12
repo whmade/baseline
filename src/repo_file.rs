@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de};
 
 use crate::check_id::CheckId;
 
@@ -21,12 +21,19 @@ pub enum RepoStatus {
 
 #[derive(Deserialize)]
 pub struct RepoBaselineFile {
+    #[serde(deserialize_with = "explicit_layers")]
     pub layers: Vec<String>,
 }
 
 /// Reads a baseline file; `Err` says what makes it invalid.
 pub fn parse(text: &str) -> Result<RepoBaselineFile, String> {
     serde_norway::from_str(text).map_err(|error| format!("unreadable: {error}"))
+}
+
+/// Rejects a blank `layers:`: serde_norway reads it as `[]`, the opt-out.
+fn explicit_layers<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    Option::deserialize(deserializer)?
+        .ok_or_else(|| de::Error::custom("`layers` has no value; write `layers: []` to opt out"))
 }
 
 /// The layers of a repo that has no baseline file yet.
