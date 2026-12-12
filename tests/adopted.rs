@@ -7,6 +7,7 @@ mod common;
 use std::collections::BTreeMap;
 
 use baseline::github::fake::{FakeOrg, FakeRepo};
+use baseline::github::{GitHub, Setting};
 use common::{DefinitionDir, SummaryRow, summary_row};
 
 fn files(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -278,4 +279,118 @@ fn an_open_setting_issue_suppresses_a_new_one_but_a_closed_one_is_reported_again
         "{out}"
     );
     assert_eq!(summary_row(&out, "drifted"), Some(row(2, 1, 1)), "{out}");
+}
+
+/// The check id in the `item` marker that ends a report's body.
+fn item_check_id(body: &str) -> &str {
+    let (_, marker) = body
+        .rsplit_once("<!-- baseline-report item\n")
+        .expect("an item marker");
+    marker
+        .strip_suffix("\n-->\n")
+        .expect("the marker ends the body")
+}
+
+#[test]
+fn an_adopted_repo_with_two_drifted_files_and_settings_gets_one_report_per_check_id() {
+    let (file_definition, mut org) = two_drifted_files();
+    let definition = file_definition.file(
+        "layers/base/settings.yml",
+        "has_wiki: false\nhas_projects: false\n",
+    );
+
+    let out = definition.check(&mut org, &[]);
+
+    let prs = org.pull_requests("drifted");
+    let pr_ids: Vec<&str> = prs.iter().map(|pr| item_check_id(&pr.body)).collect();
+    assert_eq!(pr_ids, ["file:LICENSE", "file:SECURITY.md"], "{out}");
+    let issues = org.issues("drifted");
+    let issue_ids: Vec<&str> = issues
+        .iter()
+        .map(|issue| item_check_id(&issue.body))
+        .collect();
+    assert_eq!(
+        issue_ids,
+        ["setting:has_wiki", "setting:has_projects"],
+        "{out}"
+    );
+    assert_eq!(summary_row(&out, "drifted"), Some(row(4, 4, 0)), "{out}");
+}
+
+#[test]
+fn an_adopted_repo_without_drift_gets_nothing() {
+    let definition = wiki_and_projects_off().file("layers/base/synced/LICENSE", "Apache License\n");
+    let mut org = FakeOrg::new("whmade").with_repo(
+        adopted("tidy")
+            .with_file("LICENSE", "Apache License\n")
+            .with_setting(Setting::HasWiki, false)
+            .with_setting(Setting::HasProjects, false),
+    );
+    let before = org.clone();
+
+    let out = definition.check(&mut org, &[]);
+
+    assert_eq!(org, before, "{out}");
+    assert!(
+        out.contains("## whmade/tidy\n\nAdopted repo, layers: base\n\n## Summary\n"),
+        "{out}"
+    );
+    assert_eq!(summary_row(&out, "tidy"), Some(row(0, 0, 0)), "{out}");
+}
+
+#[test]
+fn reports_the_check_did_not_open_neither_hide_drift_nor_change() {
+    let definition = wiki_and_projects_off().file("layers/base/synced/LICENSE", "Apache License\n");
+    let mut org = FakeOrg::new("whmade").with_repo(
+        adopted("busy")
+            .with_branch("baseline/file-LICENSE", &[("LICENSE", "MIT License, v2\n")])
+            .with_pull_request(
+                "baseline/file-LICENSE",
+                "Update LICENSE to the baseline",
+                "Mine, about `file:LICENSE`.",
+            )
+            .with_issue("Set has_wiki to false", "Mine, about `setting:has_wiki`."),
+    );
+    let before = org.clone();
+
+    let out = definition.check(&mut org, &[]);
+
+    let repo = &org.list_repos().expect("repos")[0];
+    let open_prs = org.list_open_pull_requests(repo).expect("open PRs");
+    let [mine, license] = &open_prs[..] else {
+        panic!("{out}")
+    };
+    assert_eq!(mine, before.pull_requests("busy")[0]);
+    assert_eq!(license.head, "baseline/file-LICENSE-2");
+    assert_eq!(item_check_id(&license.body), "file:LICENSE");
+    let branch = "baseline/file-LICENSE";
+    assert_eq!(org.branch("busy", branch), before.branch("busy", branch));
+    let [mine, wiki, projects] = org.issues("busy") else {
+        panic!("{out}")
+    };
+    assert_eq!(mine, &before.issues("busy")[0]);
+    assert_eq!(item_check_id(&wiki.body), "setting:has_wiki");
+    assert_eq!(item_check_id(&projects.body), "setting:has_projects");
+    assert_eq!(summary_row(&out, "busy"), Some(row(3, 3, 0)), "{out}");
+}
+
+#[test]
+fn a_setting_the_open_bundle_issue_lists_is_not_reported_again_once_adopted() {
+    let definition = wiki_and_projects_off();
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("grown").with_issue(
+        "Adopt the baseline settings",
+        "<!-- baseline-report bundle\nsetting:has_wiki\n-->\n",
+    ));
+
+    let out = definition.check(&mut org, &[]);
+
+    let [_, projects] = org.issues("grown") else {
+        panic!("{out}")
+    };
+    assert_eq!(item_check_id(&projects.body), "setting:has_projects");
+    assert!(
+        out.contains("Already reported in #1:\n- setting:has_wiki (expected false, actual true)\n"),
+        "{out}"
+    );
+    assert_eq!(summary_row(&out, "grown"), Some(row(2, 1, 1)), "{out}");
 }
