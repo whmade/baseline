@@ -1,6 +1,7 @@
 //! The REST port against answers recorded from the whmade org
 //! (`fixtures/`, trimmed to what the port reads; `release.json` is
-//! cli/cli's, since no whmade repo has a release yet).
+//! cli/cli's, since no whmade repo has a release yet; the bodies of PR 445
+//! and issue 373 are set to `null`, GitHub's value for an empty one).
 
 use std::collections::BTreeMap;
 
@@ -8,7 +9,9 @@ use serde_json::{Value, json};
 use ureq::http::Method;
 
 use super::{JSON, RAW, Response, RestOrg, Transport, next_page};
-use crate::github::{GitHub, RefusedByPlan, Repo, Setting, SettingValue, Visibility};
+use crate::github::{
+    GitHub, Issue, PullRequest, RefusedByPlan, Repo, Setting, SettingValue, Visibility,
+};
 use Setting::*;
 
 const REPOS: &str = include_str!("fixtures/repos.json");
@@ -18,6 +21,9 @@ const RULESET: &str = include_str!("fixtures/ruleset.json");
 const REFUSED_BY_PLAN: &str = include_str!("fixtures/refused-by-plan.json");
 const REPO: &str = include_str!("fixtures/repo.json");
 const ALERTS_DISABLED: &str = include_str!("fixtures/vulnerability-alerts-disabled.json");
+const PULLS: &str = include_str!("fixtures/pulls.json");
+const ISSUES: &str = include_str!("fixtures/issues.json");
+const REF: &str = include_str!("fixtures/ref.json");
 const NOT_FOUND: &str = include_str!("fixtures/not-found.json");
 
 /// Answers each request (`GET /orgs/whmade/repos`, plus ` as <type>` unless
@@ -404,4 +410,126 @@ fn a_public_repo_hiding_a_setting_is_an_error() {
         format!("{:#}", scanning.unwrap_err()),
         "GitHub returned no value"
     );
+}
+
+#[test]
+fn lists_the_open_prs_with_their_branches() {
+    let org = Replay::default()
+        .answer(
+            "GET /repos/whmade/cssh-rs/pulls?state=open&per_page=100",
+            200,
+            PULLS,
+        )
+        .org();
+
+    let pulls = org.list_open_pull_requests(&repo("cssh-rs", Visibility::Public));
+
+    let expected = [
+        PullRequest {
+            number: 449,
+            head: "dependabot/pip/automation/pip-minor-and-patch-4d643e205a".to_string(),
+            base: "main".to_string(),
+            title: "deps: bump pyrefly from 1.5.2 to 1.5.3".to_string(),
+            body: "Bumps the pip-minor-and-patch group in /automation with 1 update".to_string(),
+            author: "dependabot[bot]".to_string(),
+            draft: false,
+            labels: vec![
+                "no-news-fragment-needed".to_string(),
+                "dependencies".to_string(),
+            ],
+            head_sha: "ad64faadd97fc8839afac74a89af426afc82520c".to_string(),
+            from_fork: false,
+        },
+        PullRequest {
+            number: 445,
+            head: "comments/delete-comment-skill".to_string(),
+            base: "comments/purge-ci".to_string(),
+            title: "Add a /delete-comment skill to review the remaining comments".to_string(),
+            body: String::new(),
+            author: "whme".to_string(),
+            draft: false,
+            labels: vec!["no-news-fragment-needed".to_string()],
+            head_sha: "2cdd24747a88cac91b7122b93ec03ba5cbf0bcec".to_string(),
+            from_fork: false,
+        },
+    ];
+    assert_eq!(pulls.unwrap(), expected);
+}
+
+#[test]
+fn a_pr_is_from_a_fork_if_its_head_lives_in_another_repo_or_a_deleted_one() {
+    let pr = |number: u64, head_repo: Value| {
+        json!({
+            "number": number, "title": "Bump serde", "body": null,
+            "user": {"login": "someone"}, "draft": false, "labels": [],
+            "head": {"ref": "main", "sha": "3f2a9c1", "repo": head_repo},
+            "base": {"ref": "main", "sha": "9e1f0a2", "repo": {"full_name": "whmade/cssh-rs"}},
+        })
+    };
+    let pulls = json!([
+        pr(1, json!({"full_name": "whmade/cssh-rs"})),
+        pr(2, json!({"full_name": "someone/cssh-rs"})),
+        pr(3, Value::Null),
+    ]);
+    let org = Replay::default()
+        .answer(
+            "GET /repos/whmade/cssh-rs/pulls?state=open&per_page=100",
+            200,
+            &pulls.to_string(),
+        )
+        .org();
+
+    let pulls = org.list_open_pull_requests(&repo("cssh-rs", Visibility::Public));
+
+    let from_fork: Vec<_> = pulls
+        .unwrap()
+        .iter()
+        .map(|pr| (pr.number, pr.from_fork))
+        .collect();
+    assert_eq!(from_fork, [(1, false), (2, true), (3, true)]);
+}
+
+#[test]
+fn lists_the_open_issues_without_the_prs_github_lists_among_them() {
+    let org = Replay::default()
+        .answer(
+            "GET /repos/whmade/cssh-rs/issues?state=open&per_page=100",
+            200,
+            ISSUES,
+        )
+        .org();
+
+    let issues = org.list_open_issues(&repo("cssh-rs", Visibility::Public));
+
+    let issue = |number, title: &str, body: &str| Issue {
+        number,
+        title: title.to_string(),
+        body: body.to_string(),
+        open: true,
+    };
+    let expected = [
+        issue(
+            433,
+            "e2e: Replace the fixed sleep after the large-paste test with a wait",
+            "## Problem\n",
+        ),
+        issue(373, "[M1] Review the rust-analyzer LSP adoption", ""),
+    ];
+    assert_eq!(issues.unwrap(), expected);
+}
+
+#[test]
+fn a_branch_exists_if_its_ref_does() {
+    let org = Replay::default()
+        .answer("GET /repos/whmade/cssh-rs/git/ref/heads/main", 200, REF)
+        .answer(
+            "GET /repos/whmade/cssh-rs/git/ref/heads/baseline/adopt",
+            404,
+            NOT_FOUND,
+        )
+        .org();
+    let cssh_rs = repo("cssh-rs", Visibility::Public);
+
+    assert!(org.branch_exists(&cssh_rs, "main").unwrap());
+    assert!(!org.branch_exists(&cssh_rs, "baseline/adopt").unwrap());
 }

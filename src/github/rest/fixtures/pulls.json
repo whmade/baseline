@@ -1,0 +1,4 @@
+[
+  {"number":449,"title":"deps: bump pyrefly from 1.5.2 to 1.5.3","body":"Bumps the pip-minor-and-patch group in /automation with 1 update","user":{"login":"dependabot[bot]"},"draft":false,"labels":[{"name":"no-news-fragment-needed"},{"name":"dependencies"}],"head":{"ref":"dependabot/pip/automation/pip-minor-and-patch-4d643e205a","sha":"ad64faadd97fc8839afac74a89af426afc82520c","repo":{"full_name":"whmade/cssh-rs"}},"base":{"ref":"main","sha":"17b12aa4342fe68cdf31c1db876cb79ec6dfc33a","repo":{"full_name":"whmade/cssh-rs"}}},
+  {"number":445,"title":"Add a /delete-comment skill to review the remaining comments","body":null,"user":{"login":"whme"},"draft":false,"labels":[{"name":"no-news-fragment-needed"}],"head":{"ref":"comments/delete-comment-skill","sha":"2cdd24747a88cac91b7122b93ec03ba5cbf0bcec","repo":{"full_name":"whmade/cssh-rs"}},"base":{"ref":"comments/purge-ci","sha":"2fddee96d0a4d54ceda22ee7e6fcd598efd0face","repo":{"full_name":"whmade/cssh-rs"}}}
+]
