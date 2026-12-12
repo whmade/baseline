@@ -43,7 +43,85 @@ fn a_differing_synced_file_is_drift_but_a_starter_file_with_any_content_is_not()
 
     let out = definition.check(&mut org, &["--dry-run"]);
 
-    assert_eq!(out, "## whmade/mixed\n\n- file:LICENSE (differs)\n");
+    assert_eq!(
+        out,
+        "## whmade/mixed\n\nNew repo, layers: base\n\n- file:LICENSE (differs)\n"
+    );
+}
+
+#[test]
+fn a_new_repo_with_cargo_toml_gets_the_base_and_rust_layers() {
+    let definition = DefinitionDir::new()
+        .file("layers/base/starter/README.md", "Hello\n")
+        .file(
+            "layers/rust/starter/rustfmt.toml",
+            "reorder_imports = true\n",
+        );
+    let mut org = FakeOrg::new("whmade")
+        .with_repo(FakeRepo::new("rusty").with_file("Cargo.toml", "[package]\nname = \"rusty\"\n"))
+        .with_repo(FakeRepo::new("other").with_file("package.json", "{}\n"));
+
+    let out = definition.check(&mut org, &["--dry-run"]);
+
+    assert!(
+        out.contains(
+            "## whmade/rusty\n\nNew repo, layers: base, rust\n\n\
+             - file:README.md (missing)\n\
+             - file:rustfmt.toml (missing)\n"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("## whmade/other\n\nNew repo, layers: base\n\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn the_rust_layer_replaces_the_base_file_at_the_same_path() {
+    let definition = DefinitionDir::new()
+        .file("layers/base/synced/.gitattributes", "* text=auto\n")
+        .file("layers/rust/synced/.gitattributes", "* text=auto eol=lf\n");
+    let mut org = FakeOrg::new("whmade")
+        .with_repo(
+            FakeRepo::new("rust-current")
+                .with_file("Cargo.toml", "[package]\n")
+                .with_file(".gitattributes", "* text=auto eol=lf\n"),
+        )
+        .with_repo(
+            FakeRepo::new("rust-with-base-file")
+                .with_file("Cargo.toml", "[package]\n")
+                .with_file(".gitattributes", "* text=auto\n"),
+        );
+
+    let out = definition.check(&mut org, &["--dry-run"]);
+
+    assert_eq!(
+        out,
+        "## whmade/rust-current\n\nNew repo, layers: base, rust\n\n\
+         ## whmade/rust-with-base-file\n\nNew repo, layers: base, rust\n\n\
+         - file:.gitattributes (differs)\n"
+    );
+}
+
+#[test]
+fn a_starter_file_of_the_rust_layer_replaces_a_synced_base_file() {
+    let definition = DefinitionDir::new()
+        .file("layers/base/synced/ci.yml", "base CI\n")
+        .file("layers/rust/starter/ci.yml", "rust CI\n");
+    let mut org = FakeOrg::new("whmade").with_repo(
+        FakeRepo::new("rusty")
+            .with_file("Cargo.toml", "[package]\n")
+            .with_file("ci.yml", "my own CI\n"),
+    );
+
+    let out = definition.check(&mut org, &["--dry-run"]);
+
+    assert!(
+        out.contains("## whmade/rusty\n\nNew repo, layers: base, rust\n"),
+        "{out}"
+    );
+    assert!(!out.contains("ci.yml"), "{out}");
 }
 
 #[test]
@@ -79,4 +157,54 @@ fn archived_repos_are_skipped() {
 fn an_unexpected_entry_in_a_layer_fails_the_run() {
     let definition = DefinitionDir::new().file("layers/base/extra/LICENSE", "Apache License\n");
     definition.check(&mut FakeOrg::new("whmade"), &["--dry-run"]);
+}
+
+#[test]
+fn a_repo_with_a_baseline_file_uses_its_layers() {
+    let definition = DefinitionDir::new()
+        .file("layers/base/synced/LICENSE", "Apache License\n")
+        .file("layers/base/synced/SECURITY.md", "Report privately.\n")
+        .file(
+            "layers/rust/starter/rustfmt.toml",
+            "reorder_imports = true\n",
+        );
+    let mut org = FakeOrg::new("whmade")
+        .with_repo(
+            FakeRepo::new("adopted")
+                .with_file(".github/baseline.yml", "layers: [base, rust]\n")
+                .with_file("SECURITY.md", "Report privately.\n")
+                .with_file("LICENSE", "MIT License\n"),
+        )
+        .with_repo(
+            FakeRepo::new("adopted-rust-repo-without-rust-layer")
+                .with_file(".github/baseline.yml", "layers: [base]\n")
+                .with_file("Cargo.toml", "[package]\n"),
+        );
+
+    let out = definition.check(&mut org, &["--dry-run"]);
+
+    assert!(
+        out.contains(
+            "## whmade/adopted\n\nAdopted repo, layers: base, rust\n\n\
+             - file:LICENSE (differs)\n\
+             - file:rustfmt.toml (missing)\n"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "## whmade/adopted-rust-repo-without-rust-layer\n\nAdopted repo, layers: base\n"
+        ),
+        "{out}"
+    );
+}
+
+#[test]
+#[should_panic(expected = "checking whmade/typo")]
+fn an_error_while_checking_a_repo_names_the_repo() {
+    let definition = DefinitionDir::new().file("layers/base/synced/LICENSE", "Apache License\n");
+    let mut org = FakeOrg::new("whmade").with_repo(
+        FakeRepo::new("typo").with_file(".github/baseline.yml", "layers: [base, rsut]\n"),
+    );
+    definition.check(&mut org, &["--dry-run"]);
 }
