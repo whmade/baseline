@@ -227,7 +227,7 @@ fn check_repo(
         warnings: warnings.len(),
         ..RepoSummary::default()
     };
-    let plan = reporter::plan(status, drifts, &open);
+    let plan = reporter::plan(status, drifts, &open, &definition.groups(layers)?);
     for (number, drifts) in &plan.already_reported {
         writeln!(out, "Already reported in #{number}:")?;
         for drift in drifts {
@@ -333,6 +333,7 @@ fn execute(
             let body = issue.body(repo, expected_settings, file);
             github.create_issue(repo, &issue.title(), &body)
         }
+        Action::OpenStack(_) => bail!("the GitHub port can't open a stack of PRs yet"),
     }
 }
 

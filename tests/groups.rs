@@ -5,11 +5,107 @@
 mod common;
 
 use baseline::github::fake::{FakeOrg, FakeRepo};
-use common::DefinitionDir;
+use common::{DefinitionDir, SummaryRow, summary_row};
+
+const CONFIG: &str = "changelogging.toml";
+const CHECK: &str = ".github/workflows/news-fragment-check.yml";
+const COMMENT: &str = ".github/workflows/post-pr-comment.yml";
 
 /// A repo whose default branch has a baseline file.
 fn adopted(name: &str) -> FakeRepo {
     FakeRepo::new(name).with_file(".github/baseline.yml", "layers: [base]\n")
+}
+
+fn row(drift_found: usize, newly_reported: usize) -> SummaryRow {
+    SummaryRow {
+        layers: "base".to_string(),
+        drift_found,
+        newly_reported,
+        already_reported: 0,
+        ignored_by_exception: 0,
+        warnings: 0,
+    }
+}
+
+/// One group of three synced files, declared in another order than their
+/// paths sort.
+fn news_group() -> DefinitionDir {
+    DefinitionDir::new()
+        .file(&format!("layers/base/synced/{CONFIG}"), "config\n")
+        .file(&format!("layers/base/synced/{CHECK}"), "check\n")
+        .file(&format!("layers/base/synced/{COMMENT}"), "comment\n")
+        .file(
+            "layers/base/groups.yml",
+            &format!("- files: [{CONFIG}, {CHECK}, {COMMENT}]\n"),
+        )
+}
+
+#[test]
+fn a_dry_run_shows_one_stack_for_the_drifted_files_of_a_group_in_the_groups_order() {
+    let definition = news_group();
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("drifted").with_file(CHECK, "old\n"));
+    let before = org.clone();
+
+    let out = definition.check(&mut org, &["--dry-run"]);
+
+    assert_eq!(org, before, "{out}");
+    assert!(
+        out.contains(&format!(
+            "Would open stack of 3 PRs:\n\
+             - file:{CONFIG} (missing)\n\
+             - file:{CHECK} (differs)\n\
+             - file:{COMMENT} (missing)\n\n"
+        )),
+        "{out}"
+    );
+    assert_eq!(summary_row(&out, "drifted"), Some(row(3, 3)), "{out}");
+}
+
+#[test]
+fn a_rename_into_a_group_stacks_at_its_replacements_place_after_the_plain_prs() {
+    let definition = news_group()
+        .file("layers/base/synced/LICENSE", "Apache License\n")
+        .file(
+            "layers/base/retired.yml",
+            &format!("- path: old.toml\n  replaced_by: {CONFIG}\n"),
+        );
+    let mut org = FakeOrg::new("whmade").with_repo(
+        adopted("renamed")
+            .with_file("old.toml", "config\n")
+            .with_file(CHECK, "check\n"),
+    );
+
+    let out = definition.check(&mut org, &["--dry-run"]);
+
+    assert!(
+        out.contains(&format!(
+            "Would open stack of 2 PRs:\n\
+             - file:old.toml (retired) and file:{CONFIG} (missing)\n\
+             - file:{COMMENT} (missing)\n\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains("Would open PR for file:LICENSE (missing)\n\nWould open stack"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_group_file_a_later_layer_makes_a_starter_fails_the_run() {
+    let definition = news_group().file(&format!("layers/rust/starter/{CHECK}"), "own\n");
+    let mut org = FakeOrg::new("whmade").with_repo(
+        FakeRepo::new("both").with_file(".github/baseline.yml", "layers: [base, rust]\n"),
+    );
+
+    let error = definition.check_error(&mut org, &[]);
+
+    assert!(
+        error.contains(&format!(
+            "layer base groups {CHECK}, which layer rust makes a starter"
+        )),
+        "{error}"
+    );
 }
 
 #[test]

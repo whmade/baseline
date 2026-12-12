@@ -210,6 +210,30 @@ impl Definition {
             .find_map(|layer| self.rulesets.get(layer))
     }
 
+    /// The file groups of a repo with `layers`, layer by layer. A later layer
+    /// making a group's file a starter fails, like a starter in a group.
+    pub fn groups(&self, layers: &[String]) -> anyhow::Result<Vec<&FileGroup>> {
+        let mut groups = Vec::new();
+        for (index, layer) in layers.iter().enumerate() {
+            for group in self.groups.get(layer).into_iter().flatten() {
+                for later in &layers[index + 1..] {
+                    let mut files = self.layers.get(later).into_iter().flatten();
+                    let starter = |file: &&DefinedFile| {
+                        file.kind == FileKind::Starter && group.files.contains(&file.path)
+                    };
+                    if let Some(file) = files.find(starter) {
+                        bail!(
+                            "layer {layer} groups {}, which layer {later} makes a starter",
+                            file.path
+                        );
+                    }
+                }
+                groups.push(group);
+            }
+        }
+        Ok(groups)
+    }
+
     fn load_layer(&mut self, layer: &str, dir: &Path) -> anyhow::Result<Vec<DefinedFile>> {
         let mut files = Vec::new();
         for entry in read_dir(dir)? {

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::{fmt, slice};
 
 use crate::check_id::CheckId;
+use crate::definition::FileGroup;
 use crate::drift::Drift;
 use crate::github::{Commit, NewPullRequest, Repo, Setting, SettingValue};
 use crate::marker::{Kind, Marker, OpenReports, Scope};
@@ -23,6 +24,9 @@ pub enum Action {
     OpenBundlePr(BundlePr),
     /// The PR an adopted repo gets for one drifted file.
     OpenPr(FilePr),
+    /// The PRs an adopted repo gets for the drifted files of one file
+    /// group, as one stack in the group's order.
+    OpenStack(Vec<FilePr>),
     /// The single issue a new repo gets, with every drifted setting.
     OpenBundleIssue(BundleIssue),
     /// The issue an adopted repo gets for one drifted setting.
@@ -58,8 +62,14 @@ pub struct Plan {
     pub actions: Vec<Action>,
 }
 
-/// How to report the `drifts` of a repo, given its `open` reports.
-pub fn plan(status: RepoStatus, drifts: Vec<Drift>, open: &OpenReports) -> Plan {
+/// How to report the `drifts` of a repo, given its `open` reports and the
+/// file `groups` that apply to it.
+pub fn plan(
+    status: RepoStatus,
+    drifts: Vec<Drift>,
+    open: &OpenReports,
+    groups: &[&FileGroup],
+) -> Plan {
     let mut already_reported: BTreeMap<u64, Vec<Drift>> = BTreeMap::new();
     let mut unreported = Vec::new();
     let mut settings = Vec::new();
@@ -80,10 +90,7 @@ pub fn plan(status: RepoStatus, drifts: Vec<Drift>, open: &OpenReports) -> Plan 
             }
             None => vec![Action::OpenBundlePr(BundlePr { drifts: unreported })],
         },
-        RepoStatus::Adopted => file_prs(unreported)
-            .into_iter()
-            .map(Action::OpenPr)
-            .collect(),
+        RepoStatus::Adopted => file_actions(file_prs(unreported), groups),
     };
     match (status, open.bundle(Kind::Issue)) {
         (RepoStatus::New, _) if settings.is_empty() => {}
@@ -136,6 +143,30 @@ fn file_prs(drifts: Vec<Drift>) -> Vec<FilePr> {
         .collect()
 }
 
+/// One action per PR, except that the PRs of a file group stack in the
+/// group's order, after the plain PRs. A rename stacks where its
+/// replacement does.
+fn file_actions(mut prs: Vec<FilePr>, groups: &[&FileGroup]) -> Vec<Action> {
+    let position = |group: &FileGroup, pr: &FilePr| {
+        group.files.iter().position(|path| {
+            pr.drifts()
+                .any(|drift| drift.check_id() == CheckId::file(path))
+        })
+    };
+    let mut stacks = Vec::new();
+    for group in groups {
+        let (mut stack, others): (Vec<_>, _) = prs
+            .into_iter()
+            .partition(|pr| position(group, pr).is_some());
+        prs = others;
+        if !stack.is_empty() {
+            stack.sort_by_key(|pr| position(group, pr));
+            stacks.push(Action::OpenStack(stack));
+        }
+    }
+    prs.into_iter().map(Action::OpenPr).chain(stacks).collect()
+}
+
 impl Action {
     /// How many drift items this action reports.
     pub fn drift_count(&self) -> usize {
@@ -143,6 +174,7 @@ impl Action {
             Action::OpenBundlePr(bundle) => bundle.drifts.len(),
             Action::OpenBundleIssue(bundle) => bundle.drifts.len(),
             Action::OpenPr(pr) => pr.drifts().count(),
+            Action::OpenStack(prs) => prs.iter().map(|pr| pr.drifts().count()).sum(),
             Action::OpenIssue(_) => 1,
         }
     }
@@ -370,6 +402,14 @@ impl FilePr {
     }
 }
 
+/// The drift the PR fixes: `file:X (missing)`, or both of a rename.
+impl fmt::Display for FilePr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let drifts: Vec<String> = self.drifts().map(ToString::to_string).collect();
+        f.write_str(&drifts.join(" and "))
+    }
+}
+
 /// The path and content to write to resolve a file drift, if it writes.
 fn file_write(drift: &Drift) -> Option<(String, String)> {
     match drift {
@@ -407,9 +447,13 @@ impl fmt::Display for Action {
                 }
                 Ok(())
             }
-            Action::OpenPr(pr) => {
-                let drifts: Vec<String> = pr.drifts().map(ToString::to_string).collect();
-                write!(f, "PR for {}", drifts.join(" and "))
+            Action::OpenPr(pr) => write!(f, "PR for {pr}"),
+            Action::OpenStack(prs) => {
+                write!(f, "stack of {} PRs:", prs.len())?;
+                for pr in prs {
+                    write!(f, "\n- {pr}")?;
+                }
+                Ok(())
             }
             Action::OpenBundleIssue(bundle) => {
                 let count = bundle.drifts.len();
