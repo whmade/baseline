@@ -4,14 +4,17 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use ureq::http::Method;
 
 use super::{JSON, RAW, Response, RestOrg, Transport, next_page};
-use crate::github::{GitHub, Repo, Visibility};
+use crate::github::{GitHub, RefusedByPlan, Repo, Visibility};
 
 const REPOS: &str = include_str!("fixtures/repos.json");
 const RELEASE: &str = include_str!("fixtures/release.json");
+const RULESETS: &str = include_str!("fixtures/rulesets.json");
+const RULESET: &str = include_str!("fixtures/ruleset.json");
+const REFUSED_BY_PLAN: &str = include_str!("fixtures/refused-by-plan.json");
 const NOT_FOUND: &str = include_str!("fixtures/not-found.json");
 
 /// Answers each request (`GET /orgs/whmade/repos`, plus ` as <type>` unless
@@ -195,4 +198,70 @@ fn a_repo_without_a_release_has_no_latest_release() {
         .org();
 
     assert_eq!(org.latest_release("baseline").unwrap(), None);
+}
+
+#[test]
+fn reads_each_ruleset_of_a_repo_with_its_rules() {
+    let org = Replay::default()
+        .answer(
+            "GET /repos/whmade/cssh-rs/rulesets?per_page=100",
+            200,
+            RULESETS,
+        )
+        .answer("GET /repos/whmade/cssh-rs/rulesets/17028006", 200, RULESET)
+        .org();
+
+    let rulesets = org
+        .read_rulesets(&repo("cssh-rs", Visibility::Public))
+        .unwrap();
+
+    let [ruleset] = rulesets.as_slice() else {
+        panic!("one ruleset: {rulesets:?}");
+    };
+    assert_eq!(ruleset.id, 17028006);
+    assert_eq!(ruleset.body["name"], "CI gate");
+    assert_eq!(ruleset.body["rules"][0], json!({"type": "deletion"}));
+    assert_eq!(ruleset.body["bypass_actors"][0]["actor_type"], "User");
+}
+
+#[test]
+fn githubs_upgrade_message_is_a_refusal_by_the_plan() {
+    let org = Replay::default()
+        .answer(
+            "GET /repos/whmade/git-foo/rulesets?per_page=100",
+            403,
+            REFUSED_BY_PLAN,
+        )
+        .org();
+
+    let error = org
+        .read_rulesets(&repo("git-foo", Visibility::Private))
+        .unwrap_err();
+
+    assert!(error.is::<RefusedByPlan>(), "{error:#}");
+    assert!(format!("{error:#}").starts_with("GET /repos/whmade/git-foo/rulesets?per_page=100: "));
+}
+
+#[test]
+fn any_other_refusal_is_an_error() {
+    // GitHub's answer to a token lacking a permission (REST docs).
+    let refused = r#"{"message":"Resource not accessible by integration","status":"403"}"#;
+    let org = Replay::default()
+        .answer(
+            "GET /repos/whmade/cssh-rs/rulesets?per_page=100",
+            403,
+            refused,
+        )
+        .org();
+
+    let error = org
+        .read_rulesets(&repo("cssh-rs", Visibility::Public))
+        .unwrap_err();
+
+    assert!(!error.is::<RefusedByPlan>());
+    assert_eq!(
+        format!("{error:#}"),
+        "GET /repos/whmade/cssh-rs/rulesets?per_page=100: \
+         GitHub answered 403: Resource not accessible by integration"
+    );
 }
