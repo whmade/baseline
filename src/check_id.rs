@@ -23,6 +23,11 @@ impl CheckId {
     pub fn from_text(text: &str) -> Self {
         Self(text.to_string())
     }
+
+    /// Whether the id names a file.
+    pub fn is_file(&self) -> bool {
+        self.0.starts_with("file:")
+    }
 }
 
 impl fmt::Display for CheckId {

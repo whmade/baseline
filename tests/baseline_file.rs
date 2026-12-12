@@ -102,8 +102,96 @@ fn an_exception_expecting_a_value_the_setting_cannot_have_gets_an_issue() {
 
     assert!(
         body.contains(
-            ":\n\n- the exception for `setting:has_wiki` expects a value this item can't have: "
+            ":\n\n- the exception for `setting:has_wiki` expects a value this item can't \
+             have: a setting is true, false or a text\n\n"
         ),
+        "{body}"
+    );
+}
+
+/// A base layer baseline file whose `exceptions:` are `- check: {entries}`.
+fn with_exceptions(entries: &str) -> String {
+    format!("layers: [base]\nexceptions:\n  - check: {entries}\n")
+}
+
+#[test]
+fn an_exception_for_an_item_the_layers_lack_gets_an_issue() {
+    let body = invalid_file_issue(&with_exceptions("file:rustfmt.toml\n    reason: why"));
+
+    assert!(
+        body.contains(
+            ":\n\n- unknown check id `file:rustfmt.toml`: no item of this repo's layers has it\n\n"
+        ),
+        "{body}"
+    );
+}
+
+#[test]
+fn an_exception_without_a_reason_gets_an_issue() {
+    let body = invalid_file_issue(&with_exceptions(
+        "file:LICENSE\n  - check: setting:has_wiki\n    reason: ' '",
+    ));
+
+    assert!(
+        body.contains(
+            ":\n\n- the exception for `file:LICENSE` has no reason\n\
+             - the exception for `setting:has_wiki` has no reason\n\n"
+        ),
+        "{body}"
+    );
+}
+
+#[test]
+fn two_exceptions_for_one_item_get_an_issue() {
+    let body = invalid_file_issue(&with_exceptions(
+        "setting:has_wiki\n    reason: why\n  - check: setting:has_wiki\n    \
+         expected: true\n    reason: why",
+    ));
+
+    assert!(
+        body.contains(":\n\n- more than one exception for `setting:has_wiki`\n\n"),
+        "{body}"
+    );
+}
+
+#[test]
+fn an_exception_with_a_blank_expected_value_gets_an_issue() {
+    let body = invalid_file_issue(&with_exceptions(
+        "setting:has_wiki\n    expected:\n    reason: why",
+    ));
+
+    assert!(
+        body.contains(
+            ":\n\n- the exception for `setting:has_wiki` expects a value this item can't \
+             have: a setting is true, false or a text\n\n"
+        ),
+        "{body}"
+    );
+}
+
+#[test]
+fn an_exception_expecting_a_file_content_gets_an_issue() {
+    let body = invalid_file_issue(&with_exceptions(
+        "file:LICENSE\n    expected: MIT License\n    reason: why",
+    ));
+
+    assert!(
+        body.contains(
+            ":\n\n- the exception for `file:LICENSE` has an `expected` value, \
+             but a file can only be ignored\n\n"
+        ),
+        "{body}"
+    );
+}
+
+#[test]
+fn an_exception_with_a_misspelled_key_gets_an_issue() {
+    let body = invalid_file_issue(&with_exceptions(
+        "setting:has_wiki\n    expectd: true\n    reason: why",
+    ));
+
+    assert!(
+        body.contains(":\n\n- unreadable: exceptions[0]: unknown field `expectd`"),
         "{body}"
     );
 }

@@ -74,7 +74,7 @@ pub enum Setting {
 /// A setting's value as the GitHub REST API reads and writes it: `true`,
 /// `PR_TITLE`, `read`, `enabled`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, expecting = "a setting is true, false or a text")]
 pub enum SettingValue {
     Bool(bool),
     Text(String),

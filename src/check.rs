@@ -110,8 +110,12 @@ fn check_repo(
     let layers = &file.layers;
     let expected = definition.render(repo, layers, baseline_release)?;
     let mut expected_settings = definition.settings(layers);
+    let file_ids = expected.iter().map(|item| CheckId::file(&item.path));
+    let setting_ids = expected_settings.keys().copied().map(CheckId::setting);
+    let known: Vec<CheckId> = file_ids.chain(setting_ids).collect();
+    let mut problems = file.exception_problems(&known);
     let settings = expected_settings.iter_mut();
-    let problems = file.apply_expected(settings.map(|(&s, value)| (CheckId::setting(s), value)));
+    problems.extend(file.apply_expected(settings.map(|(&s, value)| (CheckId::setting(s), value))));
     if !problems.is_empty() {
         return report_invalid_file(options, github, repo, &problems, out);
     }
