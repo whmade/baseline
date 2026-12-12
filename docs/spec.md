@@ -188,7 +188,7 @@ exceptions:
 
 ### Base layer
 
-- **Settings:** squash merge only; squash commit title from the PR title and message from the PR body; delete branch on merge on; auto merge allowed; update branch button on; wiki off; projects off; secret scanning on; push protection on; Dependabot alerts on; Dependabot security updates on; default `GITHUB_TOKEN` permissions read only. Each is its own check id.
+- **Settings:** squash merge only; squash commit title from the PR title and message from the PR body; delete branch on merge on; auto merge allowed; update branch button on; wiki off; projects off; private vulnerability reporting on (SECURITY.md sends reporters there); secret scanning on; push protection on; Dependabot alerts on; Dependabot security updates on; default `GITHUB_TOKEN` permissions read only. Each is its own check id.
 - **Ruleset**, one per repo, identical everywhere, each rule its own check id:
   - targets the default branch and `*-maintenance` branches;
   - blocks deletion and force pushes; requires linear history;

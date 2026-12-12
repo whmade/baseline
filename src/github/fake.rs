@@ -220,6 +220,11 @@ fn new_repo_settings() -> BTreeMap<Setting, SettingValue> {
         (Setting::AllowAutoMerge, false.into()),
         (Setting::DeleteBranchOnMerge, false.into()),
         (Setting::DefaultWorkflowPermissions, "read".into()),
+        (Setting::PrivateVulnerabilityReporting, false.into()),
+        (Setting::DependabotAlerts, true.into()),
+        (Setting::DependabotSecurityUpdates, false.into()),
+        (Setting::SecretScanning, "disabled".into()),
+        (Setting::SecretScanningPushProtection, "disabled".into()),
     ])
 }
 

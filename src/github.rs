@@ -64,10 +64,15 @@ pub enum Setting {
     AllowAutoMerge,
     DeleteBranchOnMerge,
     DefaultWorkflowPermissions,
+    PrivateVulnerabilityReporting,
+    DependabotAlerts,
+    DependabotSecurityUpdates,
+    SecretScanning,
+    SecretScanningPushProtection,
 }
 
 /// A setting's value as the GitHub REST API reads and writes it: `true`,
-/// `PR_TITLE`, `read`.
+/// `PR_TITLE`, `read`, `enabled`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
 pub enum SettingValue {
@@ -117,7 +122,8 @@ pub trait GitHub {
 }
 
 impl Setting {
-    /// The setting's name, as `serde` reads it: the REST API's field name.
+    /// The setting's name, as `serde` reads it: the REST API's field name
+    /// where one exists.
     pub fn name(self) -> &'static str {
         match self {
             Setting::HasWiki => "has_wiki",
@@ -131,6 +137,11 @@ impl Setting {
             Setting::AllowAutoMerge => "allow_auto_merge",
             Setting::DeleteBranchOnMerge => "delete_branch_on_merge",
             Setting::DefaultWorkflowPermissions => "default_workflow_permissions",
+            Setting::PrivateVulnerabilityReporting => "private_vulnerability_reporting",
+            Setting::DependabotAlerts => "dependabot_alerts",
+            Setting::DependabotSecurityUpdates => "dependabot_security_updates",
+            Setting::SecretScanning => "secret_scanning",
+            Setting::SecretScanningPushProtection => "secret_scanning_push_protection",
         }
     }
 }

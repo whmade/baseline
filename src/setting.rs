@@ -32,6 +32,17 @@ impl Setting {
             Setting::DefaultWorkflowPermissions => {
                 r#"Settings > Actions > General > "Workflow permissions""#
             }
+            Setting::PrivateVulnerabilityReporting => {
+                r#"Settings > Advanced Security > "Private vulnerability reporting""#
+            }
+            Setting::DependabotAlerts => r#"Settings > Advanced Security > "Dependabot alerts""#,
+            Setting::DependabotSecurityUpdates => {
+                r#"Settings > Advanced Security > "Dependabot security updates""#
+            }
+            Setting::SecretScanning => r#"Settings > Advanced Security > "Secret Protection""#,
+            Setting::SecretScanningPushProtection => {
+                r#"Settings > Advanced Security > "Secret Protection" > "Push protection""#
+            }
         }
     }
 
@@ -58,6 +69,15 @@ impl Setting {
             Setting::DefaultWorkflowPermissions => {
                 format!("gh api -X PUT {path}/actions/permissions/workflow {field}")
             }
+            Setting::PrivateVulnerabilityReporting => {
+                toggle(&path, "private-vulnerability-reporting", value)
+            }
+            Setting::DependabotAlerts => toggle(&path, "vulnerability-alerts", value),
+            Setting::DependabotSecurityUpdates => toggle(&path, "automated-security-fixes", value),
+            Setting::SecretScanning | Setting::SecretScanningPushProtection => {
+                let name = self.name();
+                format!("gh api -X PATCH {path} -f 'security_and_analysis[{name}][status]={value}'")
+            }
             _ => format!("gh api -X PATCH {path} {field}"),
         }
     }
@@ -71,4 +91,14 @@ impl Setting {
         };
         format!("{flag} {}={value}", self.name())
     }
+}
+
+/// The command that turns the feature at `endpoint` below `path` on with
+/// `PUT` or off with `DELETE`.
+fn toggle(path: &str, endpoint: &str, value: &SettingValue) -> String {
+    let method = match value {
+        SettingValue::Bool(true) => "PUT",
+        _ => "DELETE",
+    };
+    format!("gh api -X {method} {path}/{endpoint}")
 }

@@ -212,6 +212,45 @@ fn the_issue_keeps_the_squash_commit_title_if_the_baseline_has_none() {
 }
 
 #[test]
+fn the_issue_turns_security_features_on_and_off_where_github_keeps_them() {
+    let definition = DefinitionDir::new().file(
+        "layers/base/settings.yml",
+        "private_vulnerability_reporting: true\n\
+         dependabot_alerts: true\n\
+         dependabot_security_updates: false\n\
+         secret_scanning: enabled\n\
+         secret_scanning_push_protection: enabled\n",
+    );
+    let mut org = FakeOrg::new("whmade").with_repo(
+        FakeRepo::new("fresh")
+            .with_setting(Setting::DependabotAlerts, false)
+            .with_setting(Setting::DependabotSecurityUpdates, true),
+    );
+
+    definition.check(&mut org, &[]);
+
+    let body = &org.issues("fresh")[0].body;
+    let security = "under Settings > Advanced Security >";
+    for expected in [
+        &format!("{security} \"Private vulnerability reporting\", or run"),
+        "\ngh api -X PUT repos/whmade/fresh/private-vulnerability-reporting\n",
+        &format!("{security} \"Dependabot alerts\", or run"),
+        "\ngh api -X PUT repos/whmade/fresh/vulnerability-alerts\n",
+        &format!("{security} \"Dependabot security updates\", or run"),
+        "\ngh api -X DELETE repos/whmade/fresh/automated-security-fixes\n",
+        "### `setting:secret_scanning`\n\nExpected `enabled`, actual `disabled`.\n",
+        &format!("{security} \"Secret Protection\", or run"),
+        "\ngh api -X PATCH repos/whmade/fresh \
+         -f 'security_and_analysis[secret_scanning][status]=enabled'\n",
+        &format!("{security} \"Secret Protection\" > \"Push protection\", or run"),
+        "\ngh api -X PATCH repos/whmade/fresh \
+         -f 'security_and_analysis[secret_scanning_push_protection][status]=enabled'\n",
+    ] {
+        assert!(body.contains(expected), "{expected}\n{body}");
+    }
+}
+
+#[test]
 fn a_new_repo_whose_settings_all_match_gets_no_issue() {
     let definition = DefinitionDir::new().file(
         "layers/base/settings.yml",
