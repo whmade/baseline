@@ -184,7 +184,9 @@ pub fn detect_ruleset(standard: &Value, rulesets: &[Ruleset]) -> Vec<Drift> {
         .into_iter()
         .filter_map(|(item, expected)| {
             let actual = existing.and_then(|existing| ruleset::item(&existing.body, &item));
-            let drifted = actual.as_ref() != Some(&expected);
+            let drifted = !actual
+                .as_ref()
+                .is_some_and(|actual| ruleset::matches(&expected, actual));
             drifted.then_some(Drift::ChangedRulesetItem {
                 item,
                 expected,

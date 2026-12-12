@@ -1,7 +1,7 @@
 //! The items of a ruleset, each its own check id `ruleset:<item>`:
-//! `conditions` (the branches it targets), each rule by its `type`, and
-//! `bypass_actors`. Rulesets are given as GitHub's REST API reads and writes
-//! them.
+//! `enforcement` (whether it applies), `conditions` (the branches it
+//! targets), each rule by its `type`, and `bypass_actors`. Rulesets are
+//! given as GitHub's REST API reads and writes them.
 
 use std::iter;
 
@@ -9,16 +9,18 @@ use serde_json::Value;
 
 use crate::github::Ruleset;
 
+const ENFORCEMENT: &str = "enforcement";
 const CONDITIONS: &str = "conditions";
 const BYPASS_ACTORS: &str = "bypass_actors";
 const REQUIRED_STATUS_CHECKS: &str = "required_status_checks";
 
-/// Every item `ruleset` has, as (name, value): `conditions`, then each rule
-/// in its order, then `bypass_actors`.
+/// Every item `ruleset` has, as (name, value): `enforcement`, `conditions`,
+/// then each rule in its order, then `bypass_actors`.
 pub fn items(ruleset: &Value) -> Vec<(String, Value)> {
     let rules = ruleset["rules"].as_array().into_iter().flatten();
     let rule_types = rules.filter_map(|rule| rule["type"].as_str());
-    iter::once(CONDITIONS)
+    [ENFORCEMENT, CONDITIONS]
+        .into_iter()
         .chain(rule_types)
         .chain(iter::once(BYPASS_ACTORS))
         .filter_map(|name| Some((name.to_string(), item(ruleset, name)?)))
@@ -30,7 +32,7 @@ pub fn items(ruleset: &Value) -> Vec<(String, Value)> {
 /// status checks are the list of their names, the value an exception
 /// expects for them.
 pub fn item(ruleset: &Value, name: &str) -> Option<Value> {
-    if name == CONDITIONS || name == BYPASS_ACTORS {
+    if name == ENFORCEMENT || name == CONDITIONS || name == BYPASS_ACTORS {
         return ruleset.get(name).cloned();
     }
     let rules = ruleset["rules"].as_array()?;
@@ -48,6 +50,27 @@ pub fn item(ruleset: &Value, name: &str) -> Option<Value> {
         );
     }
     Some(parameters.clone())
+}
+
+/// Whether an item's `actual` value has what `expected` prescribes: each
+/// key of an object, since GitHub returns more than it is given, and
+/// exactly the entries of a list, in any order.
+pub fn matches(expected: &Value, actual: &Value) -> bool {
+    match (expected, actual) {
+        (Value::Object(expected), Value::Object(actual)) => {
+            expected.iter().all(|(key, expected)| {
+                actual
+                    .get(key)
+                    .is_some_and(|actual| matches(expected, actual))
+            })
+        }
+        (Value::Array(expected), Value::Array(actual)) => {
+            let present = |entry| actual.iter().any(|actual| matches(entry, actual));
+            let prescribed = |entry| expected.iter().any(|expected| matches(expected, entry));
+            expected.iter().all(present) && actual.iter().all(prescribed)
+        }
+        _ => expected == actual,
+    }
 }
 
 /// The ruleset among `rulesets` that has the `standard` ruleset's name.
