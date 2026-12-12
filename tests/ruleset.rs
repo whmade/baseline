@@ -4,8 +4,11 @@
 )]
 mod common;
 
+use std::fs;
+use std::path::Path;
+
 use baseline::github::fake::{FakeOrg, FakeRepo};
-use common::{DefinitionDir, SummaryRow, summary_row};
+use common::{DefinitionDir, SummaryRow, run_check, summary_row};
 use serde_json::{Value, json};
 
 /// A small standard ruleset, in the shape GitHub's REST API takes and
@@ -238,11 +241,11 @@ fn a_disabled_ruleset_reports_its_enforcement() {
     assert_eq!(summary_row(&out, "off"), Some(row(1)), "{out}");
 }
 
-/// The `gh api` command in a report: its command line up to the heredoc,
-/// and the JSON it sends.
+/// The ruleset's `gh api` command in a report, the only one with a
+/// heredoc: its command line up to the heredoc, and the JSON it sends.
 fn gh_api_command(body: &str) -> (&str, Value) {
-    let (_, command) = body.split_once("```sh\n").expect("a command");
-    let (line, rest) = command.split_once(" <<'EOF'\n").expect("a heredoc");
+    let (before, rest) = body.split_once(" <<'EOF'\n").expect("a heredoc");
+    let (_, line) = before.rsplit_once('\n').expect("a command line");
     let (json, _) = rest.split_once("\nEOF\n```\n").expect("the heredoc's end");
     (line, serde_json::from_str(json).expect("JSON"))
 }
@@ -577,4 +580,127 @@ fn once_a_private_repo_goes_public_its_ruleset_items_are_reported() {
         "{out}"
     );
     assert_eq!(summary_row(&out, "hidden"), Some(row(6)), "{out}");
+}
+
+/// Runs the check with the repo's own definition on a new repo without a
+/// ruleset, and returns the output and the bundle issue's body.
+fn check_with_the_real_definition() -> (String, String) {
+    let mut org = FakeOrg::new("whmade")
+        .with_release("baseline", "v1.0.0")
+        .with_repo(FakeRepo::new("fresh"));
+    let (result, out) = run_check(Path::new(env!("CARGO_MANIFEST_DIR")), &mut org, &[]);
+    result.expect("check succeeds");
+    let issue = org.issues("fresh").first().expect("a bundle issue");
+    (out, issue.body.clone())
+}
+
+#[test]
+fn the_base_layer_prescribes_the_ruleset_of_the_spec() {
+    let (out, body) = check_with_the_real_definition();
+
+    assert!(
+        out.contains(
+            "- ruleset:enforcement (missing)\n\
+             - ruleset:conditions (missing)\n\
+             - ruleset:deletion (missing)\n\
+             - ruleset:non_fast_forward (missing)\n\
+             - ruleset:required_linear_history (missing)\n\
+             - ruleset:pull_request (missing)\n\
+             - ruleset:required_status_checks (missing)\n\
+             - ruleset:bypass_actors (missing)\n\n"
+        ),
+        "{out}"
+    );
+    let (_, ruleset) = gh_api_command(&body);
+    let github_actions = 15368;
+    let whme = 43786929;
+    let spec = json!({
+        "name": "baseline",
+        "target": "branch",
+        "enforcement": "active",
+        "conditions": {"ref_name": {
+            "include": ["~DEFAULT_BRANCH", "refs/heads/*-maintenance"],
+            "exclude": [],
+        }},
+        "rules": [
+            {"type": "deletion"},
+            {"type": "non_fast_forward"},
+            {"type": "required_linear_history"},
+            {"type": "pull_request", "parameters": {
+                "required_approving_review_count": 0,
+                "required_review_thread_resolution": true,
+                "dismiss_stale_reviews_on_push": false,
+                "require_code_owner_review": false,
+                "require_last_push_approval": false,
+                "allowed_merge_methods": ["squash"],
+            }},
+            {"type": "required_status_checks", "parameters": {
+                "strict_required_status_checks_policy": false,
+                "required_status_checks": [
+                    {"context": "ci-summary", "integration_id": github_actions},
+                    {"context": "news-fragment-check / check", "integration_id": github_actions},
+                ],
+            }},
+        ],
+        "bypass_actors": [{"actor_id": whme, "actor_type": "User", "bypass_mode": "always"}],
+    });
+    assert_eq!(ruleset, spec);
+}
+
+/// The YAML file at `path` in this repo.
+fn yaml(path: &str) -> serde_norway::Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+    let text = fs::read_to_string(&path).unwrap_or_else(|_| panic!("{}", path.display()));
+    serde_norway::from_str(&text).expect("valid YAML")
+}
+
+/// The jobs of `workflow`, each with the name GitHub reports it by: its
+/// `name`, or else its id.
+fn jobs(workflow: &serde_norway::Value) -> Vec<(&str, &serde_norway::Value)> {
+    let jobs = workflow["jobs"].as_mapping().expect("jobs");
+    jobs.iter()
+        .map(|(id, job)| (job["name"].as_str().or(id.as_str()).expect("a name"), job))
+        .collect()
+}
+
+#[test]
+fn the_ruleset_requires_the_checks_the_ci_and_the_news_fragment_check_report() {
+    let caller = yaml("layers/base/caller/.github/workflows/news-fragment-check.yml.jinja");
+    let caller_jobs: Vec<&str> = jobs(&caller)
+        .into_iter()
+        .filter(|(_, job)| {
+            let uses = job["uses"].as_str().unwrap_or_default();
+            uses.starts_with("whmade/baseline/.github/workflows/news-fragment-check.yml@")
+        })
+        .map(|(name, _)| name)
+        .collect();
+    let called = yaml(".github/workflows/news-fragment-check.yml");
+    let [caller_job] = caller_jobs[..] else {
+        panic!("one job calls the news fragment check: {caller_jobs:?}")
+    };
+    let [(called_job, _)] = jobs(&called)[..] else {
+        panic!("the news fragment check has one job")
+    };
+    for ci in [
+        "layers/base/starter/.github/workflows/pre-submit.yml",
+        "layers/rust/starter/.github/workflows/pre-submit.yml",
+    ] {
+        let has_ci_summary = jobs(&yaml(ci))
+            .iter()
+            .any(|(name, _)| *name == "ci-summary");
+        assert!(has_ci_summary, "{ci}");
+    }
+
+    let (_, body) = check_with_the_real_definition();
+
+    let (_, ruleset) = gh_api_command(&body);
+    let checks = &ruleset["rules"][4]["parameters"]["required_status_checks"];
+    let contexts: Vec<&str> = checks
+        .as_array()
+        .expect("required status checks")
+        .iter()
+        .map(|check| check["context"].as_str().expect("a name"))
+        .collect();
+    let news_check = format!("{caller_job} / {called_job}");
+    assert_eq!(contexts, ["ci-summary", news_check.as_str()]);
 }
