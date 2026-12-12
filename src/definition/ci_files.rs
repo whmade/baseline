@@ -72,7 +72,10 @@ fn callers_pin_baseline_workflows_to_the_release_from_the_template_context() {
     let calls = baseline_calls(&files);
 
     let called: BTreeSet<&str> = calls.iter().map(|(file, _)| file.as_str()).collect();
-    assert_eq!(called, BTreeSet::from(["news-fragment-check.yml"]));
+    assert_eq!(
+        called,
+        BTreeSet::from(["news-fragment-check.yml", "sticky-pr-comment.yml"])
+    );
     for (file, pin) in &calls {
         assert_eq!(pin, "v0.0.0", "{file} is pinned to the placeholder release");
         assert!(
