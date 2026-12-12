@@ -1,3 +1,7 @@
+#[allow(
+    dead_code,
+    reason = "each test crate uses its own subset of the helpers"
+)]
 mod common;
 
 use baseline::github::fake::{FakeOrg, FakeRepo};

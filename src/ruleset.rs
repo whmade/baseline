@@ -12,7 +12,7 @@ use crate::github::{Repo, Ruleset};
 const ENFORCEMENT: &str = "enforcement";
 const CONDITIONS: &str = "conditions";
 const BYPASS_ACTORS: &str = "bypass_actors";
-const REQUIRED_STATUS_CHECKS: &str = "required_status_checks";
+pub const REQUIRED_STATUS_CHECKS: &str = "required_status_checks";
 
 /// How to give a repo the `standard` ruleset: create it, or replace the
 /// repo's ruleset of the same name, whose id is `existing`. `standard`
