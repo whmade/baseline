@@ -5,6 +5,7 @@ mod check_id;
 mod definition;
 mod drift;
 pub mod github;
+mod marker;
 mod merger;
 mod repo_file;
 mod reporter;

@@ -7,6 +7,7 @@ use anyhow::{Context, bail};
 use crate::definition::Definition;
 use crate::drift::{self, RepoState};
 use crate::github::{GitHub, Repo};
+use crate::marker::OpenReports;
 use crate::repo_file::RepoStatus;
 use crate::reporter::Action;
 use crate::summary::{RepoSummary, RunSummary};
@@ -71,6 +72,8 @@ fn check_repo(
         }
     }
     let drifts = drift::detect(&expected, &actual);
+    let open_prs = github.list_open_pull_requests(repo)?;
+    let open = OpenReports::new(open_prs.iter().map(|pr| (pr.number, pr.body.as_str())));
 
     writeln!(out, "## {}/{}\n", repo.owner, repo.name)?;
     writeln!(out, "{status}, layers: {}\n", layers.join(", "))?;
@@ -80,7 +83,16 @@ fn check_repo(
         drift_found: drifts.len(),
         ..RepoSummary::default()
     };
-    for action in reporter::plan(status, drifts) {
+    let plan = reporter::plan(status, drifts, &open);
+    for (number, drifts) in &plan.already_reported {
+        writeln!(out, "Already reported in #{number}:")?;
+        for drift in drifts {
+            writeln!(out, "- {drift}")?;
+        }
+        writeln!(out)?;
+        summary.already_reported += drifts.len();
+    }
+    for action in plan.actions {
         if options.dry_run {
             writeln!(out, "Would open {action}\n")?;
         } else {

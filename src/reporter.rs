@@ -1,10 +1,12 @@
 //! Reporter: turns drift items into actions and renders their text.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::check_id::CheckId;
 use crate::drift::Drift;
 use crate::github::{Commit, NewPullRequest};
+use crate::marker::{Marker, OpenReports, Scope};
 use crate::repo_file::{self, RepoStatus};
 
 const BUNDLE_PR_TITLE: &str = "Adopt the baseline";
@@ -23,15 +25,33 @@ pub struct BundlePr {
     drifts: Vec<Drift>,
 }
 
-/// The actions that report the `drifts` of a repo.
-pub fn plan(status: RepoStatus, drifts: Vec<Drift>) -> Vec<Action> {
-    match status {
-        RepoStatus::New if drifts.is_empty() => Vec::new(),
-        RepoStatus::New => vec![Action::OpenBundlePr(BundlePr { drifts })],
-        RepoStatus::Adopted => drifts
+pub struct Plan {
+    /// Drift an open report already covers, by that report's number.
+    pub already_reported: BTreeMap<u64, Vec<Drift>>,
+    pub actions: Vec<Action>,
+}
+
+/// How to report the `drifts` of a repo, given its `open` reports.
+pub fn plan(status: RepoStatus, drifts: Vec<Drift>, open: &OpenReports) -> Plan {
+    let mut already_reported: BTreeMap<u64, Vec<Drift>> = BTreeMap::new();
+    let mut unreported = Vec::new();
+    for drift in drifts {
+        match open.covering(&drift.check_id()) {
+            Some(number) => already_reported.entry(number).or_default().push(drift),
+            None => unreported.push(drift),
+        }
+    }
+    let actions = match status {
+        RepoStatus::New if unreported.is_empty() => Vec::new(),
+        RepoStatus::New => vec![Action::OpenBundlePr(BundlePr { drifts: unreported })],
+        RepoStatus::Adopted => unreported
             .into_iter()
             .map(|drift| Action::OpenPr { drift })
             .collect(),
+    };
+    Plan {
+        already_reported,
+        actions,
     }
 }
 
@@ -75,6 +95,10 @@ impl BundlePr {
             .iter()
             .map(|drift| format!("- {drift}\n"))
             .collect();
+        let marker = Marker {
+            scope: Scope::Bundle,
+            check_ids,
+        };
         format!(
             "This PR adopts the org baseline: it adds the files this repo lacks, \
              updates the synced files that differ, and adds `{baseline_file}`, \
@@ -87,7 +111,9 @@ impl BundlePr {
              ## Comply\n\
              \n\
              Merge this PR.\n\
-             {diverge}",
+             {diverge}\
+             \n\
+             {marker}",
             baseline_file = repo_file::PATH,
             diverge = diverge(&exceptions),
         )
