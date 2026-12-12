@@ -5,7 +5,7 @@
 mod common;
 
 use baseline::github::PullRequestCommit;
-use baseline::github::fake::{DependabotPr, FakeOrg, FakeRepo, dependabot_commit};
+use baseline::github::fake::{DependabotPr, FakeOrg, FakeRepo, GITHUB_ACTIONS, dependabot_commit};
 use common::DefinitionDir;
 use serde_json::{Value, json};
 
@@ -74,15 +74,25 @@ fn each_repo_requires_the_checks_of_the_standard_ruleset_of_its_layers() {
 fn a_repo_requires_the_checks_its_exception_expects() {
     let exception = "    expected: [ci-summary, e2e]\n    reason: e2e must gate merges here\n";
     let file = baseline_file(exception);
-    let mut org = FakeOrg::new("whmade")
-        .with_repo(FakeRepo::new("app").with_file(".github/baseline.yml", &file));
+    let repo = FakeRepo::new("app")
+        .with_file(".github/baseline.yml", &file)
+        .with_dependabot_pull_request(DependabotPr::new("Bump serde", "c1"))
+        .with_check_run("c1", "ci-summary", Some("success"))
+        .with_check_run("c1", "e2e", Some("success"))
+        .with_check_run("c1", "news / check", Some("failure"))
+        .with_dependabot_pull_request(DependabotPr::new("Bump clap", "c2"))
+        .with_check_run("c2", "ci-summary", Some("success"))
+        .with_check_run("c2", "e2e", Some("failure"))
+        .with_check_run("c2", "news / check", Some("success"));
+    let mut org = FakeOrg::new("whmade").with_repo(repo);
 
     let out = definition().automerge(&mut org, &[]);
 
-    assert!(
-        out.contains("## whmade/app\n\nRequired checks: ci-summary, e2e\n"),
-        "{out}"
-    );
+    assert_eq!(org.merges("app"), [(1, "c1")], "{out}");
+    let expected = "## whmade/app\n\nRequired checks: ci-summary, e2e\n\n\
+                    - Merged #1 \"Bump serde\" at c1\n\
+                    - Skipped #2 \"Bump clap\": required checks failed: e2e\n";
+    assert!(out.contains(expected), "{out}");
 }
 
 #[test]
@@ -312,4 +322,60 @@ fn a_pr_whose_head_moves_before_the_merge_is_left_to_the_next_run() {
     let out = definition().automerge(&mut org, &[]);
 
     assert_eq!(org.merges("app"), [(1, "c2"), (2, "c3")], "{out}");
+}
+
+#[test]
+fn a_check_pinned_to_an_app_needs_its_run_and_another_check_also_takes_a_status() {
+    let ruleset = json!({
+        "name": "baseline",
+        "rules": [{"type": "required_status_checks", "parameters": {
+            "strict_required_status_checks_policy": false,
+            "required_status_checks": [
+                {"context": "ci-summary", "integration_id": GITHUB_ACTIONS},
+                {"context": "news / check"},
+            ],
+        }}],
+    });
+    let definition = DefinitionDir::new().file("layers/base/ruleset.json", &ruleset.to_string());
+    let pr = |title: &str, sha: &str| DependabotPr::new(title, sha);
+    let repo = FakeRepo::new("app")
+        // Neither another app's run nor a status passes the pinned check.
+        .with_dependabot_pull_request(pr("Bump serde", "c1"))
+        .with_app_check_run(42, "c1", "ci-summary", Some("success"))
+        .with_status("c1", "ci-summary", "success")
+        .with_check_run("c1", "news / check", Some("success"))
+        // A context's newest status counts.
+        .with_dependabot_pull_request(pr("Bump clap", "c2"))
+        .with_check_run("c2", "ci-summary", Some("success"))
+        .with_status("c2", "news / check", "failure")
+        .with_status("c2", "news / check", "success")
+        .with_dependabot_pull_request(pr("Bump anyhow", "c3"))
+        .with_check_run("c3", "ci-summary", Some("success"))
+        .with_status("c3", "news / check", "success")
+        .with_status("c3", "news / check", "pending")
+        .with_dependabot_pull_request(pr("Bump toml", "c4"))
+        .with_check_run("c4", "ci-summary", Some("success"))
+        .with_status("c4", "news / check", "error");
+    // A check the exception expects keeps the pin the baseline gives it.
+    let declared = baseline_file("    expected: [ci-summary, e2e]\n    reason: e2e gates\n");
+    let declaring = FakeRepo::new("declaring")
+        .with_file(".github/baseline.yml", &declared)
+        .with_dependabot_pull_request(pr("Bump serde", "c1"))
+        .with_app_check_run(42, "c1", "ci-summary", Some("success"))
+        .with_status("c1", "e2e", "success");
+    let mut org = FakeOrg::new("whmade").with_repo(repo).with_repo(declaring);
+
+    let out = definition.automerge(&mut org, &[]);
+
+    assert_eq!(org.merges("app"), [(2, "c2")], "{out}");
+    assert!(org.merges("declaring").is_empty(), "{out}");
+    for expected in [
+        "- Skipped #1 \"Bump serde\": required checks pending: ci-summary\n",
+        "- Skipped #3 \"Bump anyhow\": required checks pending: news / check\n",
+        "- Skipped #4 \"Bump toml\": required checks failed: news / check\n",
+        "## whmade/declaring\n\nRequired checks: ci-summary, e2e\n\n\
+         - Skipped #1 \"Bump serde\": required checks pending: ci-summary\n",
+    ] {
+        assert!(out.contains(expected), "{expected}\n{out}");
+    }
 }

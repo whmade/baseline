@@ -70,9 +70,21 @@ pub struct PullRequestCommit {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckRun {
     pub name: String,
+    /// The id of the app that reported it (`.app.id`): 15368 for GitHub
+    /// Actions.
+    pub app_id: u64,
     /// How it ended (`success`, `failure`, `skipped`, `neutral`,
     /// `cancelled`, ...); `None` while it is queued or running.
     pub conclusion: Option<String>,
+}
+
+/// A commit status, the older way to report a check on a commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommitStatus {
+    /// The name of the check it reports.
+    pub context: String,
+    /// `success`, `pending`, `failure` or `error`.
+    pub state: String,
 }
 
 /// A PR to open: into a repo's default branch, or in a stack into the
@@ -217,6 +229,10 @@ pub trait GitHub {
     /// commits/{sha}/check-runs`, whose default `filter=latest` leaves out
     /// the runs a rerun replaced.
     fn list_check_runs(&self, repo: &Repo, sha: &str) -> anyhow::Result<Vec<CheckRun>>;
+
+    /// The statuses of commit `sha` of `repo`, newest first: `GET
+    /// commits/{sha}/statuses`, which keeps a context's earlier statuses.
+    fn list_statuses(&self, repo: &Repo, sha: &str) -> anyhow::Result<Vec<CommitStatus>>;
 
     /// Whether `repo` has a branch called `name`.
     fn branch_exists(&self, repo: &Repo, name: &str) -> anyhow::Result<bool>;
