@@ -1,5 +1,7 @@
 //! The GitHub port on GitHub's REST API, acting as whoever the token belongs to.
 
+use std::env;
+use std::process;
 use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};
@@ -56,6 +58,24 @@ trait Transport {
         accept: &str,
         body: Option<&Value>,
     ) -> anyhow::Result<Response>;
+}
+
+/// The token of `GH_TOKEN` (the App's installation token in CI), else the
+/// maintainer's `gh` login.
+pub fn token() -> anyhow::Result<String> {
+    if let Some(token) = env::var("GH_TOKEN").ok().filter(|token| !token.is_empty()) {
+        return Ok(token);
+    }
+    let output = process::Command::new("gh")
+        .args(["auth", "token"])
+        .output()
+        .context("running `gh auth token` (or set GH_TOKEN)")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("`gh auth token` failed: {}", stderr.trim());
+    }
+    let token = String::from_utf8(output.stdout).context("reading `gh auth token`")?;
+    Ok(token.trim().to_string())
 }
 
 impl RestOrg {

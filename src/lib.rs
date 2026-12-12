@@ -39,6 +39,16 @@ pub enum Command {
     Automerge(merger::Options),
 }
 
+impl Cli {
+    /// Whether the run must leave GitHub as it is.
+    pub fn dry_run(&self) -> bool {
+        match &self.command {
+            Command::Check(options) => options.dry_run,
+            Command::Automerge(options) => options.dry_run,
+        }
+    }
+}
+
 /// Runs `cli` against the org behind `github`, writing everything the user
 /// sees to `out`.
 pub fn run(cli: Cli, github: &mut impl GitHub, out: &mut impl Write) -> anyhow::Result<()> {
@@ -51,5 +61,23 @@ pub fn run(cli: Cli, github: &mut impl GitHub, out: &mut impl Write) -> anyhow::
             let definition = Definition::load(&cli.definition)?;
             merger::run(&definition, &options, github, out)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::Cli;
+
+    #[test]
+    fn only_a_run_with_dry_run_is_a_dry_run() {
+        let dry_run = |args: &[&str]| Cli::parse_from(args).dry_run();
+
+        assert!(dry_run(&["baseline", "check", "--dry-run"]));
+        assert!(dry_run(&["baseline", "check", "--repo", "x", "--dry-run"]));
+        assert!(dry_run(&["baseline", "automerge", "--dry-run"]));
+        assert!(!dry_run(&["baseline", "check"]));
+        assert!(!dry_run(&["baseline", "automerge"]));
     }
 }

@@ -228,7 +228,7 @@ exceptions:
 - **The check never** pushes to a default branch, changes settings, closes or edits issues it didn't open, or deletes branches.
 - **Private repos:** every item is attempted. API refusals caused by the Free plan become warnings in the run summary and produce no issue.
 - **Run summary:** per repo, the drifts found, newly reported, already reported, ignored by exception, and warnings. The run fails only on real errors (an unreadable baseline definition, API failures on public repos), never because drift exists.
-- **Dry run:** prints the same summary and the PRs and issues it would open, without writing anything.
+- **Dry run:** prints the same summary and the PRs and issues it would open, without writing anything. The GitHub port itself refuses every write in a dry run, whatever its caller does.
 
 ### Callers and versions
 
@@ -261,7 +261,7 @@ exceptions:
 
 ### CLI structure
 
-- One Rust binary, `baseline`, with subcommands `check` (optional repo filter, dry run flag) and `automerge`. Locally it uses the maintainer's `gh` login; in CI it uses an App installation token.
+- One Rust binary, `baseline`, with subcommands `check` (optional repo filter, dry run flag) and `automerge`. Locally it uses the maintainer's `gh` login; in CI it uses an App installation token, given as `GH_TOKEN`, which wins whenever it is set and not empty.
 - Modules:
   - **Baseline definition:** loads layers, file kinds, file groups, retired files, settings and the ruleset, and renders files for a given repo.
   - **Repo baseline file:** parses and validates layers and exceptions.
@@ -311,9 +311,10 @@ exceptions:
 ## Further Notes
 
 - **Unverified, to settle early in implementation:**
-  - whether an App installed on "All repositories" also covers repos created later;
-  - whether a ruleset added in the UI to a private Free repo is enforced once the repo goes public (the check can't see it either way).
+  - whether an App installed on "All repositories" also covers repos created later; still open, since the App isn't installed yet;
+  - whether a ruleset added in the UI to a private Free repo is enforced once the repo goes public (the check can't see it either way); still open, since settling it means making a repo public.
 - **Stacks with an App token** (settled in #9): the [REST stacks endpoint](https://docs.github.com/en/rest/pulls/stacks) accepts App installation tokens with Pull requests write. Its docs don't give a size limit (earlier research says 2 to 100 PRs) or say what a 404 means; the fallback stays chained PRs without the native stack.
+- **Local runs that open PRs** need the `workflow` scope on the maintainer's `gh` login (`gh auth refresh -s workflow`): GitHub docs say a token without it can't change `.github/workflows/`, which most bundle PRs do. Not tried, since it writes.
 - **Scheduled workflows in public repos are disabled after 60 days without activity.** Only commits count, not workflow runs. Merged Dependabot PRs in `baseline` help but aren't guaranteed. A reliable mitigation must be chosen during implementation.
 - **Private Actions minutes:** called workflows run and bill in the calling repo, so making `baseline` public doesn't restore CI on git-foo and gerrit-pr.
 - **Auto merge on private repos:** Free doesn't offer it, so `setting:allow_auto_merge` on private repos ends up as a warning.
