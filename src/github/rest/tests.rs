@@ -1,19 +1,22 @@
 //! The REST port against answers recorded from the whmade org
-//! (`fixtures/`, trimmed to what the port reads).
+//! (`fixtures/`, trimmed to what the port reads; `release.json` is
+//! cli/cli's, since no whmade repo has a release yet).
 
 use std::collections::BTreeMap;
 
 use serde_json::Value;
 use ureq::http::Method;
 
-use super::{Response, RestOrg, Transport, next_page};
+use super::{JSON, RAW, Response, RestOrg, Transport, next_page};
 use crate::github::{GitHub, Repo, Visibility};
 
 const REPOS: &str = include_str!("fixtures/repos.json");
+const RELEASE: &str = include_str!("fixtures/release.json");
 const NOT_FOUND: &str = include_str!("fixtures/not-found.json");
 
-/// Answers each request (`GET /orgs/whmade/repos`) with a recorded status,
-/// body and next page; any other request fails the test.
+/// Answers each request (`GET /orgs/whmade/repos`, plus ` as <type>` unless
+/// it accepts JSON) with a recorded status, body and next page; any other
+/// request fails the test.
 #[derive(Default)]
 struct Replay {
     answers: BTreeMap<String, (u16, String, Option<String>)>,
@@ -41,10 +44,13 @@ impl Transport for Replay {
         &self,
         method: &Method,
         path: &str,
-        _: &str,
+        accept: &str,
         _: Option<&Value>,
     ) -> anyhow::Result<Response> {
-        let request = format!("{method} {path}");
+        let request = match accept {
+            JSON => format!("{method} {path}"),
+            _ => format!("{method} {path} as {accept}"),
+        };
         let Some((status, body, next)) = self.answers.get(&request) else {
             panic!("no recorded answer for {request}");
         };
@@ -136,4 +142,57 @@ fn an_answer_other_than_success_fails_naming_the_request_and_githubs_message() {
         error,
         "GET /orgs/whmade/repos?per_page=100: GitHub answered 404: Not Found"
     );
+}
+
+#[test]
+fn reads_a_file_from_the_default_branch_as_text() {
+    let org = Replay::default()
+        .answer(
+            &format!("GET /repos/whmade/cssh-rs/contents/rustfmt.toml as {RAW}"),
+            200,
+            "reorder_imports = true\n",
+        )
+        .org();
+
+    let content = org.read_file(&repo("cssh-rs", Visibility::Public), "rustfmt.toml");
+
+    assert_eq!(
+        content.unwrap().as_deref(),
+        Some("reorder_imports = true\n")
+    );
+}
+
+#[test]
+fn a_missing_file_is_none() {
+    let org = Replay::default()
+        .answer(
+            &format!("GET /repos/whmade/cssh-rs/contents/LICENSE as {RAW}"),
+            404,
+            NOT_FOUND,
+        )
+        .org();
+
+    let content = org.read_file(&repo("cssh-rs", Visibility::Public), "LICENSE");
+
+    assert_eq!(content.unwrap(), None);
+}
+
+#[test]
+fn reads_the_tag_of_a_repos_latest_release() {
+    let org = Replay::default()
+        .answer("GET /repos/whmade/baseline/releases/latest", 200, RELEASE)
+        .org();
+
+    let tag = org.latest_release("baseline").unwrap();
+
+    assert_eq!(tag.as_deref(), Some("v2.107.0"));
+}
+
+#[test]
+fn a_repo_without_a_release_has_no_latest_release() {
+    let org = Replay::default()
+        .answer("GET /repos/whmade/baseline/releases/latest", 404, NOT_FOUND)
+        .org();
+
+    assert_eq!(org.latest_release("baseline").unwrap(), None);
 }

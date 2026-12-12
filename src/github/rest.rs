@@ -18,6 +18,8 @@ mod tests;
 
 const API: &str = "https://api.github.com";
 const JSON: &str = "application/vnd.github+json";
+/// Asks the contents API for a file's bytes instead of JSON around them.
+const RAW: &str = "application/vnd.github.raw+json";
 
 /// The org `owner` on github.com.
 pub struct RestOrg {
@@ -73,6 +75,16 @@ impl RestOrg {
             .with_context(|| format!("{method} {path}"))
     }
 
+    /// `GET path` as JSON; `None` if GitHub answers 404.
+    fn get_json<T: DeserializeOwned>(&self, path: &str) -> anyhow::Result<Option<T>> {
+        self.request(Method::GET, path, JSON, None, |response| {
+            match response.status {
+                404 => Ok(None),
+                _ => json(&success(response)?).map(Some),
+            }
+        })
+    }
+
     /// Every item of the list at `path`, page by page.
     fn get_list<T: DeserializeOwned>(&self, path: &str) -> anyhow::Result<Vec<T>> {
         let mut items = Vec::new();
@@ -83,6 +95,10 @@ impl RestOrg {
             page = response.next;
         }
         Ok(items)
+    }
+
+    fn repo_path(&self, repo: &str) -> String {
+        format!("/repos/{}/{repo}", self.owner)
     }
 }
 
@@ -110,6 +126,11 @@ fn json<T: DeserializeOwned>(response: &Response) -> anyhow::Result<T> {
 }
 
 #[derive(Deserialize)]
+struct ReleaseJson {
+    tag_name: String,
+}
+
+#[derive(Deserialize)]
 struct RepoJson {
     name: String,
     private: bool,
@@ -134,12 +155,21 @@ impl GitHub for RestOrg {
         Ok(repos.collect())
     }
 
-    fn read_file(&self, _: &Repo, _: &str) -> anyhow::Result<Option<String>> {
-        bail!("the REST port can't read files yet")
+    fn read_file(&self, repo: &Repo, path: &str) -> anyhow::Result<Option<String>> {
+        let path = format!("{}/contents/{path}", self.repo_path(&repo.name));
+        // 404 is also GitHub's answer for every file of an empty repo.
+        self.request(Method::GET, &path, RAW, None, |response| {
+            match response.status {
+                404 => Ok(None),
+                _ => Ok(Some(success(response)?.body)),
+            }
+        })
     }
 
-    fn latest_release(&self, _: &str) -> anyhow::Result<Option<String>> {
-        bail!("the REST port can't read releases yet")
+    fn latest_release(&self, repo: &str) -> anyhow::Result<Option<String>> {
+        let path = format!("{}/releases/latest", self.repo_path(repo));
+        let release: Option<ReleaseJson> = self.get_json(&path)?;
+        Ok(release.map(|release| release.tag_name))
     }
 
     fn read_setting(&self, _: &Repo, _: Setting) -> anyhow::Result<Option<SettingValue>> {
