@@ -54,7 +54,17 @@ fn the_base_layer_names_the_repo_where_it_should_and_leaves_no_template_syntax()
 
     for (path, expected) in [
         ("README.md", "# sample-repo\n"),
+        ("AGENTS.md", "# sample-repo - Agent Instructions\n"),
+        ("AGENTS.md", "GitHub issues on `whmade/sample-repo`."),
         ("GLOSSARY.md", "# sample-repo\n"),
+        (
+            "docs/agents/issue-tracker.md",
+            "GitHub issues on `whmade/sample-repo`.",
+        ),
+        (
+            "docs/agents/issue-tracker.md",
+            "repos/whmade/sample-repo/issues/<parent>/sub_issues",
+        ),
         (
             ".github/ISSUE_TEMPLATE/bug_report.md",
             "- sample-repo Version: [e.g. 0.1.0]\n",
@@ -72,6 +82,16 @@ fn the_base_layer_names_the_repo_where_it_should_and_leaves_no_template_syntax()
     }
     for (path, (_, content)) in &files {
         assert!(!has_template_syntax(content), "{path}:\n{content}");
+    }
+}
+
+#[test]
+fn no_file_mentions_the_maintainers_personal_workflow() {
+    for (path, (_, content)) in render(&["base"]) {
+        let content = content.to_lowercase();
+        for personal in ["paseo", "sandbox", "karpathy", "whme"] {
+            assert!(!content.contains(personal), "{path} mentions {personal}");
+        }
     }
 }
 
