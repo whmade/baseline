@@ -112,7 +112,9 @@ fn check_repo(
     let mut expected_settings = definition.settings(layers);
     let file_ids = expected.iter().map(|item| CheckId::file(&item.path));
     let setting_ids = expected_settings.keys().copied().map(CheckId::setting);
-    let known: Vec<CheckId> = file_ids.chain(setting_ids).collect();
+    let retired = definition.retired(layers);
+    let retired_ids = retired.iter().map(|item| CheckId::file(&item.path));
+    let known: Vec<CheckId> = file_ids.chain(setting_ids).chain(retired_ids).collect();
     let mut problems = file.exception_problems(&known);
     let settings = expected_settings.iter_mut();
     problems.extend(file.apply_expected(settings.map(|(&s, value)| (CheckId::setting(s), value))));
@@ -125,7 +127,6 @@ fn check_repo(
             actual.files.insert(file.path.clone(), content);
         }
     }
-    let retired = definition.retired(layers);
     for file in &retired {
         if let Some(content) = github.read_file(repo, &file.path)? {
             actual.files.insert(file.path.clone(), content);
