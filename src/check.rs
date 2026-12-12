@@ -8,7 +8,9 @@ use anyhow::bail;
 use crate::check_id::CheckId;
 use crate::definition::Definition;
 use crate::drift::{self, Drift, RepoState};
-use crate::github::{GitHub, RefusedByPlan, Repo, Setting, SettingValue, Visibility};
+use crate::github::{
+    GitHub, RefusedByPlan, Repo, Setting, SettingValue, StackedPullRequest, Visibility,
+};
 use crate::marker::{Kind, Marker, OpenReports};
 use crate::repo_file::{RepoBaselineFile, RepoStatus};
 use crate::reporter::Action;
@@ -253,8 +255,11 @@ fn check_repo(
         if options.dry_run {
             writeln!(out, "Would open {action}\n")?;
         } else {
-            let number = execute(github, repo, &action, &expected_settings, &file)?;
-            writeln!(out, "Opened #{number}: {action}\n")?;
+            let numbers: Vec<String> = execute(github, repo, &action, &expected_settings, &file)?
+                .iter()
+                .map(|number| format!("#{number}"))
+                .collect();
+            writeln!(out, "Opened {}: {action}\n", numbers.join(", "))?;
         }
         summary.newly_reported += action.drift_count();
     }
@@ -306,35 +311,47 @@ fn report_invalid_file(
     Ok(summary)
 }
 
-/// Opens the PR or issue `action` asks for and returns its number.
+/// Opens the PR, PRs or issue `action` asks for and returns their numbers.
 fn execute(
     github: &mut impl GitHub,
     repo: &Repo,
     action: &Action,
     expected_settings: &BTreeMap<Setting, SettingValue>,
     file: &RepoBaselineFile,
-) -> anyhow::Result<u64> {
-    match action {
+) -> anyhow::Result<Vec<u64>> {
+    let number = match action {
         Action::OpenBundlePr(bundle) => {
             let branch = free_branch(github, repo, reporter::BUNDLE_BRANCH)?;
             github.create_branch_deleting(repo, &branch, &bundle.commit(), &bundle.deleted())?;
-            github.open_pull_request(repo, &bundle.pull_request(branch))
+            github.open_pull_request(repo, &bundle.pull_request(branch))?
         }
         Action::OpenPr(pr) => {
             let branch = free_branch(github, repo, &pr.branch())?;
             github.create_branch_deleting(repo, &branch, &pr.commit(), &pr.deleted())?;
-            github.open_pull_request(repo, &pr.pull_request(branch))
+            github.open_pull_request(repo, &pr.pull_request(branch))?
         }
         Action::OpenBundleIssue(bundle) => {
             let body = bundle.body(repo, expected_settings);
-            github.create_issue(repo, reporter::BUNDLE_ISSUE_TITLE, &body)
+            github.create_issue(repo, reporter::BUNDLE_ISSUE_TITLE, &body)?
         }
         Action::OpenIssue(issue) => {
             let body = issue.body(repo, expected_settings, file);
-            github.create_issue(repo, &issue.title(), &body)
+            github.create_issue(repo, &issue.title(), &body)?
         }
-        Action::OpenStack(_) => bail!("the GitHub port can't open a stack of PRs yet"),
-    }
+        Action::OpenStack(prs) => {
+            let mut stack = Vec::new();
+            for pr in prs {
+                let branch = free_branch(github, repo, &pr.branch())?;
+                stack.push(StackedPullRequest {
+                    pull_request: pr.pull_request(branch),
+                    commit: pr.commit(),
+                    deleted: pr.deleted(),
+                });
+            }
+            return github.open_stack(repo, &stack);
+        }
+    };
+    Ok(vec![number])
 }
 
 /// `name`, or `name-2`, `name-3`, ... if taken: the branch of an earlier,

@@ -6,7 +6,7 @@ use anyhow::{Context, bail};
 
 use super::{
     Commit, GitHub, Issue, NewPullRequest, PullRequest, RefusedByPlan, Repo, Ruleset, Setting,
-    SettingValue, Visibility,
+    SettingValue, StackedPullRequest, Visibility,
 };
 
 /// The default branch of every fake repo.
@@ -36,6 +36,8 @@ pub struct FakeRepo {
     /// Every other branch: its name to its files.
     branches: BTreeMap<String, BTreeMap<String, String>>,
     pull_requests: Vec<FakePullRequest>,
+    /// Each stack's PR numbers, bottom first.
+    stacks: Vec<Vec<u64>>,
     issues: Vec<Issue>,
     /// The latest issue or PR number: GitHub numbers both in one sequence.
     last_number: u64,
@@ -79,8 +81,8 @@ impl FakeOrg {
             .collect()
     }
 
-    /// The files PR `number` of `repo` adds or changes: path to content on
-    /// its head branch.
+    /// The files PR `number` of `repo` adds or changes on its base branch:
+    /// path to content on its head branch.
     pub fn pull_request_files(&self, repo: &str, number: u64) -> BTreeMap<String, String> {
         let fake = self.named(repo);
         let pr = fake
@@ -89,13 +91,14 @@ impl FakeOrg {
             .find(|pr| pr.pull_request.number == number)
             .unwrap_or_else(|| panic!("{repo} has no PR #{number}"));
         let head = &fake.branches[&pr.pull_request.head];
+        let base = fake.branch(&pr.pull_request.base).expect("the base branch");
         head.iter()
-            .filter(|(path, content)| fake.files.get(*path) != Some(*content))
+            .filter(|(path, content)| base.get(*path) != Some(*content))
             .map(|(path, content)| (path.clone(), content.clone()))
             .collect()
     }
 
-    /// The files PR `number` of `repo` deletes: paths on the default branch
+    /// The files PR `number` of `repo` deletes: paths on its base branch
     /// that its head branch lacks.
     pub fn pull_request_deletions(&self, repo: &str, number: u64) -> Vec<String> {
         let fake = self.named(repo);
@@ -105,11 +108,16 @@ impl FakeOrg {
             .find(|pr| pr.pull_request.number == number)
             .unwrap_or_else(|| panic!("{repo} has no PR #{number}"));
         let head = &fake.branches[&pr.pull_request.head];
-        fake.files
-            .keys()
+        let base = fake.branch(&pr.pull_request.base).expect("the base branch");
+        base.keys()
             .filter(|path| !head.contains_key(*path))
             .cloned()
             .collect()
+    }
+
+    /// The stacks of `repo`, each as its PRs' numbers, bottom first.
+    pub fn stacks(&self, repo: &str) -> &[Vec<u64>] {
+        &self.named(repo).stacks
     }
 
     /// The files on branch `name` of `repo`, the default branch included.
@@ -189,6 +197,7 @@ impl FakeRepo {
             rulesets: Vec::new(),
             branches: BTreeMap::new(),
             pull_requests: Vec::new(),
+            stacks: Vec::new(),
             issues: Vec::new(),
             last_number: 0,
         }
@@ -249,12 +258,38 @@ impl FakeRepo {
             title: title.to_string(),
             body: body.to_string(),
         };
-        self.open_pull_request(&pr)
+        self.open_pull_request(&pr, DEFAULT_BRANCH)
             .expect("PR from an existing branch");
         self
     }
 
-    fn open_pull_request(&mut self, pr: &NewPullRequest) -> anyhow::Result<u64> {
+    /// Creates branch `name`: branch `from` plus `commit`, without `deleted`.
+    fn create_branch(
+        &mut self,
+        name: &str,
+        from: &str,
+        commit: &Commit,
+        deleted: &[String],
+    ) -> anyhow::Result<()> {
+        let Some(from) = self.branch(from) else {
+            bail!("{} has no branch {from}", self.name);
+        };
+        if let Some(path) = deleted.iter().find(|path| !from.contains_key(*path)) {
+            bail!("{} has no file {path} to delete", self.name);
+        }
+        if self.branch(name).is_some() {
+            bail!("branch {name} already exists in {}", self.name);
+        }
+        let mut files = from.clone();
+        files.extend(commit.files.clone());
+        for path in deleted {
+            files.remove(path);
+        }
+        self.branches.insert(name.to_string(), files);
+        Ok(())
+    }
+
+    fn open_pull_request(&mut self, pr: &NewPullRequest, base: &str) -> anyhow::Result<u64> {
         if !self.branches.contains_key(&pr.head) {
             bail!("{} has no branch {}", self.name, pr.head);
         }
@@ -263,7 +298,7 @@ impl FakeRepo {
             pull_request: PullRequest {
                 number: self.last_number,
                 head: pr.head.clone(),
-                base: DEFAULT_BRANCH.to_string(),
+                base: base.to_string(),
                 title: pr.title.clone(),
                 body: pr.body.clone(),
             },
@@ -401,24 +436,29 @@ impl GitHub for FakeOrg {
         commit: &Commit,
         deleted: &[String],
     ) -> anyhow::Result<()> {
-        let fake = self.repo_mut(repo)?;
-        if let Some(path) = deleted.iter().find(|path| !fake.files.contains_key(*path)) {
-            bail!("{} has no file {path} to delete", repo.name);
-        }
-        if fake.branch(name).is_some() {
-            bail!("branch {name} already exists in {}", repo.name);
-        }
-        let mut files = fake.files.clone();
-        files.extend(commit.files.clone());
-        for path in deleted {
-            files.remove(path);
-        }
-        fake.branches.insert(name.to_string(), files);
-        Ok(())
+        self.repo_mut(repo)?
+            .create_branch(name, DEFAULT_BRANCH, commit, deleted)
     }
 
     fn open_pull_request(&mut self, repo: &Repo, pr: &NewPullRequest) -> anyhow::Result<u64> {
-        self.repo_mut(repo)?.open_pull_request(pr)
+        self.repo_mut(repo)?.open_pull_request(pr, DEFAULT_BRANCH)
+    }
+
+    fn open_stack(&mut self, repo: &Repo, prs: &[StackedPullRequest]) -> anyhow::Result<Vec<u64>> {
+        let fake = self.repo_mut(repo)?;
+        if !(2..=100).contains(&prs.len()) {
+            bail!("a stack holds 2 to 100 PRs, not {}", prs.len());
+        }
+        let mut base = DEFAULT_BRANCH;
+        let mut numbers = Vec::new();
+        for pr in prs {
+            let head = &pr.pull_request.head;
+            fake.create_branch(head, base, &pr.commit, &pr.deleted)?;
+            numbers.push(fake.open_pull_request(&pr.pull_request, base)?);
+            base = head;
+        }
+        fake.stacks.push(numbers.clone());
+        Ok(numbers)
     }
 
     fn create_issue(&mut self, repo: &Repo, title: &str, body: &str) -> anyhow::Result<u64> {
