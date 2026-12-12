@@ -1,8 +1,51 @@
+#[allow(
+    dead_code,
+    reason = "each test crate uses its own subset of the helpers"
+)]
 mod common;
+
+use std::path::Path;
 
 use baseline::github::Setting;
 use baseline::github::fake::{FakeOrg, FakeRepo};
-use common::{DefinitionDir, SummaryRow, summary_row};
+use common::{DefinitionDir, SummaryRow, run_check, summary_row};
+
+#[test]
+fn the_base_layer_prescribes_the_settings_of_the_spec() {
+    let mut org = FakeOrg::new("whmade").with_repo(
+        FakeRepo::new("fresh")
+            .with_setting(Setting::AllowSquashMerge, false)
+            .with_setting(Setting::DefaultWorkflowPermissions, "write")
+            .with_setting(Setting::DependabotAlerts, false),
+    );
+    let definition = Path::new(env!("CARGO_MANIFEST_DIR"));
+
+    let (result, out) = run_check(definition, &mut org, &["--dry-run"]);
+
+    result.expect("check succeeds");
+    assert!(
+        out.contains(
+            "Would open bundle issue \"Adopt the baseline settings\" with 16 settings:\n\
+             - setting:has_wiki (expected false, actual true)\n\
+             - setting:has_projects (expected false, actual true)\n\
+             - setting:allow_merge_commit (expected false, actual true)\n\
+             - setting:allow_squash_merge (expected true, actual false)\n\
+             - setting:squash_merge_commit_title (expected PR_TITLE, actual COMMIT_OR_PR_TITLE)\n\
+             - setting:squash_merge_commit_message (expected PR_BODY, actual COMMIT_MESSAGES)\n\
+             - setting:allow_rebase_merge (expected false, actual true)\n\
+             - setting:allow_update_branch (expected true, actual false)\n\
+             - setting:allow_auto_merge (expected true, actual false)\n\
+             - setting:delete_branch_on_merge (expected true, actual false)\n\
+             - setting:default_workflow_permissions (expected read, actual write)\n\
+             - setting:private_vulnerability_reporting (expected true, actual false)\n\
+             - setting:dependabot_alerts (expected true, actual false)\n\
+             - setting:dependabot_security_updates (expected true, actual false)\n\
+             - setting:secret_scanning (expected enabled, actual disabled)\n\
+             - setting:secret_scanning_push_protection (expected enabled, actual disabled)\n"
+        ),
+        "{out}"
+    );
+}
 
 fn row(newly_reported: usize) -> SummaryRow {
     SummaryRow {
