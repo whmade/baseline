@@ -1,0 +1,182 @@
+//! Baseline definition: loads the layers and renders their files for a repo.
+//!
+//! The definition is a directory: `layers/<layer>/{synced,starter}/<path>`.
+//! A file whose name ends in `.jinja` is a template, rendered for each repo
+//! and placed at its path without the suffix; any other file is used as is.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, bail};
+use minijinja::syntax::SyntaxConfig;
+use minijinja::value::Value;
+use minijinja::{AutoEscape, Environment, UndefinedBehavior, context};
+
+use crate::github::Repo;
+
+const TEMPLATE_SUFFIX: &str = ".jinja";
+
+pub struct Definition {
+    layers: BTreeMap<String, Vec<DefinedFile>>,
+    templates: Environment<'static>,
+}
+
+struct DefinedFile {
+    /// Where the file goes in a repo.
+    path: String,
+    kind: FileKind,
+    content: Content,
+}
+
+enum Content {
+    Verbatim(String),
+    /// The name of a template in `Definition::templates`.
+    Template(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileKind {
+    /// Must match the baseline's version, rendered for the repo.
+    Synced,
+    /// Must exist; its content is never compared.
+    Starter,
+}
+
+/// A file a repo must have, rendered for that repo.
+pub struct ExpectedFile {
+    pub path: String,
+    pub kind: FileKind,
+    pub content: String,
+}
+
+impl Definition {
+    pub fn load(root: &Path) -> anyhow::Result<Self> {
+        let mut definition = Self {
+            layers: BTreeMap::new(),
+            templates: template_environment()?,
+        };
+        for entry in read_dir(&root.join("layers"))? {
+            let (name, path) = entry?;
+            let files = definition.load_layer(&name, &path)?;
+            definition.layers.insert(name, files);
+        }
+        Ok(definition)
+    }
+
+    /// The files `repo` must have under `layers`. When two layers define the
+    /// same path, the later layer wins.
+    pub fn render(&self, repo: &Repo, layers: &[String]) -> anyhow::Result<Vec<ExpectedFile>> {
+        let context = context! {
+            owner => &repo.owner,
+            repo => &repo.name,
+            layers => Value::from_iter(layers.iter().cloned()),
+        };
+        let mut expected = BTreeMap::new();
+        for layer in layers {
+            let files = self
+                .layers
+                .get(layer)
+                .with_context(|| format!("the baseline definition has no layer {layer}"))?;
+            for file in files {
+                let content = match &file.content {
+                    Content::Verbatim(content) => content.clone(),
+                    Content::Template(name) => self
+                        .templates
+                        .get_template(name)?
+                        .render(&context)
+                        .with_context(|| format!("rendering {name} for {}", repo.name))?,
+                };
+                let rendered = ExpectedFile {
+                    path: file.path.clone(),
+                    kind: file.kind,
+                    content,
+                };
+                expected.insert(file.path.clone(), rendered);
+            }
+        }
+        Ok(expected.into_values().collect())
+    }
+
+    fn load_layer(&mut self, layer: &str, dir: &Path) -> anyhow::Result<Vec<DefinedFile>> {
+        let mut files = Vec::new();
+        for entry in read_dir(dir)? {
+            let (kind_dir, path) = entry?;
+            let kind = match kind_dir.as_str() {
+                "synced" => FileKind::Synced,
+                "starter" => FileKind::Starter,
+                _ => bail!("unexpected {} in the baseline definition", path.display()),
+            };
+            let mut tree = Vec::new();
+            read_tree(&path, "", &mut tree)?;
+            for (path, source) in tree {
+                let file = match path.strip_suffix(TEMPLATE_SUFFIX) {
+                    Some(target) => {
+                        let name = format!("layers/{layer}/{kind_dir}/{path}");
+                        self.templates
+                            .add_template_owned(name.clone(), source)
+                            .with_context(|| format!("parsing {name}"))?;
+                        DefinedFile {
+                            path: target.to_string(),
+                            kind,
+                            content: Content::Template(name),
+                        }
+                    }
+                    None => DefinedFile {
+                        path,
+                        kind,
+                        content: Content::Verbatim(source),
+                    },
+                };
+                files.push(file);
+            }
+        }
+        Ok(files)
+    }
+}
+
+/// Templates fail on undefined variables, never escape, keep their final
+/// newline, and drop the newline and indentation around block tags so YAML
+/// stays readable.
+fn template_environment() -> anyhow::Result<Environment<'static>> {
+    let mut env = Environment::new();
+    env.set_undefined_behavior(UndefinedBehavior::Strict);
+    env.set_auto_escape_callback(|_| AutoEscape::None);
+    env.set_syntax(
+        SyntaxConfig::builder()
+            .keep_trailing_newline(true)
+            .trim_blocks(true)
+            .lstrip_blocks(true)
+            .build()?,
+    );
+    Ok(env)
+}
+
+/// Collects every file below `dir` as (`/` separated path, content).
+fn read_tree(dir: &Path, prefix: &str, files: &mut Vec<(String, String)>) -> anyhow::Result<()> {
+    for entry in read_dir(dir)? {
+        let (name, path) = entry?;
+        let relative = format!("{prefix}{name}");
+        if path.is_dir() {
+            read_tree(&path, &format!("{relative}/"), files)?;
+        } else {
+            let content =
+                fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+            files.push((relative, content));
+        }
+    }
+    Ok(())
+}
+
+/// The entries of `dir` as (file name, path).
+fn read_dir(dir: &Path) -> anyhow::Result<impl Iterator<Item = anyhow::Result<(String, PathBuf)>>> {
+    let entries = fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))?;
+    Ok(entries.map(|entry| {
+        let entry = entry?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|name| anyhow::anyhow!("file name {name:?} is not UTF-8"))?;
+        Ok((name, entry.path()))
+    }))
+}

@@ -1,0 +1,90 @@
+use std::fs;
+
+use baseline::Cli;
+use baseline::github::fake::FakeOrg;
+use clap::Parser;
+use tempfile::TempDir;
+
+/// A baseline definition directory written to a temp dir, file by file.
+pub struct DefinitionDir {
+    dir: TempDir,
+}
+
+impl DefinitionDir {
+    pub fn new() -> Self {
+        Self {
+            dir: TempDir::new().expect("temp dir"),
+        }
+    }
+
+    /// Adds a file at `path`, relative to the definition root, e.g.
+    /// `layers/base/synced/LICENSE`.
+    pub fn file(self, path: &str, content: &str) -> Self {
+        let path = self.dir.path().join(path);
+        fs::create_dir_all(path.parent().expect("file has a parent dir")).expect("create dirs");
+        fs::write(path, content).expect("write file");
+        self
+    }
+
+    /// Runs `baseline check <args>` against `org` and returns its output.
+    pub fn check(&self, org: &mut FakeOrg, args: &[&str]) -> String {
+        let (result, out) = self.run_check(org, args);
+        result.expect("check succeeds");
+        out
+    }
+
+    /// Runs `baseline check <args>` against `org`, expecting it to fail, and
+    /// returns the error.
+    pub fn check_error(&self, org: &mut FakeOrg, args: &[&str]) -> String {
+        let (result, _) = self.run_check(org, args);
+        format!("{:#}", result.expect_err("check fails"))
+    }
+
+    fn run_check(&self, org: &mut FakeOrg, args: &[&str]) -> (anyhow::Result<()>, String) {
+        let definition = self.dir.path().to_str().expect("utf-8 temp path");
+        let argv = ["baseline", "--definition", definition, "check"]
+            .into_iter()
+            .chain(args.iter().copied());
+        let cli = Cli::try_parse_from(argv).expect("valid command line");
+        let mut out = Vec::new();
+        let result = baseline::run(cli, org, &mut out);
+        (result, String::from_utf8(out).expect("utf-8 output"))
+    }
+}
+
+/// One repo's row of the run summary table.
+#[derive(Debug, PartialEq)]
+pub struct SummaryRow {
+    pub layers: String,
+    pub drift_found: usize,
+    pub newly_reported: usize,
+    pub already_reported: usize,
+    pub ignored_by_exception: usize,
+    pub warnings: usize,
+}
+
+/// Finds `repo`'s row in the run summary printed by `check`.
+pub fn summary_row(out: &str, repo: &str) -> Option<SummaryRow> {
+    let summary = out
+        .split_once("## Summary")
+        .expect("output has a summary")
+        .1;
+    summary.lines().find_map(|line| {
+        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+        let [_, name, layers, counts @ .., _] = cells.as_slice() else {
+            return None;
+        };
+        if *name != repo {
+            return None;
+        }
+        let count = |i: usize| counts[i].parse().expect("count is a number");
+        Some(SummaryRow {
+            layers: (*layers).to_string(),
+            drift_found: count(0),
+            newly_reported: count(1),
+            already_reported: count(2),
+            ignored_by_exception: count(3),
+            warnings: count(4),
+        })
+    })
+}
