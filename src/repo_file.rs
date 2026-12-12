@@ -2,7 +2,6 @@
 
 use std::fmt;
 
-use anyhow::Context;
 use serde::Deserialize;
 
 use crate::check_id::CheckId;
@@ -25,8 +24,9 @@ pub struct RepoBaselineFile {
     pub layers: Vec<String>,
 }
 
-pub fn parse(text: &str) -> anyhow::Result<RepoBaselineFile> {
-    serde_norway::from_str(text).with_context(|| format!("parsing {PATH}"))
+/// Reads a baseline file; `Err` says what makes it invalid.
+pub fn parse(text: &str) -> Result<RepoBaselineFile, String> {
+    serde_norway::from_str(text).map_err(|error| format!("unreadable: {error}"))
 }
 
 /// The layers of a repo that has no baseline file yet.
