@@ -5,7 +5,8 @@ use std::fmt;
 #[derive(Default)]
 pub struct RepoSummary {
     pub repo: String,
-    pub layers: Vec<String>,
+    /// The layers column: the active layers, or why the repo has none.
+    pub layers: String,
     pub drift_found: usize,
     pub newly_reported: usize,
     pub already_reported: usize,
@@ -28,7 +29,7 @@ impl fmt::Display for RunSummary {
                 f,
                 "| {} | {} | {} | {} | {} | {} | {} |",
                 row.repo,
-                row.layers.join(", "),
+                row.layers,
                 row.drift_found,
                 row.newly_reported,
                 row.already_reported,

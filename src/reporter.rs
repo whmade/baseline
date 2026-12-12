@@ -406,6 +406,43 @@ impl SettingIssue {
     }
 }
 
+/// The issue a repo gets when its baseline file is invalid.
+pub struct InvalidFileIssue<'a> {
+    /// What makes the file invalid, one sentence each.
+    pub problems: &'a [String],
+}
+
+impl InvalidFileIssue<'_> {
+    pub fn title(&self) -> String {
+        format!("Fix {}", repo_file::PATH)
+    }
+
+    pub fn body(&self, repo: &Repo) -> String {
+        let problems: String = self
+            .problems
+            .iter()
+            .map(|problem| format!("- {problem}\n"))
+            .collect();
+        let marker = Marker {
+            scope: Scope::Item,
+            check_ids: vec![CheckId::file(repo_file::PATH)],
+        };
+        format!(
+            "The baseline file `{}` of {}/{} is invalid, so the check skips \
+             every other item of this repo until it is fixed:\n\
+             \n\
+             {problems}\
+             \n\
+             Fix the file on the default branch, then close this issue.\n\
+             \n\
+             {marker}",
+            repo_file::PATH,
+            repo.owner,
+            repo.name,
+        )
+    }
+}
+
 /// The exception that keeps a drifted setting as it is: it expects the
 /// actual value, where GitHub returned one.
 fn setting_exception(drift: &Drift) -> (CheckId, Option<String>) {

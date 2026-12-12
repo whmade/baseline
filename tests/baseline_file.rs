@@ -1,0 +1,138 @@
+#[allow(
+    dead_code,
+    reason = "each test crate uses its own subset of the helpers"
+)]
+mod common;
+
+use baseline::github::fake::{FakeOrg, FakeRepo};
+use common::{DefinitionDir, SummaryRow, summary_row};
+
+/// LICENSE and `setting:has_wiki` differ on a fresh repo.
+fn license_and_wiki() -> DefinitionDir {
+    DefinitionDir::new()
+        .file("layers/base/synced/LICENSE", "Apache License\n")
+        .file("layers/base/settings.yml", "has_wiki: false\n")
+}
+
+/// A repo whose default branch has the baseline file `text`.
+fn adopted(name: &str, text: &str) -> FakeRepo {
+    FakeRepo::new(name).with_file(".github/baseline.yml", text)
+}
+
+fn row(layers: &str, found: usize, newly: usize, already: usize) -> SummaryRow {
+    SummaryRow {
+        layers: layers.to_string(),
+        drift_found: found,
+        newly_reported: newly,
+        already_reported: already,
+        ignored_by_exception: 0,
+        warnings: 0,
+    }
+}
+
+/// Checks a repo with drift whose baseline file is `text`, asserts that the
+/// only report it gets is one issue about that file, and returns its body.
+fn invalid_file_issue(text: &str) -> String {
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("broken", text));
+
+    let out = license_and_wiki().check(&mut org, &[]);
+
+    let [issue] = org.issues("broken") else {
+        panic!("{out}")
+    };
+    assert_eq!(issue.title, "Fix .github/baseline.yml");
+    assert!(org.pull_requests("broken").is_empty(), "{out}");
+    let invalid = row("invalid baseline file", 1, 1, 0);
+    assert_eq!(summary_row(&out, "broken"), Some(invalid), "{out}");
+    issue.body.clone()
+}
+
+#[test]
+fn an_unreadable_baseline_file_gets_an_issue_naming_the_problem() {
+    let body = invalid_file_issue("layers: [base\n");
+
+    assert_eq!(
+        body,
+        "The baseline file `.github/baseline.yml` of whmade/broken is invalid, \
+         so the check skips every other item of this repo until it is fixed:\n\
+         \n\
+         - unreadable: did not find expected ',' or ']' at line 2 column 1, \
+         while parsing a flow sequence at line 1 column 9\n\
+         \n\
+         Fix the file on the default branch, then close this issue.\n\
+         \n\
+         <!-- baseline-report item\n\
+         file:.github/baseline.yml\n\
+         -->\n"
+    );
+}
+
+#[test]
+fn a_repo_with_an_invalid_baseline_file_does_not_stop_the_other_repos() {
+    let mut org = FakeOrg::new("whmade")
+        .with_repo(adopted("broken", "layers: base\n"))
+        .with_repo(adopted("fine", "layers: [base]\n"));
+
+    let out = license_and_wiki().check(&mut org, &[]);
+
+    assert!(
+        out.contains(
+            "## whmade/broken\n\n\
+             Invalid baseline file:\n\
+             - unreadable: layers: invalid type: string \"base\", expected a sequence"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("\nOpened #1: issue for file:.github/baseline.yml (invalid)\n\n"),
+        "{out}"
+    );
+    let fine = row("base", 2, 2, 0);
+    assert_eq!(summary_row(&out, "fine"), Some(fine), "{out}");
+}
+
+#[test]
+fn an_open_issue_about_the_invalid_baseline_file_suppresses_a_new_one() {
+    let definition = license_and_wiki();
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("broken", "layers: [base\n"));
+    definition.check(&mut org, &[]);
+    let after_first_run = org.clone();
+
+    let out = definition.check(&mut org, &[]);
+
+    assert_eq!(org, after_first_run, "{out}");
+    assert!(
+        out.contains("Already reported in #1:\n- file:.github/baseline.yml (invalid)\n\n"),
+        "{out}"
+    );
+    let invalid = row("invalid baseline file", 1, 0, 1);
+    assert_eq!(summary_row(&out, "broken"), Some(invalid), "{out}");
+}
+
+#[test]
+fn an_open_issue_about_an_invalid_baseline_file_does_not_keep_the_file_out_of_a_bundle_pr() {
+    let marker = "<!-- baseline-report item\nfile:.github/baseline.yml\n-->\n";
+    let repo = FakeRepo::new("deleted").with_issue("Fix .github/baseline.yml", marker);
+    let mut org = FakeOrg::new("whmade").with_repo(repo);
+    let definition =
+        DefinitionDir::new().file("layers/base/starter/.github/baseline.yml.jinja", "");
+
+    let out = definition.check(&mut org, &[]);
+
+    let files = org.pull_request_files("deleted", 2);
+    assert!(files.contains_key(".github/baseline.yml"), "{out}");
+}
+
+#[test]
+fn dry_run_on_an_invalid_baseline_file_writes_nothing() {
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("broken", "layers: [base\n"));
+    let before = org.clone();
+
+    let out = license_and_wiki().check(&mut org, &["--dry-run"]);
+
+    assert_eq!(org, before, "{out}");
+    assert!(
+        out.contains("\nWould open issue for file:.github/baseline.yml (invalid)\n\n"),
+        "{out}"
+    );
+}

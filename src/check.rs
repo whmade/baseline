@@ -9,7 +9,7 @@ use crate::check_id::CheckId;
 use crate::definition::Definition;
 use crate::drift::{self, Drift, RepoState};
 use crate::github::{GitHub, RefusedByPlan, Repo, Setting, SettingValue, Visibility};
-use crate::marker::{Kind, OpenReports};
+use crate::marker::{Kind, Marker, OpenReports};
 use crate::repo_file::RepoStatus;
 use crate::reporter::Action;
 use crate::summary::{RepoSummary, RunSummary};
@@ -75,8 +75,12 @@ fn check_repo(
     repo: &Repo,
     out: &mut impl Write,
 ) -> anyhow::Result<RepoSummary> {
+    writeln!(out, "## {}/{}\n", repo.owner, repo.name)?;
     let (status, layers) = match github.read_file(repo, repo_file::PATH)? {
-        Some(text) => (RepoStatus::Adopted, repo_file::parse(&text)?.layers),
+        Some(text) => match repo_file::parse(&text) {
+            Ok(file) => (RepoStatus::Adopted, file.layers),
+            Err(problem) => return report_invalid_file(options, github, repo, &[problem], out),
+        },
         None => {
             let has_rust_marker = github.read_file(repo, repo_file::RUST_MARKER)?.is_some();
             (RepoStatus::New, repo_file::detect_layers(has_rust_marker))
@@ -110,19 +114,24 @@ fn check_repo(
     let prs = open_prs
         .iter()
         .map(|pr| (Kind::PullRequest, pr.number, pr.body.as_str()));
+    let baseline_file = CheckId::file(repo_file::PATH);
     let issues = open_issues
         .iter()
+        // An issue about the baseline file says it is invalid, not missing.
+        .filter(|issue| {
+            Marker::find(&issue.body)
+                .is_none_or(|marker| !marker.check_ids.contains(&baseline_file))
+        })
         .map(|issue| (Kind::Issue, issue.number, issue.body.as_str()));
     let open = OpenReports::new(prs.chain(issues));
 
-    writeln!(out, "## {}/{}\n", repo.owner, repo.name)?;
     writeln!(out, "{status}, layers: {}\n", layers.join(", "))?;
     for warning in &warnings {
         writeln!(out, "{warning}\n")?;
     }
     let mut summary = RepoSummary {
         repo: repo.name.clone(),
-        layers,
+        layers: layers.join(", "),
         drift_found: drifts.len(),
         warnings: warnings.len(),
         ..RepoSummary::default()
@@ -158,6 +167,51 @@ fn check_repo(
         }
         summary.newly_reported += action.drift_count();
     }
+    Ok(summary)
+}
+
+/// Reports the `problems` of `repo`'s baseline file in an issue of its own, unless one
+/// is open. Checks nothing else: without a valid file, which items apply is unknown.
+fn report_invalid_file(
+    options: &Options,
+    github: &mut impl GitHub,
+    repo: &Repo,
+    problems: &[String],
+    out: &mut impl Write,
+) -> anyhow::Result<RepoSummary> {
+    writeln!(out, "Invalid baseline file:")?;
+    for problem in problems {
+        writeln!(out, "- {problem}")?;
+    }
+    writeln!(out)?;
+    let mut summary = RepoSummary {
+        repo: repo.name.clone(),
+        layers: "invalid baseline file".to_string(),
+        drift_found: 1,
+        ..RepoSummary::default()
+    };
+    let check_id = CheckId::file(repo_file::PATH);
+    let item = format!("{check_id} (invalid)");
+    // Only an issue: a new repo's bundle PR also carries the file's check id.
+    let issues = github.list_open_issues(repo)?;
+    let open = OpenReports::new(
+        issues
+            .iter()
+            .map(|issue| (Kind::Issue, issue.number, issue.body.as_str())),
+    );
+    if let Some(number) = open.covering(&check_id) {
+        writeln!(out, "Already reported in #{number}:\n- {item}\n")?;
+        summary.already_reported = 1;
+        return Ok(summary);
+    }
+    let issue = reporter::InvalidFileIssue { problems };
+    if options.dry_run {
+        writeln!(out, "Would open issue for {item}\n")?;
+    } else {
+        let number = github.create_issue(repo, &issue.title(), &issue.body(repo))?;
+        writeln!(out, "Opened #{number}: issue for {item}\n")?;
+    }
+    summary.newly_reported = 1;
     Ok(summary)
 }
 
