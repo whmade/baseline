@@ -29,6 +29,8 @@ pub struct RestOrg {
 struct Response {
     status: u16,
     body: String,
+    /// The path of a list's next page, from the `Link` header.
+    next: Option<String>,
 }
 
 /// Carries requests to GitHub; tests replay recorded answers instead.
@@ -71,8 +73,16 @@ impl RestOrg {
             .with_context(|| format!("{method} {path}"))
     }
 
+    /// Every item of the list at `path`, page by page.
     fn get_list<T: DeserializeOwned>(&self, path: &str) -> anyhow::Result<Vec<T>> {
-        json(&self.request(Method::GET, path, JSON, None, success)?)
+        let mut items = Vec::new();
+        let mut page = Some(path.to_string());
+        while let Some(path) = page {
+            let response = self.request(Method::GET, &path, JSON, None, success)?;
+            items.extend(json::<Vec<T>>(&response)?);
+            page = response.next;
+        }
+        Ok(items)
     }
 }
 
@@ -238,9 +248,29 @@ impl Transport for Ureq {
                 self.agent.run(request.body(body.to_string())?)?
             }
         };
+        let next = match response.headers().get("link") {
+            Some(link) => next_page(link.to_str()?)?,
+            None => None,
+        };
         Ok(Response {
             status: response.status().as_u16(),
             body: response.body_mut().read_to_string()?,
+            next,
         })
     }
+}
+
+/// The path of the next page in a `Link` header such as
+/// `<https://api.github.com/...&page=2>; rel="next", <...>; rel="last"`.
+/// A next page off the API fails, so the token never leaves it.
+fn next_page(link: &str) -> anyhow::Result<Option<String>> {
+    let next = link.split(',').find_map(|entry| {
+        let (url, rel) = entry.split_once(';')?;
+        let url = url.trim().strip_prefix('<')?.strip_suffix('>')?;
+        (rel.trim() == r#"rel="next""#).then_some(url)
+    });
+    let Some(url) = next else { return Ok(None) };
+    let path = url.strip_prefix(API).filter(|path| path.starts_with('/'));
+    let path = path.with_context(|| format!("GitHub's next page {url} is not on {API}"))?;
+    Ok(Some(path.to_string()))
 }
