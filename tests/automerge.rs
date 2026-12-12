@@ -131,7 +131,7 @@ fn a_repo_with_an_invalid_baseline_file_requires_unknown_checks() {
 }
 
 #[test]
-fn a_pr_whose_required_checks_passed_would_be_merged_at_the_head_it_checked() {
+fn a_dependabot_pr_whose_required_checks_passed_is_squash_merged_at_the_head_it_checked() {
     // Skipped passes, and checks that aren't required don't count.
     let repo = FakeRepo::new("app")
         .with_dependabot_pull_request(DependabotPr::new("Bump serde", "c1"))
@@ -143,8 +143,25 @@ fn a_pr_whose_required_checks_passed_would_be_merged_at_the_head_it_checked() {
 
     let out = definition().automerge(&mut org, &[]);
 
+    assert_eq!(org.merges("app"), [(1, "c1")], "{out}");
     let expected = "Required checks: ci-summary, news / check\n\n\
-                    - Would merge #1 \"Bump serde\" at c1\n\n";
+                    - Merged #1 \"Bump serde\" at c1\n\n";
+    assert!(out.contains(expected), "{out}");
+}
+
+#[test]
+fn a_dry_run_says_what_it_would_merge_and_writes_nothing() {
+    let repo = FakeRepo::new("app")
+        .with_dependabot_pull_request(DependabotPr::new("Bump serde", "c1"))
+        .with_dependabot_pull_request(DependabotPr::new("Bump clap", "c2"));
+    let mut org = FakeOrg::new("whmade").with_repo(green(repo, "c1"));
+    let before = org.clone();
+
+    let out = definition().automerge(&mut org, &["--dry-run"]);
+
+    assert_eq!(org, before);
+    let expected = "- Would merge #1 \"Bump serde\" at c1\n\
+                    - Skipped #2 \"Bump clap\": required checks pending: ci-summary, news / check\n";
     assert!(out.contains(expected), "{out}");
 }
 
@@ -166,7 +183,7 @@ fn a_pr_with_a_failing_or_pending_required_check_is_skipped_with_the_check() {
 
     let out = definition().automerge(&mut org, &[]);
 
-    assert!(!out.contains("Would merge"), "{out}");
+    assert!(org.merges("app").is_empty(), "{out}");
     for expected in [
         "- Skipped #1 \"Bump serde\": required checks failed: ci-summary\n",
         "- Skipped #2 \"Bump clap\": required checks pending: ci-summary\n",
@@ -177,7 +194,7 @@ fn a_pr_with_a_failing_or_pending_required_check_is_skipped_with_the_check() {
 }
 
 #[test]
-fn without_known_required_checks_no_pr_would_be_merged() {
+fn without_known_required_checks_no_pr_is_merged() {
     let pr = || DependabotPr::new("Bump serde", "c1");
     let opted_out = FakeRepo::new("opted-out")
         .with_file(".github/baseline.yml", "layers: []\n")
@@ -191,7 +208,8 @@ fn without_known_required_checks_no_pr_would_be_merged() {
 
     let out = definition().automerge(&mut org, &[]);
 
-    assert!(!out.contains("Would merge"), "{out}");
+    assert!(org.merges("opted-out").is_empty(), "{out}");
+    assert!(org.merges("invalid").is_empty(), "{out}");
     for expected in [
         "## whmade/opted-out\n\nRequired checks: none\n\n\
          - Skipped #1 \"Bump serde\": no checks are required\n",
@@ -218,7 +236,7 @@ fn a_pr_that_isnt_dependabots_own_update_is_skipped_with_the_reason() {
 
     let out = definition().automerge(&mut org, &[]);
 
-    assert!(!out.contains("Would merge"), "{out}");
+    assert!(org.merges("app").is_empty(), "{out}");
     for expected in [
         "- Skipped #1 \"Tidy the README\": opened by whme, not Dependabot\n",
         "- Skipped #2 \"Bump serde\": opened by whme, not Dependabot\n",
@@ -248,7 +266,7 @@ fn a_pr_from_a_fork_or_with_a_commit_not_made_by_dependabot_is_skipped() {
 
     let out = definition().automerge(&mut org, &[]);
 
-    assert!(!out.contains("Would merge"), "{out}");
+    assert!(org.merges("app").is_empty(), "{out}");
     for expected in [
         "- Skipped #1 \"Bump serde\": its head branch is in a fork\n",
         "- Skipped #2 \"Bump clap\": commit c2 is authored by whme, not Dependabot\n",

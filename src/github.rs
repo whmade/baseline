@@ -232,6 +232,11 @@ pub trait GitHub {
 
     /// Opens an issue on `repo` and returns its number.
     fn create_issue(&mut self, repo: &Repo, title: &str, body: &str) -> anyhow::Result<u64>;
+
+    /// Squash merges PR `number` of `repo` if its head is still the commit
+    /// `sha`: `PUT pulls/{number}/merge` with `merge_method: squash` and
+    /// `sha`, which GitHub refuses if the head moved.
+    fn squash_merge(&mut self, repo: &Repo, number: u64, sha: &str) -> anyhow::Result<()>;
 }
 
 impl Setting {

@@ -69,6 +69,8 @@ struct FakePullRequest {
     open: bool,
     /// Oldest first.
     commits: Vec<PullRequestCommit>,
+    /// The head it was squash merged at, if it was merged.
+    merged_head: Option<String>,
 }
 
 impl FakeOrg {
@@ -100,6 +102,16 @@ impl FakeOrg {
             .pull_requests
             .iter()
             .map(|pr| &pr.pull_request)
+            .collect()
+    }
+
+    /// The PRs of `repo` that were squash merged, oldest first: each PR's
+    /// number and the commit it was merged at. The fake leaves the default
+    /// branch as it was.
+    pub fn merges(&self, repo: &str) -> Vec<(u64, &str)> {
+        let prs = &self.named(repo).pull_requests;
+        prs.iter()
+            .filter_map(|pr| Some((pr.pull_request.number, pr.merged_head.as_deref()?)))
             .collect()
     }
 
@@ -379,6 +391,7 @@ impl FakeRepo {
             pull_request: pr,
             open: true,
             commits,
+            merged_head: None,
         });
         self.last_number
     }
@@ -627,5 +640,19 @@ impl GitHub for FakeOrg {
     fn list_check_runs(&self, repo: &Repo, sha: &str) -> anyhow::Result<Vec<CheckRun>> {
         let runs = self.repo(repo)?.check_runs.get(sha);
         Ok(runs.cloned().unwrap_or_default())
+    }
+
+    fn squash_merge(&mut self, repo: &Repo, number: u64, sha: &str) -> anyhow::Result<()> {
+        let prs = &mut self.repo_mut(repo)?.pull_requests;
+        let pr = prs.iter_mut().find(|pr| pr.pull_request.number == number);
+        let Some(pr) = pr.filter(|pr| pr.open) else {
+            bail!("{} has no open PR #{number}", repo.name);
+        };
+        if pr.pull_request.head_sha != sha {
+            bail!("the head of #{number} is no longer {sha}");
+        }
+        pr.open = false;
+        pr.merged_head = Some(sha.to_string());
+        Ok(())
     }
 }
