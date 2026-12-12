@@ -1,0 +1,17 @@
+name: Pre-Submit CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, stacked]
+    branches:
+      - main
+      - "*-maintenance"
+
+permissions:
+  contents: read
+
+jobs:
+  ci-summary:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "No CI jobs yet."

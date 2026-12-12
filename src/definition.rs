@@ -180,3 +180,6 @@ fn read_dir(dir: &Path) -> anyhow::Result<impl Iterator<Item = anyhow::Result<(S
         Ok((name, entry.path()))
     }))
 }
+
+#[cfg(test)]
+mod real_layers;
