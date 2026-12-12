@@ -121,7 +121,7 @@ impl BundlePr {
     pub fn commit(&self) -> Commit {
         Commit {
             message: BUNDLE_PR_TITLE.to_string(),
-            files: self.drifts.iter().map(file_fix).collect(),
+            files: self.drifts.iter().filter_map(file_write).collect(),
         }
     }
 
@@ -213,8 +213,13 @@ impl FilePr {
     pub fn commit(&self) -> Commit {
         Commit {
             message: self.title(),
-            files: BTreeMap::from([file_fix(&self.drift)]),
+            files: file_write(&self.drift).into_iter().collect(),
         }
+    }
+
+    /// The retired file this PR deletes, if any.
+    pub fn deleted(&self) -> Vec<String> {
+        file_deletion(&self.drift).into_iter().collect()
     }
 
     /// The PR to open from `head`, a branch holding `commit()`.
@@ -240,6 +245,12 @@ impl FilePr {
                 "the baseline's version, which this PR writes",
                 "another version, as the diff shows",
                 format!("To keep `{path}` as it is, drop this PR's change to it"),
+            ),
+            Drift::RetiredFile { path } => (
+                format!("`{path}` is retired from the baseline and must not exist."),
+                "none",
+                "the file this PR deletes",
+                format!("To keep `{path}`, drop its deletion from this PR"),
             ),
             Drift::ChangedSetting { .. } => unreachable!("a file PR holds only file drift"),
         };
@@ -279,17 +290,28 @@ impl FilePr {
         match &self.drift {
             Drift::MissingFile { path, .. } => format!("Add {path} from the baseline"),
             Drift::ChangedFile { path, .. } => format!("Update {path} to the baseline"),
+            Drift::RetiredFile { path } => format!("Delete {path}, retired from the baseline"),
             Drift::ChangedSetting { .. } => unreachable!("a file PR holds only file drift"),
         }
     }
 }
 
-/// The path and content to write to resolve a file drift.
-fn file_fix(drift: &Drift) -> (String, String) {
+/// The path and content to write to resolve a file drift, if it writes.
+fn file_write(drift: &Drift) -> Option<(String, String)> {
     match drift {
         Drift::MissingFile { path, expected } | Drift::ChangedFile { path, expected } => {
-            (path.clone(), expected.clone())
+            Some((path.clone(), expected.clone()))
         }
+        Drift::RetiredFile { .. } => None,
+        Drift::ChangedSetting { .. } => unreachable!("only file drift has a file fix"),
+    }
+}
+
+/// The path to delete to resolve a file drift, if it deletes.
+fn file_deletion(drift: &Drift) -> Option<String> {
+    match drift {
+        Drift::RetiredFile { path } => Some(path.clone()),
+        Drift::MissingFile { .. } | Drift::ChangedFile { .. } => None,
         Drift::ChangedSetting { .. } => unreachable!("only file drift has a file fix"),
     }
 }
@@ -369,7 +391,7 @@ impl SettingIssue {
             Drift::ChangedSetting {
                 setting, expected, ..
             } => format!("Set {} to {expected}", setting.name()),
-            Drift::MissingFile { .. } | Drift::ChangedFile { .. } => {
+            Drift::MissingFile { .. } | Drift::ChangedFile { .. } | Drift::RetiredFile { .. } => {
                 unreachable!("a setting issue holds only setting drift")
             }
         }

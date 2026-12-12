@@ -125,6 +125,12 @@ fn check_repo(
             actual.files.insert(file.path.clone(), content);
         }
     }
+    let retired = definition.retired(layers);
+    for file in &retired {
+        if let Some(content) = github.read_file(repo, &file.path)? {
+            actual.files.insert(file.path.clone(), content);
+        }
+    }
     actual.private = repo.visibility == Visibility::Private;
     for &setting in expected_settings.keys() {
         match github.read_setting(repo, setting) {
@@ -139,7 +145,8 @@ fn check_repo(
             }
         }
     }
-    let (drifts, mut warnings) = drift::detect(&expected, &expected_settings, &actual);
+    let (mut drifts, mut warnings) = drift::detect(&expected, &expected_settings, &actual);
+    drifts.extend(drift::detect_retired(&retired, &actual));
     let (ignored, drifts): (Vec<Drift>, Vec<Drift>) = drifts
         .into_iter()
         .partition(|drift| file.ignores(&drift.check_id()));
@@ -276,7 +283,7 @@ fn execute(
         }
         Action::OpenPr(pr) => {
             let branch = free_branch(github, repo, &pr.branch())?;
-            github.create_branch(repo, &branch, &pr.commit())?;
+            github.create_branch_deleting(repo, &branch, &pr.commit(), &pr.deleted())?;
             github.open_pull_request(repo, &pr.pull_request(branch))
         }
         Action::OpenBundleIssue(bundle) => {

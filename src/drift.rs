@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::check_id::CheckId;
-use crate::definition::{ExpectedFile, FileKind};
+use crate::definition::{ExpectedFile, FileKind, RetiredFile};
 use crate::github::{Setting, SettingValue};
 
 /// What a repo actually has.
@@ -54,6 +54,8 @@ pub enum Drift {
     MissingFile { path: String, expected: String },
     /// A synced file's content differs from `expected`, the rendered one.
     ChangedFile { path: String, expected: String },
+    /// A retired file exists.
+    RetiredFile { path: String },
     /// A setting has another value than the baseline's, or none.
     ChangedSetting {
         setting: Setting,
@@ -65,9 +67,9 @@ pub enum Drift {
 impl Drift {
     pub fn check_id(&self) -> CheckId {
         match self {
-            Drift::MissingFile { path, .. } | Drift::ChangedFile { path, .. } => {
-                CheckId::file(path)
-            }
+            Drift::MissingFile { path, .. }
+            | Drift::ChangedFile { path, .. }
+            | Drift::RetiredFile { path } => CheckId::file(path),
             Drift::ChangedSetting { setting, .. } => CheckId::setting(*setting),
         }
     }
@@ -82,6 +84,7 @@ impl fmt::Display for Drift {
         let what = match self {
             Drift::MissingFile { .. } => "missing".to_string(),
             Drift::ChangedFile { .. } => "differs".to_string(),
+            Drift::RetiredFile { .. } => "retired".to_string(),
             Drift::ChangedSetting {
                 expected, actual, ..
             } => match actual {
@@ -130,6 +133,17 @@ pub fn detect(
         }
     }
     (drifts, warnings)
+}
+
+/// The `retired` files that `actual` has.
+pub fn detect_retired(retired: &[RetiredFile], actual: &RepoState) -> Vec<Drift> {
+    retired
+        .iter()
+        .filter(|file| actual.files.contains_key(&file.path))
+        .map(|file| Drift::RetiredFile {
+            path: file.path.clone(),
+        })
+        .collect()
 }
 
 /// Whether `actual`, the content of an existing file, differs from the
