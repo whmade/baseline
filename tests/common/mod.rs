@@ -50,3 +50,40 @@ impl DefinitionDir {
         (result, String::from_utf8(out).expect("utf-8 output"))
     }
 }
+
+/// One repo's row of the run summary table.
+#[derive(Debug, PartialEq)]
+pub struct SummaryRow {
+    pub layers: String,
+    pub drift_found: usize,
+    pub newly_reported: usize,
+    pub already_reported: usize,
+    pub ignored_by_exception: usize,
+    pub warnings: usize,
+}
+
+/// Finds `repo`'s row in the run summary printed by `check`.
+pub fn summary_row(out: &str, repo: &str) -> Option<SummaryRow> {
+    let summary = out
+        .split_once("## Summary")
+        .expect("output has a summary")
+        .1;
+    summary.lines().find_map(|line| {
+        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+        let [_, name, layers, found, new, already, ignored, warnings, _] = cells.as_slice() else {
+            return None;
+        };
+        if *name != repo {
+            return None;
+        }
+        let count = |cell: &str| cell.parse().expect("count is a number");
+        Some(SummaryRow {
+            layers: (*layers).to_string(),
+            drift_found: count(found),
+            newly_reported: count(new),
+            already_reported: count(already),
+            ignored_by_exception: count(ignored),
+            warnings: count(warnings),
+        })
+    })
+}

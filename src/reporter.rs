@@ -26,6 +26,16 @@ pub fn plan(status: RepoStatus, drifts: Vec<Drift>) -> Vec<Action> {
     }
 }
 
+impl Action {
+    /// How many drift items this action reports.
+    pub fn drift_count(&self) -> usize {
+        match self {
+            Action::OpenBundlePr { drifts, .. } => drifts.len(),
+            Action::OpenPr { .. } => 1,
+        }
+    }
+}
+
 impl fmt::Display for Action {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

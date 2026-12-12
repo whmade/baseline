@@ -7,8 +7,9 @@ use anyhow::{Context, bail};
 use crate::definition::Definition;
 use crate::drift::{self, RepoState};
 use crate::github::{GitHub, Repo};
-use crate::repo_file::{self, RepoStatus};
-use crate::reporter;
+use crate::repo_file::RepoStatus;
+use crate::summary::{RepoSummary, RunSummary};
+use crate::{repo_file, reporter};
 
 #[derive(Debug, clap::Args)]
 pub struct Options {
@@ -29,10 +30,14 @@ pub fn run(
 ) -> anyhow::Result<()> {
     let repos = github.list_repos()?;
     let selected = repos.iter().filter(|repo| !repo.archived);
+    let mut rows = Vec::new();
     for repo in selected {
-        check_repo(definition, options, github, repo, out)
-            .with_context(|| format!("checking {}/{}", repo.owner, repo.name))?;
+        rows.push(
+            check_repo(definition, options, github, repo, out)
+                .with_context(|| format!("checking {}/{}", repo.owner, repo.name))?,
+        );
     }
+    write!(out, "{}", RunSummary(rows))?;
     Ok(())
 }
 
@@ -42,7 +47,7 @@ fn check_repo(
     github: &mut impl GitHub,
     repo: &Repo,
     out: &mut impl Write,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<RepoSummary> {
     let (status, layers) = match github.read_file(repo, repo_file::PATH)? {
         Some(text) => (RepoStatus::Adopted, repo_file::parse(&text)?.layers),
         None => {
@@ -61,11 +66,18 @@ fn check_repo(
 
     writeln!(out, "## {}/{}\n", repo.owner, repo.name)?;
     writeln!(out, "{status}, layers: {}\n", layers.join(", "))?;
+    let mut summary = RepoSummary {
+        repo: repo.name.clone(),
+        layers,
+        drift_found: drifts.len(),
+        ..RepoSummary::default()
+    };
     for action in reporter::plan(status, drifts) {
         if !options.dry_run {
             bail!("only --dry-run is supported until the check can open reports");
         }
         writeln!(out, "Would {action}\n")?;
+        summary.newly_reported += action.drift_count();
     }
-    Ok(())
+    Ok(summary)
 }
