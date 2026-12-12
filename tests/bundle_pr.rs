@@ -187,6 +187,68 @@ fn a_bundle_pr_with_only_the_baseline_file_offers_no_diverge() {
 }
 
 #[test]
+fn drift_the_open_bundle_pr_lacks_waits_for_it_instead_of_getting_a_second_bundle() {
+    let definition_before = DefinitionDir::new()
+        .file("layers/base/synced/LICENSE", "Apache License\n")
+        .file(BASELINE_FILE, BASELINE_FILE_TEMPLATE);
+    let definition_after = DefinitionDir::new()
+        .file("layers/base/synced/LICENSE", "Apache License\n")
+        .file("layers/base/synced/SECURITY.md", "Report privately.\n")
+        .file(BASELINE_FILE, BASELINE_FILE_TEMPLATE);
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("empty"));
+    definition_before.check(&mut org, &[]);
+    let after_first_run = org.clone();
+
+    let out = definition_after.check(&mut org, &[]);
+
+    assert_eq!(org, after_first_run, "{out}");
+    assert!(
+        out.contains("Waits for #1 to be merged or closed:\n- file:SECURITY.md (missing)\n"),
+        "{out}"
+    );
+    assert_eq!(
+        summary_row(&out, "empty"),
+        Some(SummaryRow {
+            layers: "base".to_string(),
+            drift_found: 3,
+            newly_reported: 0,
+            already_reported: 2,
+            ignored_by_exception: 0,
+            warnings: 0,
+        }),
+        "{out}"
+    );
+}
+
+#[test]
+fn drift_that_waited_goes_into_the_next_bundle_pr_after_the_open_one_is_closed() {
+    let definition_before = DefinitionDir::new()
+        .file("layers/base/synced/LICENSE", "Apache License\n")
+        .file(BASELINE_FILE, BASELINE_FILE_TEMPLATE);
+    let definition_after = DefinitionDir::new()
+        .file("layers/base/synced/LICENSE", "Apache License\n")
+        .file("layers/base/synced/SECURITY.md", "Report privately.\n")
+        .file(BASELINE_FILE, BASELINE_FILE_TEMPLATE);
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("empty"));
+    definition_before.check(&mut org, &[]);
+    definition_after.check(&mut org, &[]);
+    org.close_pull_request("empty", 1);
+
+    let out = definition_after.check(&mut org, &[]);
+
+    let prs = org.pull_requests("empty");
+    assert_eq!(prs.len(), 2, "{out}");
+    assert_eq!(
+        org.pull_request_files("empty", prs[1].number),
+        files(&[
+            (".github/baseline.yml", "layers: [base]\n"),
+            ("LICENSE", "Apache License\n"),
+            ("SECURITY.md", "Report privately.\n"),
+        ])
+    );
+}
+
+#[test]
 fn after_the_bundle_pr_is_closed_unmerged_the_next_run_opens_a_new_one() {
     let definition = DefinitionDir::new()
         .file("layers/base/synced/LICENSE", "Apache License\n")

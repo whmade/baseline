@@ -92,6 +92,13 @@ fn check_repo(
         writeln!(out)?;
         summary.already_reported += drifts.len();
     }
+    if let Some((number, drifts)) = &plan.waiting {
+        writeln!(out, "Waits for #{number} to be merged or closed:")?;
+        for drift in drifts {
+            writeln!(out, "- {drift}")?;
+        }
+        writeln!(out)?;
+    }
     for action in plan.actions {
         if options.dry_run {
             writeln!(out, "Would open {action}\n")?;

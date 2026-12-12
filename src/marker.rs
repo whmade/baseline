@@ -60,6 +60,14 @@ impl OpenReports {
         )
     }
 
+    /// The number of the open bundle, if there is one.
+    pub fn bundle(&self) -> Option<u64> {
+        self.0
+            .iter()
+            .find(|(_, marker)| marker.scope == Scope::Bundle)
+            .map(|(number, _)| *number)
+    }
+
     /// The number of an open report that covers `check_id`.
     pub fn covering(&self, check_id: &CheckId) -> Option<u64> {
         self.0

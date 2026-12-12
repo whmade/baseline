@@ -28,6 +28,11 @@ pub struct BundlePr {
 pub struct Plan {
     /// Drift an open report already covers, by that report's number.
     pub already_reported: BTreeMap<u64, Vec<Drift>>,
+    /// Drift of a new repo that its open bundle (by number) lacks. A new
+    /// repo has one bundle at a time, so this waits until that one is
+    /// merged (then it is reported per item) or closed (then it goes into
+    /// the next bundle).
+    pub waiting: Option<(u64, Vec<Drift>)>,
     pub actions: Vec<Action>,
 }
 
@@ -41,9 +46,16 @@ pub fn plan(status: RepoStatus, drifts: Vec<Drift>, open: &OpenReports) -> Plan 
             None => unreported.push(drift),
         }
     }
+    let mut waiting = None;
     let actions = match status {
         RepoStatus::New if unreported.is_empty() => Vec::new(),
-        RepoStatus::New => vec![Action::OpenBundlePr(BundlePr { drifts: unreported })],
+        RepoStatus::New => match open.bundle() {
+            Some(number) => {
+                waiting = Some((number, unreported));
+                Vec::new()
+            }
+            None => vec![Action::OpenBundlePr(BundlePr { drifts: unreported })],
+        },
         RepoStatus::Adopted => unreported
             .into_iter()
             .map(|drift| Action::OpenPr { drift })
@@ -51,6 +63,7 @@ pub fn plan(status: RepoStatus, drifts: Vec<Drift>, open: &OpenReports) -> Plan 
     };
     Plan {
         already_reported,
+        waiting,
         actions,
     }
 }
