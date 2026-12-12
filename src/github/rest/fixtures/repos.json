@@ -1,0 +1,4 @@
+[
+  {"name":"cssh-rs","private":false,"archived":false,"default_branch":"main"},
+  {"name":"gerrit-pr","private":true,"archived":false,"default_branch":"main"}
+]
