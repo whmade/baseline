@@ -40,7 +40,9 @@ impl DefinitionDir {
         format!("{:#}", result.expect_err("check fails"))
     }
 
-    fn run_check(&self, org: &mut FakeOrg, args: &[&str]) -> (anyhow::Result<()>, String) {
+    /// Runs `baseline check <args>` against `org` and returns its result and
+    /// output.
+    pub fn run_check(&self, org: &mut FakeOrg, args: &[&str]) -> (anyhow::Result<()>, String) {
         run_check(self.dir.path(), org, args)
     }
 }
