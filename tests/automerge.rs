@@ -4,7 +4,7 @@
 )]
 mod common;
 
-use baseline::github::fake::{FakeOrg, FakeRepo};
+use baseline::github::fake::{DependabotPr, FakeOrg, FakeRepo};
 use common::DefinitionDir;
 use serde_json::{Value, json};
 
@@ -29,6 +29,13 @@ fn definition() -> DefinitionDir {
     )
 }
 
+/// `repo` with both required checks of `definition()` passed on commit
+/// `sha`.
+fn green(repo: FakeRepo, sha: &str) -> FakeRepo {
+    repo.with_check_run(sha, "ci-summary", Some("success"))
+        .with_check_run(sha, "news / check", Some("success"))
+}
+
 /// A baseline file with layer `base` and the exception `exception`.
 fn baseline_file(exception: &str) -> String {
     format!("layers: [base]\nexceptions:\n  - check: ruleset:required_status_checks\n{exception}")
@@ -45,7 +52,9 @@ fn each_repo_requires_the_checks_of_the_standard_ruleset_of_its_layers() {
     let out = definition.automerge(&mut org, &[]);
 
     let expected = "## whmade/app\n\nRequired checks: ci-summary, news / check\n\n\
-                    ## whmade/rusty\n\nRequired checks: ci-summary\n\n";
+                    No open PRs.\n\n\
+                    ## whmade/rusty\n\nRequired checks: ci-summary\n\n\
+                    No open PRs.\n\n";
     assert_eq!(out, expected);
 }
 
@@ -106,5 +115,76 @@ fn a_repo_with_an_invalid_baseline_file_requires_unknown_checks() {
         let expected =
             format!("## whmade/{repo}\n\nRequired checks: unknown, the baseline file is invalid\n");
         assert!(out.contains(&expected), "{expected}\n{out}");
+    }
+}
+
+#[test]
+fn a_pr_whose_required_checks_passed_would_be_merged_at_the_head_it_checked() {
+    // Skipped passes, and checks that aren't required don't count.
+    let repo = FakeRepo::new("app")
+        .with_dependabot_pull_request(DependabotPr::new("Bump serde", "c1"))
+        .with_check_run("c1", "ci-summary", Some("success"))
+        .with_check_run("c1", "news / check", Some("skipped"))
+        .with_check_run("c1", "e2e", Some("failure"))
+        .with_check_run("c1", "coverage", None);
+    let mut org = FakeOrg::new("whmade").with_repo(repo);
+
+    let out = definition().automerge(&mut org, &[]);
+
+    let expected = "Required checks: ci-summary, news / check\n\n\
+                    - Would merge #1 \"Bump serde\" at c1\n\n";
+    assert!(out.contains(expected), "{out}");
+}
+
+#[test]
+fn a_pr_with_a_failing_or_pending_required_check_is_skipped_with_the_check() {
+    let repo = FakeRepo::new("app")
+        .with_dependabot_pull_request(DependabotPr::new("Bump serde", "c1"))
+        // A failure fails the check even beside a pass or a pending run.
+        .with_check_run("c1", "ci-summary", Some("cancelled"))
+        .with_check_run("c1", "ci-summary", Some("success"))
+        .with_check_run("c1", "news / check", None)
+        .with_dependabot_pull_request(DependabotPr::new("Bump clap", "c2"))
+        .with_check_run("c2", "ci-summary", None)
+        .with_check_run("c2", "news / check", Some("success"))
+        // A required check that never reported is pending too.
+        .with_dependabot_pull_request(DependabotPr::new("Bump tempfile", "c3"))
+        .with_check_run("c3", "ci-summary", Some("success"));
+    let mut org = FakeOrg::new("whmade").with_repo(repo);
+
+    let out = definition().automerge(&mut org, &[]);
+
+    assert!(!out.contains("Would merge"), "{out}");
+    for expected in [
+        "- Skipped #1 \"Bump serde\": required checks failed: ci-summary\n",
+        "- Skipped #2 \"Bump clap\": required checks pending: ci-summary\n",
+        "- Skipped #3 \"Bump tempfile\": required checks pending: news / check\n",
+    ] {
+        assert!(out.contains(expected), "{expected}\n{out}");
+    }
+}
+
+#[test]
+fn without_known_required_checks_no_pr_would_be_merged() {
+    let pr = || DependabotPr::new("Bump serde", "c1");
+    let opted_out = FakeRepo::new("opted-out")
+        .with_file(".github/baseline.yml", "layers: []\n")
+        .with_dependabot_pull_request(pr());
+    let invalid = FakeRepo::new("invalid")
+        .with_file(".github/baseline.yml", "layers: [")
+        .with_dependabot_pull_request(pr());
+    let mut org = FakeOrg::new("whmade")
+        .with_repo(green(opted_out, "c1"))
+        .with_repo(green(invalid, "c1"));
+
+    let out = definition().automerge(&mut org, &[]);
+
+    assert!(!out.contains("Would merge"), "{out}");
+    for expected in [
+        "## whmade/opted-out\n\nRequired checks: none\n\n\
+         - Skipped #1 \"Bump serde\": no checks are required\n",
+        "- Skipped #1 \"Bump serde\": the required checks are unknown\n",
+    ] {
+        assert!(out.contains(expected), "{expected}\n{out}");
     }
 }

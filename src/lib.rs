@@ -35,8 +35,7 @@ pub struct Cli {
 pub enum Command {
     /// Compare repos with the baseline and report the drift.
     Check(check::Options),
-    /// Merge green Dependabot PRs (so far: show the checks each repo
-    /// requires).
+    /// Merge green Dependabot PRs (so far: say which it would merge).
     Automerge(merger::Options),
 }
 
