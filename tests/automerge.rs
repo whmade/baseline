@@ -291,3 +291,25 @@ fn a_pr_with_more_commits_than_github_lists_is_skipped() {
     let expected = "- Skipped #1 \"Bump serde\": GitHub lists at most 250 of its commits\n";
     assert!(out.contains(expected), "{out}");
 }
+
+#[test]
+fn a_pr_whose_head_moves_before_the_merge_is_left_to_the_next_run() {
+    let moved = DependabotPr::new("Bump serde", "c1").pushed_before_merge(dependabot_commit("c2"));
+    let repo = FakeRepo::new("app")
+        .with_dependabot_pull_request(moved)
+        .with_dependabot_pull_request(DependabotPr::new("Bump clap", "c3"));
+    // c2 is green too, so a retry would merge it.
+    let repo = ["c1", "c2", "c3"].into_iter().fold(repo, green);
+    let mut org = FakeOrg::new("whmade").with_repo(repo);
+
+    let out = definition().automerge(&mut org, &[]);
+
+    assert_eq!(org.merges("app"), [(2, "c3")], "{out}");
+    let expected = "- Skipped #1 \"Bump serde\": its head moved after the merger checked c1, \
+                    so GitHub refused the merge\n";
+    assert!(out.contains(expected), "{out}");
+
+    let out = definition().automerge(&mut org, &[]);
+
+    assert_eq!(org.merges("app"), [(1, "c2"), (2, "c3")], "{out}");
+}

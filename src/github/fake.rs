@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context, bail};
 
 use super::{
-    CheckRun, Commit, GitHub, Issue, MOST_LISTED_COMMITS, NewPullRequest, PullRequest,
+    CheckRun, Commit, GitHub, HeadMoved, Issue, MOST_LISTED_COMMITS, NewPullRequest, PullRequest,
     PullRequestCommit, RefusedByPlan, Repo, Ruleset, Setting, SettingValue, StackedPullRequest,
     Visibility,
 };
@@ -61,6 +61,7 @@ pub struct DependabotPr {
     from_fork: bool,
     /// Oldest first; the last is the head.
     commits: Vec<PullRequestCommit>,
+    push_before_merge: Option<PullRequestCommit>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +72,8 @@ struct FakePullRequest {
     commits: Vec<PullRequestCommit>,
     /// The head it was squash merged at, if it was merged.
     merged_head: Option<String>,
+    /// The commit someone pushes when the merger asks for the merge.
+    push_before_merge: Option<PullRequestCommit>,
 }
 
 impl FakeOrg {
@@ -341,7 +344,8 @@ impl FakeRepo {
             head_sha,
             from_fork: pr.from_fork,
         };
-        self.add_pull_request(pull_request, pr.commits);
+        self.add_pull_request(pull_request, pr.commits)
+            .push_before_merge = pr.push_before_merge;
         self
     }
 
@@ -380,11 +384,18 @@ impl FakeRepo {
             head_sha,
             from_fork: false,
         };
-        Ok(self.add_pull_request(pull_request, vec![commit]))
+        Ok(self
+            .add_pull_request(pull_request, vec![commit])
+            .pull_request
+            .number)
     }
 
-    /// Adds `pr`, open, with the next number, and returns the number.
-    fn add_pull_request(&mut self, mut pr: PullRequest, commits: Vec<PullRequestCommit>) -> u64 {
+    /// Adds `pr`, open, with the next number.
+    fn add_pull_request(
+        &mut self,
+        mut pr: PullRequest,
+        commits: Vec<PullRequestCommit>,
+    ) -> &mut FakePullRequest {
         self.last_number += 1;
         pr.number = self.last_number;
         self.pull_requests.push(FakePullRequest {
@@ -392,8 +403,9 @@ impl FakeRepo {
             open: true,
             commits,
             merged_head: None,
+            push_before_merge: None,
         });
-        self.last_number
+        self.pull_requests.last_mut().expect("just added")
     }
 
     fn open_issue(&mut self, title: &str, body: &str) -> u64 {
@@ -442,6 +454,7 @@ impl DependabotPr {
             draft: false,
             from_fork: false,
             commits: vec![dependabot_commit(head_sha)],
+            push_before_merge: None,
         }
     }
 
@@ -477,6 +490,13 @@ impl DependabotPr {
     /// Adds `commit` on top: it becomes the head.
     pub fn with_commit(mut self, commit: PullRequestCommit) -> Self {
         self.commits.push(commit);
+        self
+    }
+
+    /// Has someone push `commit` to its branch when the merger asks for the
+    /// merge.
+    pub fn pushed_before_merge(mut self, commit: PullRequestCommit) -> Self {
+        self.push_before_merge = Some(commit);
         self
     }
 }
@@ -648,8 +668,12 @@ impl GitHub for FakeOrg {
         let Some(pr) = pr.filter(|pr| pr.open) else {
             bail!("{} has no open PR #{number}", repo.name);
         };
+        if let Some(commit) = pr.push_before_merge.take() {
+            pr.pull_request.head_sha = commit.sha.clone();
+            pr.commits.push(commit);
+        }
         if pr.pull_request.head_sha != sha {
-            bail!("the head of #{number} is no longer {sha}");
+            return Err(HeadMoved.into());
         }
         pr.open = false;
         pr.merged_head = Some(sha.to_string());
