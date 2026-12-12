@@ -1,10 +1,15 @@
 //! `baseline`: keeps every repo of an org in line with the baseline.
 
 mod check;
+pub mod github;
+mod merger;
 
+use std::io::Write;
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
+
+use crate::github::GitHub;
 
 #[derive(Debug, Parser)]
 #[command(version, about)]
@@ -22,4 +27,13 @@ pub enum Command {
     Check(check::Options),
     /// Merge green Dependabot PRs (not implemented yet).
     Automerge,
+}
+
+/// Runs `cli` against the org behind `github`, writing everything the user
+/// sees to `out`.
+pub fn run(cli: Cli, github: &mut impl GitHub, out: &mut impl Write) -> anyhow::Result<()> {
+    match cli.command {
+        Command::Check(_) => check::run(github, out),
+        Command::Automerge => merger::run(),
+    }
 }
