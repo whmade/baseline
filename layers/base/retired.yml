@@ -1,0 +1,7 @@
+# The files no repo may have, at their paths in the repo, each with the
+# file that replaces it, if the baseline renamed it.
+- path: .github/workflows/delete-merged-branches.yml
+- path: .github/workflows/dependabot-auto-merge.yml
+- path: renovate.json
+- path: LICENSE.txt
+  replaced_by: LICENSE
