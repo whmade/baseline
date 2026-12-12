@@ -1,0 +1,13 @@
+name: Post PR Comment
+
+on:
+  workflow_run:
+    workflows: ["News Fragment Check"]
+    types: [completed]
+
+jobs:
+  post-comment:
+    permissions:
+      actions: read
+      pull-requests: write
+    uses: whmade/baseline/.github/workflows/sticky-pr-comment.yml@{{ baseline_release }}
