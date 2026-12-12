@@ -1,0 +1,20 @@
+name: Sync Labels
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  sync-labels:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Sync labels
+        uses: crazy-max/ghaction-github-labeler@v6.0.0
+        with:
+          yaml-file: .github/labels.yml
+          skip-delete: true

@@ -126,7 +126,11 @@ fn callers_pin_baseline_workflows_to_the_release_from_the_template_context() {
     let called: BTreeSet<&str> = calls.iter().map(|(file, _)| file.as_str()).collect();
     assert_eq!(
         called,
-        BTreeSet::from(["news-fragment-check.yml", "sticky-pr-comment.yml"])
+        BTreeSet::from([
+            "news-fragment-check.yml",
+            "sticky-pr-comment.yml",
+            "sync-labels.yml",
+        ])
     );
     for (file, pin) in &calls {
         assert_eq!(pin, "v0.0.0", "{file} is pinned to the placeholder release");
@@ -179,5 +183,48 @@ fn a_base_repo_gets_action_updates_with_every_baseline_update_in_one_group() {
         strings(&update(&dependabot, "github-actions")["cooldown"]["exclude"]),
         ["whmade/baseline*"],
         "our own releases need no cooldown"
+    );
+}
+
+#[test]
+fn the_labels_file_defines_every_label_the_baseline_applies() {
+    let files = render("plain", &["base"]);
+
+    let labels = yaml(content(&files, ".github/labels.yml"));
+
+    let defined: BTreeSet<&str> = labels
+        .as_sequence()
+        .expect("a list of labels")
+        .iter()
+        .map(|label| label["name"].as_str().expect("a name"))
+        .collect();
+    let dependabot = yaml(content(&files, ".github/dependabot.yml"));
+    let news_check = reusable_workflow("news-fragment-check.yml");
+    let override_label = news_check["env"]["OVERRIDE_LABEL"]
+        .as_str()
+        .expect("a label");
+    let mut applied = BTreeSet::from([override_label]);
+    for update in dependabot["updates"].as_sequence().expect("updates") {
+        applied.extend(strings(&update["labels"]));
+    }
+    for file in &files {
+        if file.path.starts_with(".github/ISSUE_TEMPLATE/") {
+            let labels = file
+                .content
+                .lines()
+                .find_map(|line| line.strip_prefix("labels:"))
+                .expect("a labels line");
+            applied.insert(labels.trim());
+        }
+    }
+    let triage = content(&files, "docs/agents/triage-labels.md");
+    for row in triage.lines().filter(|line| line.starts_with("| `")) {
+        let tracker_label = row.split('|').nth(2).expect("a tracker label");
+        applied.insert(tracker_label.trim().trim_matches('`'));
+    }
+    let missing: Vec<&str> = applied.difference(&defined).copied().collect();
+    assert!(
+        missing.is_empty(),
+        "labels missing from labels.yml: {missing:?}"
     );
 }
