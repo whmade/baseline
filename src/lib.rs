@@ -8,6 +8,7 @@ pub mod github;
 mod merger;
 mod repo_file;
 mod reporter;
+mod summary;
 
 use std::io::Write;
 use std::path::PathBuf;

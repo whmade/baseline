@@ -1,7 +1,25 @@
 mod common;
 
 use baseline::github::fake::{FakeOrg, FakeRepo};
-use common::DefinitionDir;
+use common::{DefinitionDir, SummaryRow, summary_row};
+
+fn base_row(drift: usize) -> SummaryRow {
+    SummaryRow {
+        layers: "base".to_string(),
+        drift_found: drift,
+        newly_reported: drift,
+        already_reported: 0,
+        ignored_by_exception: 0,
+        warnings: 0,
+    }
+}
+
+fn rust_row(drift: usize) -> SummaryRow {
+    SummaryRow {
+        layers: "base, rust".to_string(),
+        ..base_row(drift)
+    }
+}
 
 #[test]
 fn dry_run_on_an_empty_new_repo_lists_every_base_file_in_the_bundle_pr_and_writes_nothing() {
@@ -30,6 +48,21 @@ fn dry_run_on_an_empty_new_repo_lists_every_base_file_in_the_bundle_pr_and_write
 }
 
 #[test]
+fn summary_shows_each_repo_with_its_counts() {
+    let definition = DefinitionDir::new()
+        .file("layers/base/synced/LICENSE", "Apache License\n")
+        .file("layers/base/starter/README.md", "Hello\n");
+    let mut org = FakeOrg::new("whmade")
+        .with_repo(FakeRepo::new("empty"))
+        .with_repo(FakeRepo::new("half").with_file("README.md", "# half\n"));
+
+    let out = definition.check(&mut org, &["--dry-run"]);
+
+    assert_eq!(summary_row(&out, "empty"), Some(base_row(2)), "{out}");
+    assert_eq!(summary_row(&out, "half"), Some(base_row(1)), "{out}");
+}
+
+#[test]
 fn a_differing_synced_file_is_drift_but_a_starter_file_with_any_content_is_not() {
     let definition = DefinitionDir::new()
         .file("layers/base/synced/LICENSE", "Apache License\n")
@@ -51,6 +84,7 @@ fn a_differing_synced_file_is_drift_but_a_starter_file_with_any_content_is_not()
         ),
         "{out}"
     );
+    assert_eq!(summary_row(&out, "mixed"), Some(base_row(1)), "{out}");
 }
 
 #[test]
@@ -76,10 +110,8 @@ fn a_new_repo_with_cargo_toml_gets_the_base_and_rust_layers() {
         ),
         "{out}"
     );
-    assert!(
-        out.contains("## whmade/other\n\nNew repo, layers: base\n\n"),
-        "{out}"
-    );
+    assert_eq!(summary_row(&out, "rusty"), Some(rust_row(2)), "{out}");
+    assert_eq!(summary_row(&out, "other"), Some(base_row(1)), "{out}");
 }
 
 #[test]
@@ -102,11 +134,14 @@ fn the_rust_layer_replaces_the_base_file_at_the_same_path() {
     let out = definition.check(&mut org, &["--dry-run"]);
 
     assert_eq!(
-        out,
-        "## whmade/rust-current\n\nNew repo, layers: base, rust\n\n\
-         ## whmade/rust-with-base-file\n\nNew repo, layers: base, rust\n\n\
-         Would open bundle PR \"Adopt the baseline\" with 1 file:\n\
-         - file:.gitattributes (differs)\n\n"
+        summary_row(&out, "rust-current"),
+        Some(rust_row(0)),
+        "{out}"
+    );
+    assert_eq!(
+        summary_row(&out, "rust-with-base-file"),
+        Some(rust_row(1)),
+        "{out}"
     );
 }
 
@@ -154,7 +189,7 @@ fn archived_repos_are_skipped() {
 
     let out = definition.check(&mut org, &["--dry-run"]);
 
-    assert!(out.contains("## whmade/live\n"), "{out}");
+    assert_eq!(summary_row(&out, "live"), Some(base_row(1)), "{out}");
     assert!(!out.contains("old"), "{out}");
 }
 
@@ -203,6 +238,7 @@ fn a_repo_with_a_baseline_file_uses_its_layers_and_gets_one_pr_per_drifted_file(
         ),
         "{out}"
     );
+    assert_eq!(summary_row(&out, "adopted"), Some(rust_row(2)), "{out}");
 }
 
 #[test]
