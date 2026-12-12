@@ -1,0 +1,35 @@
+use baseline::Cli;
+use baseline::github::fake::FakeOrg;
+use clap::Parser;
+use tempfile::TempDir;
+
+/// A baseline definition directory in a temp dir.
+pub struct DefinitionDir {
+    dir: TempDir,
+}
+
+impl DefinitionDir {
+    pub fn new() -> Self {
+        Self {
+            dir: TempDir::new().expect("temp dir"),
+        }
+    }
+
+    /// Runs `baseline check <args>` against `org` and returns its output.
+    pub fn check(&self, org: &mut FakeOrg, args: &[&str]) -> String {
+        let (result, out) = self.run_check(org, args);
+        result.expect("check succeeds");
+        out
+    }
+
+    fn run_check(&self, org: &mut FakeOrg, args: &[&str]) -> (anyhow::Result<()>, String) {
+        let definition = self.dir.path().to_str().expect("utf-8 temp path");
+        let argv = ["baseline", "--definition", definition, "check"]
+            .into_iter()
+            .chain(args.iter().copied());
+        let cli = Cli::try_parse_from(argv).expect("valid command line");
+        let mut out = Vec::new();
+        let result = baseline::run(cli, org, &mut out);
+        (result, String::from_utf8(out).expect("utf-8 output"))
+    }
+}
