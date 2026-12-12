@@ -1,0 +1,12 @@
+{
+  "extraKnownMarketplaces": {
+    "whmade": {
+      "source": { "source": "github", "repo": "whmade/claude-marketplace" },
+      "autoUpdate": true
+    }
+  },
+  "enabledPlugins": {
+    "workflows@whmade": true,
+    "mattpocock-skills@claude-plugins-official": true
+  }
+}
