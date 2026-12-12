@@ -257,3 +257,83 @@ fn an_open_report_leaves_its_file_out_of_the_groups_stack() {
     };
     assert_eq!(summary_row(&out, "drifted"), Some(expected), "{out}");
 }
+
+#[test]
+fn an_adopted_repo_gets_a_pr_per_drifted_file_of_a_group_linked_as_one_stack_in_order() {
+    let definition = news_group();
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("drifted").with_file(CHECK, "old\n"));
+    let before = org.clone();
+
+    let out = definition.check(&mut org, &[]);
+
+    let [config, check, comment] = org.pull_requests("drifted")[..] else {
+        panic!("{out}")
+    };
+    let stack = vec![config.number, check.number, comment.number];
+    assert_eq!(org.stacks("drifted"), [stack]);
+    assert_eq!(config.title, format!("Add {CONFIG} from the baseline"));
+    assert_eq!(config.head, "baseline/file-changelogging-toml");
+    assert_eq!(config.base, "main");
+    assert_eq!(check.title, format!("Update {CHECK} to the baseline"));
+    assert_eq!(check.base, config.head);
+    assert_eq!(comment.title, format!("Add {COMMENT} from the baseline"));
+    assert_eq!(comment.base, check.head);
+    for (pr, path, content) in [
+        (config, CONFIG, "config\n"),
+        (check, CHECK, "check\n"),
+        (comment, COMMENT, "comment\n"),
+    ] {
+        let files_of_pr = org.pull_request_files("drifted", pr.number);
+        let expected = [(path.to_string(), content.to_string())].into();
+        assert_eq!(files_of_pr, expected, "{}", pr.title);
+        let marker = format!("<!-- baseline-report item\nfile:{path}\n-->\n");
+        assert!(pr.body.ends_with(&marker), "{}", pr.body);
+    }
+    assert!(
+        out.contains(&format!(
+            "Opened #1, #2, #3: stack of 3 PRs:\n\
+             - file:{CONFIG} (missing)\n\
+             - file:{CHECK} (differs)\n\
+             - file:{COMMENT} (missing)\n\n"
+        )),
+        "{out}"
+    );
+    assert_eq!(summary_row(&out, "drifted"), Some(row(3, 3)), "{out}");
+    assert_eq!(
+        org.branch("drifted", "main"),
+        before.branch("drifted", "main")
+    );
+}
+
+#[test]
+fn a_closed_pr_of_a_stack_is_reported_again_alone_and_the_others_stay_reported() {
+    let definition = news_group();
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("drifted").with_file(CHECK, "old\n"));
+    definition.check(&mut org, &[]);
+    let check = org.pull_requests("drifted")[1].clone();
+    org.close_pull_request("drifted", check.number);
+
+    let out = definition.check(&mut org, &[]);
+
+    let prs = org.pull_requests("drifted");
+    let [_, _, _, again] = prs[..] else {
+        panic!("{out}")
+    };
+    assert_eq!(again.title, check.title);
+    assert_eq!(again.head, format!("{}-2", check.head));
+    assert_eq!(again.base, "main");
+    assert_eq!(org.stacks("drifted").len(), 1);
+    assert!(
+        out.contains(&format!(
+            "Already reported in #1:\n- file:{CONFIG} (missing)\n\n\
+             Already reported in #3:\n- file:{COMMENT} (missing)\n\n\
+             Opened #4: PR for file:{CHECK} (differs)\n\n"
+        )),
+        "{out}"
+    );
+    let row = SummaryRow {
+        already_reported: 2,
+        ..row(3, 1)
+    };
+    assert_eq!(summary_row(&out, "drifted"), Some(row), "{out}");
+}

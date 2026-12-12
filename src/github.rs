@@ -33,12 +33,22 @@ pub struct PullRequest {
     pub body: String,
 }
 
-/// A PR to open into a repo's default branch.
+/// A PR to open: into a repo's default branch, or in a stack into the
+/// branch of the PR below it.
 pub struct NewPullRequest {
     /// The branch it merges from.
     pub head: String,
     pub title: String,
     pub body: String,
+}
+
+/// One PR of a stack to open, from a new branch that holds `commit` on top
+/// of the PR below it.
+pub struct StackedPullRequest {
+    pub pull_request: NewPullRequest,
+    pub commit: Commit,
+    /// The files `commit` deletes.
+    pub deleted: Vec<String>,
 }
 
 /// One commit, given as the files it writes.
@@ -157,6 +167,13 @@ pub trait GitHub {
 
     /// Opens `pr` into `repo`'s default branch and returns its number.
     fn open_pull_request(&mut self, repo: &Repo, pr: &NewPullRequest) -> anyhow::Result<u64>;
+
+    /// Opens `prs`, 2 to 100, bottom first, and returns their numbers in that
+    /// order. Each comes from a new branch, its `head`, built on the branch
+    /// below (the default branch for the bottom one), and merges into it.
+    /// Then links them (`POST /repos/{owner}/{repo}/stacks`), or leaves them
+    /// chained where the repo has no stacked PRs. Fails if a head branch exists.
+    fn open_stack(&mut self, repo: &Repo, prs: &[StackedPullRequest]) -> anyhow::Result<Vec<u64>>;
 
     /// Opens an issue on `repo` and returns its number.
     fn create_issue(&mut self, repo: &Repo, title: &str, body: &str) -> anyhow::Result<u64>;
