@@ -5,6 +5,8 @@ use std::fmt;
 use anyhow::Context;
 use serde::Deserialize;
 
+use crate::check_id::CheckId;
+
 pub const PATH: &str = ".github/baseline.yml";
 
 /// The file whose presence at the root makes a new repo a Rust repo.
@@ -34,6 +36,18 @@ pub fn detect_layers(has_rust_marker: bool) -> Vec<String> {
         layers.push("rust".to_string());
     }
     layers
+}
+
+/// An `exceptions:` block, ready to paste, that ignores `check_ids`; each
+/// entry has a placeholder for the reason.
+pub fn exceptions_snippet(check_ids: &[CheckId]) -> String {
+    let mut snippet = String::from("exceptions:\n");
+    for check_id in check_ids {
+        snippet.push_str(&format!(
+            "  - check: {check_id}\n    reason: <why this repo differs>\n"
+        ));
+    }
+    snippet
 }
 
 impl fmt::Display for RepoStatus {
