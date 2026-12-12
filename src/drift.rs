@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::definition::ExpectedFile;
+use crate::definition::{ExpectedFile, FileKind};
 
 /// What a repo actually has.
 #[derive(Default)]
@@ -14,9 +14,9 @@ pub struct RepoState {
 
 /// A difference between a repo and the baseline.
 pub enum Drift {
-    /// A file doesn't exist.
+    /// A synced or starter file doesn't exist.
     MissingFile { path: String },
-    /// A file's content differs from the rendered one.
+    /// A synced file's content differs from the rendered one.
     ChangedFile { path: String },
 }
 
@@ -37,7 +37,9 @@ pub fn detect(expected: &[ExpectedFile], actual: &RepoState) -> Vec<Drift> {
             let path = file.path.clone();
             match actual.files.get(&file.path) {
                 None => Some(Drift::MissingFile { path }),
-                Some(content) if *content != file.content => Some(Drift::ChangedFile { path }),
+                Some(content) if file.kind == FileKind::Synced && *content != file.content => {
+                    Some(Drift::ChangedFile { path })
+                }
                 Some(_) => None,
             }
         })

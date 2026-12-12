@@ -32,6 +32,13 @@ impl DefinitionDir {
         out
     }
 
+    /// Runs `baseline check <args>` against `org`, expecting it to fail, and
+    /// returns the error.
+    pub fn check_error(&self, org: &mut FakeOrg, args: &[&str]) -> String {
+        let (result, _) = self.run_check(org, args);
+        format!("{:#}", result.expect_err("check fails"))
+    }
+
     fn run_check(&self, org: &mut FakeOrg, args: &[&str]) -> (anyhow::Result<()>, String) {
         let definition = self.dir.path().to_str().expect("utf-8 temp path");
         let argv = ["baseline", "--definition", definition, "check"]
