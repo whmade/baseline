@@ -1,5 +1,4 @@
-//! Merger: selects green Dependabot PRs and decides which to merge. So far
-//! it only says which PRs it would merge.
+//! Merger: selects green Dependabot PRs and decides which to merge.
 
 use std::io::Write;
 
@@ -24,25 +23,32 @@ const DEPENDENCIES: &str = "dependencies";
 const PASSING: [&str; 3] = ["success", "skipped", "neutral"];
 
 #[derive(Debug, clap::Args)]
-pub struct Options {}
+pub struct Options {
+    /// Print the PRs that would be merged and why the others are skipped,
+    /// without merging anything.
+    #[arg(long)]
+    pub dry_run: bool,
+}
 
 pub fn run(
     definition: &Definition,
-    _options: &Options,
+    options: &Options,
     github: &mut impl GitHub,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     for repo in github.list_repos()?.iter().filter(|repo| !repo.archived) {
-        merge_repo(definition, github, repo, out)
+        merge_repo(definition, options, github, repo, out)
             .with_context(|| format!("merging the PRs of {}/{}", repo.owner, repo.name))?;
     }
     Ok(())
 }
 
-/// Says which open PRs of `repo` may be merged and why it skips the others.
+/// Merges the open PRs of `repo` that may be merged and says why it skips
+/// the others.
 fn merge_repo(
     definition: &Definition,
-    github: &impl GitHub,
+    options: &Options,
+    github: &mut impl GitHub,
     repo: &Repo,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
@@ -63,7 +69,13 @@ fn merge_repo(
         let (number, title, sha) = (pr.number, &pr.title, &pr.head_sha);
         match objection(github, repo, pr, required.as_deref())? {
             Some(reason) => writeln!(out, "- Skipped #{number} \"{title}\": {reason}")?,
-            None => writeln!(out, "- Would merge #{number} \"{title}\" at {sha}")?,
+            None if options.dry_run => {
+                writeln!(out, "- Would merge #{number} \"{title}\" at {sha}")?;
+            }
+            None => {
+                github.squash_merge(repo, number, sha)?;
+                writeln!(out, "- Merged #{number} \"{title}\" at {sha}")?;
+            }
         }
     }
     writeln!(out)?;
