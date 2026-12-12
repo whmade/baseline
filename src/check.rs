@@ -109,13 +109,18 @@ fn check_repo(
     };
     let layers = &file.layers;
     let expected = definition.render(repo, layers, baseline_release)?;
+    let mut expected_settings = definition.settings(layers);
+    let settings = expected_settings.iter_mut();
+    let problems = file.apply_expected(settings.map(|(&s, value)| (CheckId::setting(s), value)));
+    if !problems.is_empty() {
+        return report_invalid_file(options, github, repo, &problems, out);
+    }
     let mut actual = RepoState::default();
     for file in &expected {
         if let Some(content) = github.read_file(repo, &file.path)? {
             actual.files.insert(file.path.clone(), content);
         }
     }
-    let mut expected_settings = definition.settings(layers);
     actual.private = repo.visibility == Visibility::Private;
     for &setting in expected_settings.keys() {
         match github.read_setting(repo, setting) {
@@ -198,7 +203,7 @@ fn check_repo(
         if options.dry_run {
             writeln!(out, "Would open {action}\n")?;
         } else {
-            let number = execute(github, repo, &action, &expected_settings)?;
+            let number = execute(github, repo, &action, &expected_settings, &file)?;
             writeln!(out, "Opened #{number}: {action}\n")?;
         }
         summary.newly_reported += action.drift_count();
@@ -257,6 +262,7 @@ fn execute(
     repo: &Repo,
     action: &Action,
     expected_settings: &BTreeMap<Setting, SettingValue>,
+    file: &RepoBaselineFile,
 ) -> anyhow::Result<u64> {
     match action {
         Action::OpenBundlePr(bundle) => {
@@ -274,7 +280,7 @@ fn execute(
             github.create_issue(repo, reporter::BUNDLE_ISSUE_TITLE, &body)
         }
         Action::OpenIssue(issue) => {
-            let body = issue.body(repo, expected_settings);
+            let body = issue.body(repo, expected_settings, file);
             github.create_issue(repo, &issue.title(), &body)
         }
     }

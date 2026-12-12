@@ -7,7 +7,7 @@ use crate::check_id::CheckId;
 use crate::drift::Drift;
 use crate::github::{Commit, NewPullRequest, Repo, Setting, SettingValue};
 use crate::marker::{Kind, Marker, OpenReports, Scope};
-use crate::repo_file::{self, RepoStatus};
+use crate::repo_file::{self, RepoBaselineFile, RepoStatus};
 
 const BUNDLE_PR_TITLE: &str = "Adopt the baseline";
 
@@ -376,21 +376,43 @@ impl SettingIssue {
     }
 
     /// The issue's body: what differs, how to comply and how to diverge.
-    /// `expected` are all settings `repo` must have.
-    pub fn body(&self, repo: &Repo, expected: &BTreeMap<Setting, SettingValue>) -> String {
+    /// `expected` are all settings `repo` must have; `file` is its baseline file.
+    pub fn body(
+        &self,
+        repo: &Repo,
+        expected: &BTreeMap<Setting, SettingValue>,
+        file: &RepoBaselineFile,
+    ) -> String {
+        let check_id = self.drift.check_id();
+        let path = repo_file::PATH;
+        let (differs_from, diverge_by) = if file.expects(&check_id) {
+            (
+                format!("the value `{path}` expects"),
+                format!(
+                    "replacing this setting's exception in `{path}` with this one and your reason"
+                ),
+            )
+        } else {
+            (
+                "the baseline".to_string(),
+                format!(
+                    "adding this exception with your reason to `{path}`, under its \
+                     `exceptions:` key if it already has one"
+                ),
+            )
+        };
         let marker = Marker {
             scope: Scope::Item,
-            check_ids: vec![self.drift.check_id()],
+            check_ids: vec![check_id],
         };
         format!(
-            "This setting of {}/{} differs from the baseline. Either comply by \
+            "This setting of {}/{} differs from {differs_from}. Either comply by \
              changing it, or diverge by declaring an exception with the reason \
              this repo differs. Once this issue is closed, the next check reports \
              the setting again if it still differs.\n\
              \n\
              {}\n\
-             Diverge by adding this exception with your reason to `{}`, \
-             under its `exceptions:` key if it already has one:\n\
+             Diverge by {diverge_by}:\n\
              \n\
              ```yaml\n\
              {}\
@@ -400,7 +422,6 @@ impl SettingIssue {
             repo.owner,
             repo.name,
             setting_entry(&self.drift, repo, expected),
-            repo_file::PATH,
             repo_file::exceptions_snippet(&[setting_exception(&self.drift)]),
         )
     }
