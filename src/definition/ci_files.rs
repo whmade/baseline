@@ -190,7 +190,7 @@ fn a_base_repo_gets_action_updates_with_every_baseline_update_in_one_group() {
 
 #[test]
 fn the_labels_file_defines_every_label_the_baseline_applies() {
-    let files = render("plain", &["base"]);
+    let files = render("rusty", &["base", "rust"]);
 
     let labels = yaml(content(&files, ".github/labels.yml"));
 
@@ -228,5 +228,21 @@ fn the_labels_file_defines_every_label_the_baseline_applies() {
     assert!(
         missing.is_empty(),
         "labels missing from labels.yml: {missing:?}"
+    );
+}
+
+#[test]
+fn a_rust_repo_also_gets_crate_and_toolchain_updates() {
+    let files = render("rusty", &["base", "rust"]);
+
+    let dependabot = yaml(content(&files, ".github/dependabot.yml"));
+
+    assert_eq!(
+        ecosystems(&dependabot),
+        ["cargo", "github-actions", "rust-toolchain"]
+    );
+    assert_eq!(
+        groups(&dependabot, "github-actions").first(),
+        Some(&"baseline")
     );
 }
