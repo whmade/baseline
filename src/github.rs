@@ -13,6 +13,8 @@ pub struct Repo {
     pub name: String,
     pub visibility: Visibility,
     pub archived: bool,
+    /// The branch PRs merge into unless they name another.
+    pub default_branch: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +33,12 @@ pub struct PullRequest {
     pub base: String,
     pub title: String,
     pub body: String,
+    /// The login of the account that opened it: `dependabot[bot]` for
+    /// Dependabot (`.user.login`).
+    pub author: String,
+    pub draft: bool,
+    /// The names of its labels.
+    pub labels: Vec<String>,
     /// The commit its head branch points at (`.head.sha`).
     pub head_sha: String,
 }

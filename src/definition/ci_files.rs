@@ -22,6 +22,7 @@ fn render(repo: &str, layers: &[&str]) -> Vec<ExpectedFile> {
         name: repo.to_string(),
         visibility: Visibility::Public,
         archived: false,
+        default_branch: "main".to_string(),
     };
     let layers: Vec<String> = layers.iter().map(ToString::to_string).collect();
     definition
