@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+#[derive(Clone, PartialEq)]
 pub struct CheckId(String);
 
 impl CheckId {

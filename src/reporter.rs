@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use crate::check_id::CheckId;
 use crate::drift::Drift;
 use crate::github::{Commit, NewPullRequest};
 use crate::repo_file::{self, RepoStatus};
@@ -63,6 +64,12 @@ impl BundlePr {
     }
 
     fn body(&self) -> String {
+        let check_ids: Vec<CheckId> = self.drifts.iter().map(Drift::check_id).collect();
+        let exceptions: Vec<CheckId> = check_ids
+            .iter()
+            .filter(|check_id| **check_id != CheckId::file(repo_file::PATH))
+            .cloned()
+            .collect();
         let files: String = self
             .drifts
             .iter()
@@ -75,10 +82,37 @@ impl BundlePr {
              \n\
              Files by check id:\n\
              \n\
-             {files}",
+             {files}\
+             \n\
+             ## Comply\n\
+             \n\
+             Merge this PR.\n\
+             {diverge}",
             baseline_file = repo_file::PATH,
+            diverge = diverge(&exceptions),
         )
     }
+}
+
+/// How to keep the files of `check_ids` as they are; empty without any.
+fn diverge(check_ids: &[CheckId]) -> String {
+    if check_ids.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\
+         ## Diverge\n\
+         \n\
+         To keep a file as it is, drop its change from this PR, then add an \
+         exception for its check id with your reason to `{baseline_file}` \
+         in this PR before merging:\n\
+         \n\
+         ```yaml\n\
+         {snippet}\
+         ```\n",
+        baseline_file = repo_file::PATH,
+        snippet = repo_file::exceptions_snippet(check_ids),
+    )
 }
 
 /// The path and content to write to resolve a file drift.

@@ -85,3 +85,67 @@ fn a_rust_new_repos_bundle_pr_also_has_the_rust_files_and_declares_both_layers()
         ])
     );
 }
+
+#[test]
+fn the_bundle_pr_body_lists_each_check_id_and_explains_comply_and_diverge() {
+    let definition = DefinitionDir::new()
+        .file("layers/base/synced/LICENSE", "Apache License\n")
+        .file("layers/base/starter/README.md", "Hello\n")
+        .file(BASELINE_FILE, BASELINE_FILE_TEMPLATE);
+    let mut org = FakeOrg::new("whmade")
+        .with_repo(FakeRepo::new("mixed").with_file("LICENSE", "MIT License\n"));
+
+    let out = definition.check(&mut org, &[]);
+
+    let prs = org.pull_requests("mixed");
+    assert_eq!(prs.len(), 1, "{out}");
+    assert_eq!(
+        prs[0].body,
+        "This PR adopts the org baseline: it adds the files this repo lacks, \
+         updates the synced files that differ, and adds `.github/baseline.yml`, \
+         which records the repo's layers and exceptions.\n\
+         \n\
+         Files by check id:\n\
+         \n\
+         - file:.github/baseline.yml (missing)\n\
+         - file:LICENSE (differs)\n\
+         - file:README.md (missing)\n\
+         \n\
+         ## Comply\n\
+         \n\
+         Merge this PR.\n\
+         \n\
+         ## Diverge\n\
+         \n\
+         To keep a file as it is, drop its change from this PR, then add an \
+         exception for its check id with your reason to `.github/baseline.yml` \
+         in this PR before merging:\n\
+         \n\
+         ```yaml\n\
+         exceptions:\n\
+         \x20 - check: file:LICENSE\n\
+         \x20   reason: <why this repo differs>\n\
+         \x20 - check: file:README.md\n\
+         \x20   reason: <why this repo differs>\n\
+         ```\n"
+    );
+}
+
+#[test]
+fn a_bundle_pr_with_only_the_baseline_file_offers_no_diverge() {
+    let definition = DefinitionDir::new()
+        .file("layers/base/synced/LICENSE", "Apache License\n")
+        .file(BASELINE_FILE, BASELINE_FILE_TEMPLATE);
+    let mut org = FakeOrg::new("whmade")
+        .with_repo(FakeRepo::new("aligned").with_file("LICENSE", "Apache License\n"));
+
+    let out = definition.check(&mut org, &[]);
+
+    let prs = org.pull_requests("aligned");
+    assert_eq!(prs.len(), 1, "{out}");
+    assert!(
+        prs[0].body.ends_with("## Comply\n\nMerge this PR.\n"),
+        "{}",
+        prs[0].body
+    );
+}
