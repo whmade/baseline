@@ -2,10 +2,10 @@
 
 use std::time::Duration;
 
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow, bail};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Value, json};
 use ureq::http::{self, Method};
 
 use super::{
@@ -31,6 +31,9 @@ const ALERTS_DISABLED: &str = "Vulnerability alerts are disabled.";
 pub struct RestOrg {
     owner: String,
     transport: Box<dyn Transport>,
+    /// Refuses every request but `GET`, so a dry run can't change GitHub
+    /// whatever its caller does.
+    dry_run: bool,
 }
 
 /// GitHub's answer to one request, whatever its status.
@@ -54,15 +57,17 @@ trait Transport {
 }
 
 impl RestOrg {
-    /// The org `owner`, as the holder of `token` sees it.
-    pub fn new(owner: &str, token: String) -> Self {
-        Self::with_transport(owner, Box::new(Ureq::new(token)))
+    /// The org `owner`, as the holder of `token` sees it; read only if
+    /// `dry_run`.
+    pub fn new(owner: &str, token: String, dry_run: bool) -> Self {
+        Self::with_transport(owner, Box::new(Ureq::new(token)), dry_run)
     }
 
-    fn with_transport(owner: &str, transport: Box<dyn Transport>) -> Self {
+    fn with_transport(owner: &str, transport: Box<dyn Transport>, dry_run: bool) -> Self {
         Self {
             owner: owner.to_string(),
             transport,
+            dry_run,
         }
     }
 
@@ -75,8 +80,12 @@ impl RestOrg {
         body: Option<&Value>,
         read: impl FnOnce(Response) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
-        self.transport
-            .send(&method, path, accept, body)
+        let response = if self.dry_run && method != Method::GET {
+            Err(anyhow!("refused: a dry run changes nothing on GitHub"))
+        } else {
+            self.transport.send(&method, path, accept, body)
+        };
+        response
             .and_then(read)
             .with_context(|| format!("{method} {path}"))
     }
@@ -84,6 +93,18 @@ impl RestOrg {
     /// `GET path` as JSON.
     fn get<T: DeserializeOwned>(&self, path: &str) -> anyhow::Result<T> {
         self.request(Method::GET, path, JSON, None, |response| {
+            json(&success(response)?)
+        })
+    }
+
+    /// Sends `method path` with `body`, GitHub's answer as JSON.
+    fn send<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: &Value,
+    ) -> anyhow::Result<T> {
+        self.request(method, path, JSON, Some(body), |response| {
             json(&success(response)?)
         })
     }
@@ -263,6 +284,12 @@ struct RepoJson {
     default_branch: String,
 }
 
+/// A PR or issue GitHub created.
+#[derive(Deserialize)]
+struct Created {
+    number: u64,
+}
+
 impl GitHub for RestOrg {
     fn list_repos(&self) -> anyhow::Result<Vec<Repo>> {
         let path = format!("/orgs/{}/repos?per_page=100", self.owner);
@@ -391,16 +418,27 @@ impl GitHub for RestOrg {
         bail!("the REST port can't create branches yet")
     }
 
-    fn open_pull_request(&mut self, _: &Repo, _: &NewPullRequest) -> anyhow::Result<u64> {
-        bail!("the REST port can't open PRs yet")
+    fn open_pull_request(&mut self, repo: &Repo, pr: &NewPullRequest) -> anyhow::Result<u64> {
+        let path = format!("{}/pulls", self.repo_path(&repo.name));
+        let body = json!({
+            "title": pr.title,
+            "head": pr.head,
+            "base": repo.default_branch,
+            "body": pr.body,
+        });
+        let created: Created = self.send(Method::POST, &path, &body)?;
+        Ok(created.number)
     }
 
     fn open_stack(&mut self, _: &Repo, _: &[StackedPullRequest]) -> anyhow::Result<Vec<u64>> {
         bail!("the REST port can't open stacks of PRs yet")
     }
 
-    fn create_issue(&mut self, _: &Repo, _: &str, _: &str) -> anyhow::Result<u64> {
-        bail!("the REST port can't open issues yet")
+    fn create_issue(&mut self, repo: &Repo, title: &str, body: &str) -> anyhow::Result<u64> {
+        let path = format!("{}/issues", self.repo_path(&repo.name));
+        let created: Created =
+            self.send(Method::POST, &path, &json!({"title": title, "body": body}))?;
+        Ok(created.number)
     }
 
     fn squash_merge(&mut self, _: &Repo, _: u64, _: &str) -> anyhow::Result<()> {

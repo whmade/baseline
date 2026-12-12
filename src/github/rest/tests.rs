@@ -2,15 +2,20 @@
 //! (`fixtures/`, trimmed to what the port reads; `release.json` is
 //! cli/cli's, since no whmade repo has a release yet; the bodies of PR 445
 //! and issue 373 are set to `null`, GitHub's value for an empty one).
+//! Answers to writes are shaped after GitHub's REST docs: a dry run can't
+//! record them.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use serde_json::{Value, json};
 use ureq::http::Method;
 
 use super::{JSON, RAW, Response, RestOrg, Transport, next_page};
 use crate::github::{
-    GitHub, Issue, PullRequest, RefusedByPlan, Repo, Setting, SettingValue, Visibility,
+    GitHub, Issue, NewPullRequest, PullRequest, RefusedByPlan, Repo, Setting, SettingValue,
+    Visibility,
 };
 use Setting::*;
 
@@ -32,7 +37,11 @@ const NOT_FOUND: &str = include_str!("fixtures/not-found.json");
 #[derive(Default)]
 struct Replay {
     answers: BTreeMap<String, (u16, String, Option<String>)>,
+    sent: Sent,
 }
+
+/// Each request the port sent, with its JSON body.
+type Sent = Rc<RefCell<Vec<(String, Option<Value>)>>>;
 
 impl Replay {
     fn answer(self, request: &str, status: u16, body: &str) -> Self {
@@ -46,8 +55,17 @@ impl Replay {
         self
     }
 
+    /// What the port sends from now on.
+    fn sent(&self) -> Sent {
+        Rc::clone(&self.sent)
+    }
+
     fn org(self) -> RestOrg {
-        RestOrg::with_transport("whmade", Box::new(self))
+        RestOrg::with_transport("whmade", Box::new(self), false)
+    }
+
+    fn dry_run_org(self) -> RestOrg {
+        RestOrg::with_transport("whmade", Box::new(self), true)
     }
 }
 
@@ -57,12 +75,15 @@ impl Transport for Replay {
         method: &Method,
         path: &str,
         accept: &str,
-        _: Option<&Value>,
+        body: Option<&Value>,
     ) -> anyhow::Result<Response> {
         let request = match accept {
             JSON => format!("{method} {path}"),
             _ => format!("{method} {path} as {accept}"),
         };
+        self.sent
+            .borrow_mut()
+            .push((request.clone(), body.cloned()));
         let Some((status, body, next)) = self.answers.get(&request) else {
             panic!("no recorded answer for {request}");
         };
@@ -532,4 +553,79 @@ fn a_branch_exists_if_its_ref_does() {
 
     assert!(org.branch_exists(&cssh_rs, "main").unwrap());
     assert!(!org.branch_exists(&cssh_rs, "baseline/adopt").unwrap());
+}
+
+fn new_pull_request() -> NewPullRequest {
+    NewPullRequest {
+        head: "baseline/adopt".to_string(),
+        title: "Adopt the baseline".to_string(),
+        body: "<!-- baseline-report bundle -->".to_string(),
+    }
+}
+
+#[test]
+fn opens_a_pr_into_the_default_branch() {
+    let replay =
+        Replay::default().answer("POST /repos/whmade/cssh-rs/pulls", 201, r#"{"number":451}"#);
+    let sent = replay.sent();
+    let mut org = replay.org();
+
+    let number = org.open_pull_request(&repo("cssh-rs", Visibility::Public), &new_pull_request());
+
+    assert_eq!(number.unwrap(), 451);
+    let pr = json!({
+        "title": "Adopt the baseline",
+        "head": "baseline/adopt",
+        "base": "main",
+        "body": "<!-- baseline-report bundle -->",
+    });
+    assert_eq!(
+        *sent.borrow(),
+        [("POST /repos/whmade/cssh-rs/pulls".to_string(), Some(pr))]
+    );
+}
+
+#[test]
+fn opens_an_issue() {
+    let replay = Replay::default().answer(
+        "POST /repos/whmade/cssh-rs/issues",
+        201,
+        r#"{"number":452}"#,
+    );
+    let sent = replay.sent();
+    let mut org = replay.org();
+
+    let number = org.create_issue(
+        &repo("cssh-rs", Visibility::Public),
+        "Set has_wiki to false",
+        "Body",
+    );
+
+    assert_eq!(number.unwrap(), 452);
+    let issue = json!({"title": "Set has_wiki to false", "body": "Body"});
+    assert_eq!(
+        *sent.borrow(),
+        [("POST /repos/whmade/cssh-rs/issues".to_string(), Some(issue))]
+    );
+}
+
+#[test]
+fn a_dry_run_refuses_every_write_without_sending_it() {
+    let replay = Replay::default();
+    let sent = replay.sent();
+    let mut org = replay.dry_run_org();
+    let cssh_rs = repo("cssh-rs", Visibility::Public);
+
+    let pr = org.open_pull_request(&cssh_rs, &new_pull_request());
+    let issue = org.create_issue(&cssh_rs, "Set has_wiki to false", "Body");
+
+    assert_eq!(
+        format!("{:#}", pr.unwrap_err()),
+        "POST /repos/whmade/cssh-rs/pulls: refused: a dry run changes nothing on GitHub"
+    );
+    assert_eq!(
+        format!("{:#}", issue.unwrap_err()),
+        "POST /repos/whmade/cssh-rs/issues: refused: a dry run changes nothing on GitHub"
+    );
+    assert_eq!(*sent.borrow(), []);
 }
