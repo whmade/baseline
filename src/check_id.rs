@@ -2,9 +2,11 @@
 
 use std::fmt;
 
+use serde::Deserialize;
+
 use crate::github::Setting;
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Deserialize)]
 pub struct CheckId(String);
 
 impl CheckId {

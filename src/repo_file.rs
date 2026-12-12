@@ -1,4 +1,5 @@
-//! Repo baseline file: the `.github/baseline.yml` declaring a repo's layers.
+//! Repo baseline file: the `.github/baseline.yml` declaring a repo's layers
+//! and exceptions.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -24,6 +25,18 @@ pub enum RepoStatus {
 pub struct RepoBaselineFile {
     #[serde(deserialize_with = "explicit_layers")]
     pub layers: Vec<String>,
+    #[serde(default)]
+    pub exceptions: Vec<Exception>,
+}
+
+/// An entry of `exceptions:`: the repo diverges from the baseline on the
+/// item `check`.
+#[derive(Deserialize)]
+pub struct Exception {
+    check: CheckId,
+    /// The value to compare the item with instead of the baseline's;
+    /// without one, the check ignores the item.
+    expected: Option<serde_norway::Value>,
 }
 
 /// The layer every repo's layers start with.
@@ -57,6 +70,13 @@ impl RepoBaselineFile {
             problems.push(format!("the first layer must be `{BASE_LAYER}`"));
         }
         problems
+    }
+
+    /// Whether an exception makes the check ignore the item `check_id`.
+    pub fn ignores(&self, check_id: &CheckId) -> bool {
+        self.exceptions
+            .iter()
+            .any(|exception| exception.check == *check_id && exception.expected.is_none())
     }
 }
 

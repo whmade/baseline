@@ -10,7 +10,7 @@ use crate::definition::Definition;
 use crate::drift::{self, Drift, RepoState};
 use crate::github::{GitHub, RefusedByPlan, Repo, Setting, SettingValue, Visibility};
 use crate::marker::{Kind, Marker, OpenReports};
-use crate::repo_file::RepoStatus;
+use crate::repo_file::{RepoBaselineFile, RepoStatus};
 use crate::reporter::Action;
 use crate::summary::{RepoSummary, RunSummary};
 use crate::{repo_file, reporter};
@@ -78,7 +78,7 @@ fn check_repo(
     out: &mut impl Write,
 ) -> anyhow::Result<RepoSummary> {
     writeln!(out, "## {}/{}\n", repo.owner, repo.name)?;
-    let (status, layers) = match github.read_file(repo, repo_file::PATH)? {
+    let (status, file) = match github.read_file(repo, repo_file::PATH)? {
         Some(text) => {
             let file = match repo_file::parse(&text) {
                 Ok(file) => file,
@@ -96,21 +96,26 @@ fn check_repo(
             if !problems.is_empty() {
                 return report_invalid_file(options, github, repo, &problems, out);
             }
-            (RepoStatus::Adopted, file.layers)
+            (RepoStatus::Adopted, file)
         }
         None => {
             let has_rust_marker = github.read_file(repo, repo_file::RUST_MARKER)?.is_some();
-            (RepoStatus::New, repo_file::detect_layers(has_rust_marker))
+            let file = RepoBaselineFile {
+                layers: repo_file::detect_layers(has_rust_marker),
+                exceptions: Vec::new(),
+            };
+            (RepoStatus::New, file)
         }
     };
-    let expected = definition.render(repo, &layers, baseline_release)?;
+    let layers = &file.layers;
+    let expected = definition.render(repo, layers, baseline_release)?;
     let mut actual = RepoState::default();
     for file in &expected {
         if let Some(content) = github.read_file(repo, &file.path)? {
             actual.files.insert(file.path.clone(), content);
         }
     }
-    let expected_settings = definition.settings(&layers);
+    let mut expected_settings = definition.settings(layers);
     actual.private = repo.visibility == Visibility::Private;
     for &setting in expected_settings.keys() {
         match github.read_setting(repo, setting) {
@@ -125,7 +130,13 @@ fn check_repo(
             }
         }
     }
-    let (drifts, warnings) = drift::detect(&expected, &expected_settings, &actual);
+    let (drifts, mut warnings) = drift::detect(&expected, &expected_settings, &actual);
+    let (ignored, drifts): (Vec<Drift>, Vec<Drift>) = drifts
+        .into_iter()
+        .partition(|drift| file.ignores(&drift.check_id()));
+    warnings.retain(|warning| !file.ignores(&warning.check_id));
+    // So the squash message command sends the repo's own title if it is ignored.
+    expected_settings.retain(|&setting, _| !file.ignores(&CheckId::setting(setting)));
     let open_prs = github.list_open_pull_requests(repo)?;
     let open_issues = github.list_open_issues(repo)?;
     let prs = open_prs
@@ -146,10 +157,18 @@ fn check_repo(
     for warning in &warnings {
         writeln!(out, "{warning}\n")?;
     }
+    if !ignored.is_empty() {
+        writeln!(out, "Ignored by exception:")?;
+        for drift in &ignored {
+            writeln!(out, "- {drift}")?;
+        }
+        writeln!(out)?;
+    }
     let mut summary = RepoSummary {
         repo: repo.name.clone(),
         layers: layers.join(", "),
         drift_found: drifts.len(),
+        ignored_by_exception: ignored.len(),
         warnings: warnings.len(),
         ..RepoSummary::default()
     };
