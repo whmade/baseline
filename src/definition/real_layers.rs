@@ -1,0 +1,84 @@
+//! The real `base` layer at the repo root, rendered for a sample repo. The
+//! CLI shows only paths, so these tests render through the definition
+//! directly.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use super::{Definition, FileKind};
+use crate::github::{Repo, Visibility};
+
+/// The real layers rendered for `whmade/sample-repo`, by path.
+fn render(layers: &[&str]) -> BTreeMap<String, (FileKind, String)> {
+    let definition =
+        Definition::load(Path::new(env!("CARGO_MANIFEST_DIR"))).expect("the layers load");
+    let repo = Repo {
+        owner: "whmade".to_string(),
+        name: "sample-repo".to_string(),
+        visibility: Visibility::Public,
+        archived: false,
+    };
+    let layers: Vec<String> = layers.iter().map(|layer| layer.to_string()).collect();
+    definition
+        .render(&repo, &layers)
+        .expect("the layers render")
+        .into_iter()
+        .map(|file| (file.path, (file.kind, file.content)))
+        .collect()
+}
+
+fn content<'a>(files: &'a BTreeMap<String, (FileKind, String)>, path: &str) -> &'a str {
+    &files.get(path).unwrap_or_else(|| panic!("no {path}")).1
+}
+
+/// Whether `content` still holds Jinja syntax once GitHub expressions
+/// (`${{ ... }}`) are taken out.
+fn has_template_syntax(content: &str) -> bool {
+    let mut rest = content;
+    let mut outside_expressions = String::new();
+    while let Some(start) = rest.find("${{") {
+        outside_expressions.push_str(&rest[..start]);
+        rest = rest[start..]
+            .split_once("}}")
+            .map_or("", |(_, after)| after);
+    }
+    outside_expressions.push_str(rest);
+    ["{{", "}}", "{%", "%}", "{#", "#}"]
+        .iter()
+        .any(|syntax| outside_expressions.contains(syntax))
+}
+
+#[test]
+fn the_base_layer_names_the_repo_where_it_should_and_leaves_no_template_syntax() {
+    let files = render(&["base"]);
+
+    for (path, expected) in [
+        ("README.md", "# sample-repo\n"),
+        ("GLOSSARY.md", "# sample-repo\n"),
+    ] {
+        let file = content(&files, path);
+        assert!(
+            file.contains(expected),
+            "{path} lacks {expected:?}:\n{file}"
+        );
+    }
+    for (path, (_, content)) in &files {
+        assert!(!has_template_syntax(content), "{path}:\n{content}");
+    }
+}
+
+#[test]
+fn configuration_files_carry_no_comment_lines() {
+    for (path, (_, content)) in render(&["base"]) {
+        let name = path.rsplit('/').next().unwrap_or(&path);
+        let configuration = [".yml", ".yaml", ".toml"]
+            .iter()
+            .any(|extension| name.ends_with(extension))
+            || [".gitignore", ".gitattributes"].contains(&name);
+        if configuration {
+            for line in content.lines() {
+                assert!(!line.trim_start().starts_with('#'), "{path}: {line}");
+            }
+        }
+    }
+}
