@@ -73,6 +73,7 @@ pub enum Drift {
     ChangedRulesetItem {
         /// The item's name, its check id without `ruleset:`.
         item: String,
+        expected: Value,
         actual: Option<Value>,
     },
 }
@@ -184,7 +185,11 @@ pub fn detect_ruleset(standard: &Value, rulesets: &[Ruleset]) -> Vec<Drift> {
         .filter_map(|(item, expected)| {
             let actual = existing.and_then(|existing| ruleset::item(&existing.body, &item));
             let drifted = actual.as_ref() != Some(&expected);
-            drifted.then_some(Drift::ChangedRulesetItem { item, actual })
+            drifted.then_some(Drift::ChangedRulesetItem {
+                item,
+                expected,
+                actual,
+            })
         })
         .collect()
 }

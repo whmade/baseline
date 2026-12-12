@@ -471,10 +471,11 @@ impl SettingIssue {
             Drift::ChangedSetting {
                 setting, expected, ..
             } => format!("Set {} to {expected}", setting.name()),
-            Drift::MissingFile { .. }
-            | Drift::ChangedFile { .. }
-            | Drift::RetiredFile { .. }
-            | Drift::ChangedRulesetItem { .. } => {
+            Drift::ChangedRulesetItem {
+                item, actual: None, ..
+            } => format!("Add {item} to the ruleset"),
+            Drift::ChangedRulesetItem { item, .. } => format!("Update {item} in the ruleset"),
+            Drift::MissingFile { .. } | Drift::ChangedFile { .. } | Drift::RetiredFile { .. } => {
                 unreachable!("a setting issue holds only setting drift")
             }
         }
@@ -572,16 +573,30 @@ impl InvalidFileIssue<'_> {
 /// The exception that keeps a drifted setting as it is: it expects the
 /// actual value, where GitHub returned one.
 fn setting_exception(drift: &Drift) -> (CheckId, Option<String>) {
-    let Drift::ChangedSetting { actual, .. } = drift else {
-        unreachable!("a settings issue holds only setting drift");
+    let actual = match drift {
+        Drift::ChangedSetting { actual, .. } => actual.as_ref().map(ToString::to_string),
+        Drift::ChangedRulesetItem { actual, .. } => actual.as_ref().map(ToString::to_string),
+        _ => unreachable!("a settings issue holds only setting drift"),
     };
-    (drift.check_id(), actual.as_ref().map(ToString::to_string))
+    (drift.check_id(), actual)
 }
 
 /// The part of a settings issue about one drifted setting of `repo`: what
-/// differs and how to comply. `expected` are all settings the repo must
-/// have.
+/// differs and, except for a ruleset item, how to comply. `expected` are
+/// all settings the repo must have.
 fn setting_entry(drift: &Drift, repo: &Repo, expected: &BTreeMap<Setting, SettingValue>) -> String {
+    if let Drift::ChangedRulesetItem {
+        expected: value,
+        actual,
+        ..
+    } = drift
+    {
+        let shown = actual
+            .as_ref()
+            .map_or("none".to_string(), ToString::to_string);
+        let id = drift.check_id();
+        return format!("### `{id}`\n\nExpected `{value}`, actual `{shown}`.\n");
+    }
     let Drift::ChangedSetting {
         setting,
         expected: value,
