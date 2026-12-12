@@ -1,0 +1,15 @@
+name: News Fragment Check
+
+on:
+  pull_request:
+    types: [opened, synchronize, labeled, unlabeled, stacked]
+    branches:
+      - main
+      - "*-maintenance"
+
+jobs:
+  news-fragment-check:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: whmade/baseline/.github/workflows/news-fragment-check.yml@{{ baseline_release }}
