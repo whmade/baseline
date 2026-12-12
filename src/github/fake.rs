@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context, bail};
 
 use super::{
-    CheckRun, Commit, GitHub, Issue, NewPullRequest, PullRequest, RefusedByPlan, Repo, Ruleset,
-    Setting, SettingValue, StackedPullRequest, Visibility,
+    CheckRun, Commit, GitHub, Issue, MOST_LISTED_COMMITS, NewPullRequest, PullRequest,
+    PullRequestCommit, RefusedByPlan, Repo, Ruleset, Setting, SettingValue, StackedPullRequest,
+    Visibility,
 };
 
 /// The default branch of every fake repo.
@@ -57,13 +58,17 @@ pub struct DependabotPr {
     base: String,
     labels: Vec<String>,
     draft: bool,
-    head_sha: String,
+    from_fork: bool,
+    /// Oldest first; the last is the head.
+    commits: Vec<PullRequestCommit>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct FakePullRequest {
     pull_request: PullRequest,
     open: bool,
+    /// Oldest first.
+    commits: Vec<PullRequestCommit>,
 }
 
 impl FakeOrg {
@@ -309,9 +314,10 @@ impl FakeRepo {
 
     /// Adds `pr`, open, from a branch of its own into the default branch.
     pub fn with_dependabot_pull_request(mut self, pr: DependabotPr) -> Self {
-        let head = format!("dependabot/{}", pr.head_sha);
+        let head_sha = pr.commits.last().expect("a commit").sha.clone();
+        let head = format!("dependabot/{head_sha}");
         self.branches.insert(head.clone(), self.files.clone());
-        self.add_pull_request(PullRequest {
+        let pull_request = PullRequest {
             number: 0,
             head,
             base: pr.base,
@@ -320,8 +326,10 @@ impl FakeRepo {
             author: pr.author,
             draft: pr.draft,
             labels: pr.labels,
-            head_sha: pr.head_sha,
-        });
+            head_sha,
+            from_fork: pr.from_fork,
+        };
+        self.add_pull_request(pull_request, pr.commits);
         self
     }
 
@@ -341,7 +349,14 @@ impl FakeRepo {
         if !self.branches.contains_key(&pr.head) {
             bail!("{} has no branch {}", self.name, pr.head);
         }
-        Ok(self.add_pull_request(PullRequest {
+        let head_sha = format!("{}-head", pr.head);
+        let commit = PullRequestCommit {
+            sha: head_sha.clone(),
+            author: Some(MAINTAINER.to_string()),
+            committer: Some(MAINTAINER.to_string()),
+            verified: false,
+        };
+        let pull_request = PullRequest {
             number: 0,
             head: pr.head.clone(),
             base: base.to_string(),
@@ -350,17 +365,20 @@ impl FakeRepo {
             author: MAINTAINER.to_string(),
             draft: false,
             labels: Vec::new(),
-            head_sha: format!("{}-head", pr.head),
-        }))
+            head_sha,
+            from_fork: false,
+        };
+        Ok(self.add_pull_request(pull_request, vec![commit]))
     }
 
     /// Adds `pr`, open, with the next number, and returns the number.
-    fn add_pull_request(&mut self, mut pr: PullRequest) -> u64 {
+    fn add_pull_request(&mut self, mut pr: PullRequest, commits: Vec<PullRequestCommit>) -> u64 {
         self.last_number += 1;
         pr.number = self.last_number;
         self.pull_requests.push(FakePullRequest {
             pull_request: pr,
             open: true,
+            commits,
         });
         self.last_number
     }
@@ -396,8 +414,9 @@ impl FakeRepo {
 }
 
 impl DependabotPr {
-    /// Titled `title`, its head the commit `head_sha`. Like Dependabot's,
-    /// it is labeled `dependencies` and based on the default branch.
+    /// Titled `title`, with Dependabot's commit `head_sha` as its only
+    /// one. Like Dependabot's, it is labeled `dependencies` and based on
+    /// the default branch.
     pub fn new(title: &str, head_sha: &str) -> Self {
         Self {
             title: title.to_string(),
@@ -408,7 +427,8 @@ impl DependabotPr {
                 "no-news-fragment-needed".to_string(),
             ],
             draft: false,
-            head_sha: head_sha.to_string(),
+            from_fork: false,
+            commits: vec![dependabot_commit(head_sha)],
         }
     }
 
@@ -433,6 +453,29 @@ impl DependabotPr {
     pub fn draft(mut self) -> Self {
         self.draft = true;
         self
+    }
+
+    /// From a branch in a fork instead.
+    pub fn from_fork(mut self) -> Self {
+        self.from_fork = true;
+        self
+    }
+
+    /// Adds `commit` on top: it becomes the head.
+    pub fn with_commit(mut self, commit: PullRequestCommit) -> Self {
+        self.commits.push(commit);
+        self
+    }
+}
+
+/// Commit `sha` as Dependabot makes one: authored by Dependabot, committed
+/// and signed by GitHub.
+pub fn dependabot_commit(sha: &str) -> PullRequestCommit {
+    PullRequestCommit {
+        sha: sha.to_string(),
+        author: Some("dependabot[bot]".to_string()),
+        committer: Some("web-flow".to_string()),
+        verified: true,
     }
 }
 
@@ -563,6 +606,22 @@ impl GitHub for FakeOrg {
 
     fn create_issue(&mut self, repo: &Repo, title: &str, body: &str) -> anyhow::Result<u64> {
         Ok(self.repo_mut(repo)?.open_issue(title, body))
+    }
+
+    fn list_pull_request_commits(
+        &self,
+        repo: &Repo,
+        number: u64,
+    ) -> anyhow::Result<Vec<PullRequestCommit>> {
+        let prs = &self.repo(repo)?.pull_requests;
+        let pr = prs.iter().find(|pr| pr.pull_request.number == number);
+        let pr = pr.with_context(|| format!("{} has no PR #{number}", repo.name))?;
+        Ok(pr
+            .commits
+            .iter()
+            .take(MOST_LISTED_COMMITS)
+            .cloned()
+            .collect())
     }
 
     fn list_check_runs(&self, repo: &Repo, sha: &str) -> anyhow::Result<Vec<CheckRun>> {
