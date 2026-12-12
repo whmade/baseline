@@ -23,10 +23,20 @@ impl CheckId {
         Self(format!("ruleset:{item}"))
     }
 
+    /// The check id of the repo's branch ruleset `name` besides the standard one.
+    pub fn extra_ruleset(name: &str) -> Self {
+        Self(format!("ruleset:extra:{name}"))
+    }
+
     /// A check id read back from text the check wrote, such as a report
     /// marker. Not validated.
     pub fn from_text(text: &str) -> Self {
         Self(text.to_string())
+    }
+
+    /// Whether the id names a branch ruleset besides the standard one.
+    pub fn is_extra_ruleset(&self) -> bool {
+        self.0.starts_with("ruleset:extra:")
     }
 
     /// Whether the id names a file.

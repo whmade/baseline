@@ -193,15 +193,28 @@ fn changing_one_rule_reports_exactly_that_item() {
 }
 
 #[test]
-fn a_ruleset_under_another_name_is_not_the_standard_one() {
+fn a_new_repos_bundle_issue_lists_a_ruleset_besides_the_standard_one() {
     let mut ruleset = standard();
-    ruleset["name"] = json!("main protection");
+    ruleset["name"] = json!("main: protection #1");
+    ruleset["source_type"] = json!("Repository");
     let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("other").with_ruleset(ruleset));
 
-    let out = definition().check(&mut org, &["--dry-run"]);
+    let out = definition().check(&mut org, &[]);
 
-    assert!(out.contains("with 6 settings:\n"), "{out}");
-    assert_eq!(summary_row(&out, "other"), Some(row(6)), "{out}");
+    assert!(
+        out.contains(
+            "with 7 settings:\n\
+             - ruleset:extra:main: protection #1 (exists)\n\
+             - ruleset:enforcement (missing)\n"
+        ),
+        "{out}"
+    );
+    assert_eq!(summary_row(&out, "other"), Some(row(7)), "{out}");
+    let body = &org.issues("other")[0].body;
+    let delete = "```sh\ngh api -X DELETE repos/whmade/other/rulesets/1\n```\n";
+    assert!(body.contains(delete), "{body}");
+    let quoted = "\n  - check: 'ruleset:extra:main: protection #1'\n";
+    assert!(body.contains(quoted), "{body}");
 }
 
 #[test]
@@ -703,4 +716,119 @@ fn the_ruleset_requires_the_checks_the_ci_and_the_news_fragment_check_report() {
         .collect();
     let news_check = format!("{caller_job} / {called_job}");
     assert_eq!(contexts, ["ci-summary", news_check.as_str()]);
+}
+
+/// A branch ruleset of the repo's own, as GitHub's REST API returns it.
+fn own_ruleset(name: &str) -> Value {
+    json!({"name": name, "target": "branch", "source_type": "Repository", "enforcement": "active"})
+}
+
+#[test]
+fn an_adopted_repo_gets_one_issue_per_branch_ruleset_besides_the_standard_one() {
+    let repo = adopted("gated")
+        .with_ruleset(standard())
+        .with_ruleset(own_ruleset("CI gate"))
+        .with_ruleset(own_ruleset("main - require validate"));
+    let mut org = FakeOrg::new("whmade").with_repo(repo);
+
+    let out = definition().check(&mut org, &[]);
+
+    let issues = org.issues("gated");
+    let titles: Vec<&str> = issues.iter().map(|issue| issue.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Delete the ruleset \"CI gate\"",
+            "Delete the ruleset \"main - require validate\"",
+        ],
+        "{out}"
+    );
+    let body = &issues[0].body;
+    for expected in [
+        "\n### `ruleset:extra:CI gate`\n\n\
+         Expected only the standard ruleset, actual also the branch ruleset \"CI gate\".\n\n\
+         Comply in the GitHub UI under Settings > Rules > Rulesets > \"CI gate\", then the \
+         menu next to its name > \"Delete ruleset\", or run:\n\n\
+         ```sh\ngh api -X DELETE repos/whmade/gated/rulesets/2\n```\n",
+        "\n  - check: ruleset:extra:CI gate\n    reason: <why this repo differs>\n",
+        "\n<!-- baseline-report item\nruleset:extra:CI gate\n-->\n",
+    ] {
+        assert!(body.contains(expected), "{expected}\n{body}");
+    }
+    assert!(
+        out.contains("Opened #1: issue for ruleset:extra:CI gate (exists)\n"),
+        "{out}"
+    );
+
+    let again = definition().check(&mut org, &[]);
+
+    assert_eq!(org.issues("gated").len(), 2, "{again}");
+    assert!(
+        again.contains("Already reported in #1:\n- ruleset:extra:CI gate (exists)\n"),
+        "{again}"
+    );
+}
+
+#[test]
+fn rulesets_of_the_org_or_for_tags_are_not_besides_the_standard_one() {
+    let mut tags = own_ruleset("release tags");
+    tags["target"] = json!("tag");
+    let mut org_wide = own_ruleset("org gate");
+    org_wide["source_type"] = json!("Organization");
+    let repo = adopted("tidy")
+        .with_ruleset(standard())
+        .with_ruleset(tags)
+        .with_ruleset(org_wide);
+    let mut org = FakeOrg::new("whmade").with_repo(repo);
+
+    let out = definition().check(&mut org, &["--dry-run"]);
+
+    assert_eq!(summary_row(&out, "tidy"), Some(row(0)), "{out}");
+}
+
+#[test]
+fn an_exception_keeps_a_ruleset_besides_the_standard_one() {
+    let exceptions = "  - check: ruleset:extra:CI gate\n    reason: gates merges on e2e\n";
+    let repo = excepting("gated", exceptions)
+        .with_ruleset(standard())
+        .with_ruleset(own_ruleset("CI gate"));
+    let mut org = FakeOrg::new("whmade").with_repo(repo);
+
+    let out = definition().check(&mut org, &[]);
+
+    assert!(org.issues("gated").is_empty(), "{out}");
+    assert!(
+        out.contains("Ignored by exception:\n- ruleset:extra:CI gate (exists)\n\n"),
+        "{out}"
+    );
+    let ignored = SummaryRow {
+        ignored_by_exception: 1,
+        ..row(0)
+    };
+    assert_eq!(summary_row(&out, "gated"), Some(ignored), "{out}");
+}
+
+#[test]
+fn an_exception_can_only_ignore_a_ruleset_besides_the_standard_one() {
+    let exceptions = "  - check: ruleset:extra:CI gate\n    expected: {}\n    reason: typo\n";
+    let mut org = FakeOrg::new("whmade").with_repo(excepting("gated", exceptions));
+
+    let out = definition().check(&mut org, &["--dry-run"]);
+
+    let problem = "- the exception for `ruleset:extra:CI gate` has an `expected` value, \
+                   but a ruleset besides the standard one can only be ignored\n";
+    assert!(out.contains(problem), "{out}");
+}
+
+#[test]
+fn without_a_standard_ruleset_an_exception_for_a_ruleset_besides_it_is_unknown() {
+    let exceptions = "  - check: ruleset:extra:CI gate\n    reason: gates merges on e2e\n";
+    let mut org = FakeOrg::new("whmade").with_repo(excepting("gated", exceptions));
+    let definition = DefinitionDir::new().file("layers/base/settings.yml", "has_wiki: true\n");
+
+    let out = definition.check(&mut org, &["--dry-run"]);
+
+    let problem =
+        "- unknown check id `ruleset:extra:CI gate`: no item of this repo's layers has it\n";
+    assert!(out.contains(problem), "{out}");
 }

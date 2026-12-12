@@ -8,6 +8,7 @@ use crate::drift::Drift;
 use crate::github::{Commit, NewPullRequest, Repo, Setting, SettingValue};
 use crate::marker::{Kind, Marker, OpenReports, Scope};
 use crate::repo_file::{self, RepoBaselineFile, RepoStatus};
+use crate::ruleset;
 
 const BUNDLE_PR_TITLE: &str = "Adopt the baseline";
 
@@ -307,9 +308,9 @@ impl FilePr {
                 "the file this PR deletes",
                 format!("To keep `{path}`, drop its deletion from this PR"),
             ),
-            Drift::ChangedSetting { .. } | Drift::ChangedRulesetItem { .. } => {
-                unreachable!("a file PR holds only file drift")
-            }
+            Drift::ChangedSetting { .. }
+            | Drift::ChangedRulesetItem { .. }
+            | Drift::ExtraRuleset { .. } => unreachable!("a file PR holds only file drift"),
         };
         let ids_label = match check_ids.len() {
             1 => "Check id",
@@ -362,9 +363,9 @@ impl FilePr {
                 format!("Replace {path} with {new} from the baseline")
             }
             Drift::RetiredFile { path, .. } => format!("Delete {path}, retired from the baseline"),
-            Drift::ChangedSetting { .. } | Drift::ChangedRulesetItem { .. } => {
-                unreachable!("a file PR holds only file drift")
-            }
+            Drift::ChangedSetting { .. }
+            | Drift::ChangedRulesetItem { .. }
+            | Drift::ExtraRuleset { .. } => unreachable!("a file PR holds only file drift"),
         }
     }
 }
@@ -376,9 +377,9 @@ fn file_write(drift: &Drift) -> Option<(String, String)> {
             Some((path.clone(), expected.clone()))
         }
         Drift::RetiredFile { .. } => None,
-        Drift::ChangedSetting { .. } | Drift::ChangedRulesetItem { .. } => {
-            unreachable!("only file drift has a file fix")
-        }
+        Drift::ChangedSetting { .. }
+        | Drift::ChangedRulesetItem { .. }
+        | Drift::ExtraRuleset { .. } => unreachable!("only file drift has a file fix"),
     }
 }
 
@@ -387,9 +388,9 @@ fn file_deletion(drift: &Drift) -> Option<String> {
     match drift {
         Drift::RetiredFile { path, .. } => Some(path.clone()),
         Drift::MissingFile { .. } | Drift::ChangedFile { .. } => None,
-        Drift::ChangedSetting { .. } | Drift::ChangedRulesetItem { .. } => {
-            unreachable!("only file drift has a file fix")
-        }
+        Drift::ChangedSetting { .. }
+        | Drift::ChangedRulesetItem { .. }
+        | Drift::ExtraRuleset { .. } => unreachable!("only file drift has a file fix"),
     }
 }
 
@@ -479,6 +480,7 @@ impl SettingIssue {
                 item, actual: None, ..
             } => format!("Add {item} to the ruleset"),
             Drift::ChangedRulesetItem { item, .. } => format!("Update {item} in the ruleset"),
+            Drift::ExtraRuleset { name, .. } => format!("Delete the ruleset \"{name}\""),
             Drift::MissingFile { .. } | Drift::ChangedFile { .. } | Drift::RetiredFile { .. } => {
                 unreachable!("a setting issue holds only setting drift")
             }
@@ -611,6 +613,7 @@ fn setting_exception(drift: &Drift) -> (CheckId, Option<String>) {
     let actual = match drift {
         Drift::ChangedSetting { actual, .. } => actual.as_ref().map(ToString::to_string),
         Drift::ChangedRulesetItem { actual, .. } => actual.as_ref().map(ToString::to_string),
+        Drift::ExtraRuleset { .. } => None,
         _ => unreachable!("a settings issue holds only setting drift"),
     };
     (drift.check_id(), actual)
@@ -620,6 +623,16 @@ fn setting_exception(drift: &Drift) -> (CheckId, Option<String>) {
 /// differs and, except for a ruleset item, how to comply. `expected` are
 /// all settings the repo must have.
 fn setting_entry(drift: &Drift, repo: &Repo, expected: &BTreeMap<Setting, SettingValue>) -> String {
+    if let Drift::ExtraRuleset { name, id } = drift {
+        return format!(
+            "### `{}`\n\n\
+             Expected only the standard ruleset, actual also the branch ruleset \"{name}\".\n\n\
+             Comply in the GitHub UI under Settings > Rules > Rulesets > \"{name}\", then the \
+             menu next to its name > \"Delete ruleset\", or run:\n\n```sh\n{}\n```\n",
+            drift.check_id(),
+            ruleset::delete_command(repo, *id),
+        );
+    }
     if let Drift::ChangedRulesetItem {
         expected: value,
         actual,

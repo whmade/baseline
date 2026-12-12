@@ -91,9 +91,9 @@ impl RepoBaselineFile {
         problems
     }
 
-    /// What makes the exceptions invalid; `known` are the check ids of the
-    /// items the repo's layers define.
-    pub fn exception_problems(&self, known: &[CheckId]) -> Vec<String> {
+    /// What makes the exceptions invalid; `known` tells whether an item the
+    /// repo's layers define has a check id.
+    pub fn exception_problems(&self, known: impl Fn(&CheckId) -> bool) -> Vec<String> {
         let mut problems = Vec::new();
         for (index, exception) in self.exceptions.iter().enumerate() {
             let check = &exception.check;
@@ -101,7 +101,7 @@ impl RepoBaselineFile {
             if earlier.iter().any(|other| other.check == *check) {
                 problems.push(format!("more than one exception for `{check}`"));
             }
-            if !known.contains(check) {
+            if !known(check) {
                 problems.push(format!(
                     "unknown check id `{check}`: no item of this repo's layers has it"
                 ));
@@ -109,6 +109,11 @@ impl RepoBaselineFile {
                 problems.push(format!(
                     "the exception for `{check}` has an `expected` value, but a file can \
                      only be ignored"
+                ));
+            } else if check.is_extra_ruleset() && exception.expected.is_some() {
+                problems.push(format!(
+                    "the exception for `{check}` has an `expected` value, but a ruleset \
+                     besides the standard one can only be ignored"
                 ));
             }
             match exception.reason.as_deref().map(str::trim) {
@@ -181,7 +186,9 @@ pub fn detect_layers(has_rust_marker: bool) -> Vec<String> {
 pub fn exceptions_snippet(entries: &[(CheckId, Option<String>)]) -> String {
     let mut snippet = String::from("exceptions:\n");
     for (check_id, expected) in entries {
-        snippet.push_str(&format!("  - check: {check_id}\n"));
+        // Quoted where needed: a ruleset's name may hold `: ` or ` #`.
+        let check = serde_norway::to_string(&check_id.to_string()).expect("strings serialize");
+        snippet.push_str(&format!("  - check: {}\n", check.trim_end()));
         if let Some(expected) = expected {
             snippet.push_str(&format!("    expected: {expected}\n"));
         }
