@@ -16,6 +16,8 @@ pub const DEFAULT_BRANCH: &str = "main";
 pub struct FakeOrg {
     owner: String,
     repos: BTreeMap<String, FakeRepo>,
+    /// The tag of each repo's latest release, by repo name.
+    latest_releases: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,11 +49,21 @@ impl FakeOrg {
         Self {
             owner: owner.to_string(),
             repos: BTreeMap::new(),
+            latest_releases: BTreeMap::new(),
         }
     }
 
     pub fn with_repo(mut self, repo: FakeRepo) -> Self {
         self.repos.insert(repo.name.clone(), repo);
+        self
+    }
+
+    /// Publishes release `tag` of the org's repo named `repo`, which becomes
+    /// its latest. The repo needn't be added, so a test can keep the
+    /// baseline repo out of the run.
+    pub fn with_release(mut self, repo: &str, tag: &str) -> Self {
+        self.latest_releases
+            .insert(repo.to_string(), tag.to_string());
         self
     }
 
@@ -286,6 +298,10 @@ impl GitHub for FakeOrg {
 
     fn read_file(&self, repo: &Repo, path: &str) -> anyhow::Result<Option<String>> {
         Ok(self.repo(repo)?.files.get(path).cloned())
+    }
+
+    fn latest_release(&self, repo: &str) -> anyhow::Result<Option<String>> {
+        Ok(self.latest_releases.get(repo).cloned())
     }
 
     fn read_setting(&self, repo: &Repo, setting: Setting) -> anyhow::Result<Option<SettingValue>> {

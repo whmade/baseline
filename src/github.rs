@@ -111,6 +111,10 @@ pub trait GitHub {
     /// no such file.
     fn read_file(&self, repo: &Repo, path: &str) -> anyhow::Result<Option<String>>;
 
+    /// The tag of the latest release of the org's repo named `repo`, `None`
+    /// if it has none.
+    fn latest_release(&self, repo: &str) -> anyhow::Result<Option<String>>;
+
     /// The value of `setting` on `repo`, `None` if GitHub returns none.
     fn read_setting(&self, repo: &Repo, setting: Setting) -> anyhow::Result<Option<SettingValue>>;
 

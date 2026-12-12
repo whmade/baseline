@@ -21,10 +21,6 @@ use crate::github::{Repo, Setting, SettingValue};
 
 const TEMPLATE_SUFFIX: &str = ".jinja";
 
-/// The `baseline` release callers pin, `baseline_release` in the template
-/// context. A placeholder until the check reads the latest release.
-const BASELINE_RELEASE: &str = "v0.0.0";
-
 const SETTINGS_FILE: &str = "settings.yml";
 
 pub struct Definition {
@@ -91,14 +87,28 @@ impl Definition {
         Ok(definition)
     }
 
+    /// Whether any layer has a caller.
+    pub fn has_callers(&self) -> bool {
+        self.layers
+            .values()
+            .flatten()
+            .any(|file| file.kind == FileKind::Caller)
+    }
+
     /// The files `repo` must have under `layers`. When two layers define the
-    /// same path, the later layer wins.
-    pub fn render(&self, repo: &Repo, layers: &[String]) -> anyhow::Result<Vec<ExpectedFile>> {
+    /// same path, the later layer wins. Templates see `baseline_release`,
+    /// the release callers pin; without one, a template using it fails.
+    pub fn render(
+        &self,
+        repo: &Repo,
+        layers: &[String],
+        baseline_release: Option<&str>,
+    ) -> anyhow::Result<Vec<ExpectedFile>> {
         let context = context! {
             owner => &repo.owner,
             repo => &repo.name,
             layers => Value::from_iter(layers.iter().cloned()),
-            baseline_release => BASELINE_RELEASE,
+            baseline_release => baseline_release.map_or(Value::UNDEFINED, Value::from),
         };
         let mut expected = BTreeMap::new();
         for layer in layers {

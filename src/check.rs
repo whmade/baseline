@@ -15,6 +15,10 @@ use crate::reporter::Action;
 use crate::summary::{RepoSummary, RunSummary};
 use crate::{repo_file, reporter};
 
+/// The org's repo holding the reusable workflows; callers pin one of its
+/// releases.
+const BASELINE_REPO: &str = "baseline";
+
 #[derive(Debug, clap::Args)]
 pub struct Options {
     /// Only check this repo.
@@ -41,11 +45,22 @@ pub fn run(
         },
         None => repos.iter().filter(|repo| !repo.archived).collect(),
     };
+    let baseline_release = github.latest_release(BASELINE_REPO)?;
+    if baseline_release.is_none() && definition.has_callers() {
+        bail!("the org's repo {BASELINE_REPO} has no release for the callers to pin");
+    }
     let mut rows = Vec::new();
     for repo in selected {
         rows.push(
-            check_repo(definition, options, github, repo, out)
-                .with_context(|| format!("checking {}/{}", repo.owner, repo.name))?,
+            check_repo(
+                definition,
+                baseline_release.as_deref(),
+                options,
+                github,
+                repo,
+                out,
+            )
+            .with_context(|| format!("checking {}/{}", repo.owner, repo.name))?,
         );
     }
     write!(out, "{}", RunSummary(rows))?;
@@ -54,6 +69,7 @@ pub fn run(
 
 fn check_repo(
     definition: &Definition,
+    baseline_release: Option<&str>,
     options: &Options,
     github: &mut impl GitHub,
     repo: &Repo,
@@ -66,7 +82,7 @@ fn check_repo(
             (RepoStatus::New, repo_file::detect_layers(has_rust_marker))
         }
     };
-    let expected = definition.render(repo, &layers)?;
+    let expected = definition.render(repo, &layers, baseline_release)?;
     let mut actual = RepoState::default();
     for file in &expected {
         if let Some(content) = github.read_file(repo, &file.path)? {

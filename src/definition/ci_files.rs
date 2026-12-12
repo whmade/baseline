@@ -11,6 +11,9 @@ use serde_norway::Value;
 use super::{Definition, ExpectedFile, FileKind};
 use crate::github::{Repo, Visibility};
 
+/// The latest `baseline` release the files are rendered with.
+const RELEASE: &str = "v1.2.3";
+
 fn render(repo: &str, layers: &[&str]) -> Vec<ExpectedFile> {
     let definition =
         Definition::load(Path::new(env!("CARGO_MANIFEST_DIR"))).expect("the real definition loads");
@@ -22,7 +25,7 @@ fn render(repo: &str, layers: &[&str]) -> Vec<ExpectedFile> {
     };
     let layers: Vec<String> = layers.iter().map(ToString::to_string).collect();
     definition
-        .render(&repo, &layers)
+        .render(&repo, &layers, Some(RELEASE))
         .expect("the real definition renders")
 }
 
@@ -135,7 +138,7 @@ fn callers_pin_baseline_workflows_to_the_release_from_the_template_context() {
         ])
     );
     for (file, pin) in &calls {
-        assert_eq!(pin, "v0.0.0", "{file} is pinned to the placeholder release");
+        assert_eq!(pin, RELEASE, "{file} is pinned to the latest release");
         assert!(
             reusable_workflow(file)["on"].get("workflow_call").is_some(),
             "{file} is a reusable workflow"

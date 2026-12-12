@@ -63,7 +63,9 @@ fn an_empty_new_repo_gets_one_bundle_pr_with_every_base_file_and_its_baseline_fi
 
 #[test]
 fn the_real_base_layer_gives_a_new_repo_a_baseline_file_declaring_its_layers() {
-    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("empty"));
+    let mut org = FakeOrg::new("whmade")
+        .with_release("baseline", "v1.0.0")
+        .with_repo(FakeRepo::new("empty"));
 
     let definition = Path::new(env!("CARGO_MANIFEST_DIR"));
     let (result, out) = run_check(definition, &mut org, &[]);
