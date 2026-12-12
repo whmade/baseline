@@ -8,6 +8,7 @@ use crate::definition::Definition;
 use crate::drift::{self, RepoState};
 use crate::github::{GitHub, Repo};
 use crate::repo_file::RepoStatus;
+use crate::reporter::Action;
 use crate::summary::{RepoSummary, RunSummary};
 use crate::{repo_file, reporter};
 
@@ -80,11 +81,25 @@ fn check_repo(
         ..RepoSummary::default()
     };
     for action in reporter::plan(status, drifts) {
-        if !options.dry_run {
-            bail!("only --dry-run is supported until the check can open reports");
+        if options.dry_run {
+            writeln!(out, "Would open {action}\n")?;
+        } else {
+            let number = execute(github, repo, &action)?;
+            writeln!(out, "Opened #{number}: {action}\n")?;
         }
-        writeln!(out, "Would {action}\n")?;
         summary.newly_reported += action.drift_count();
     }
     Ok(summary)
+}
+
+/// Opens the PR `action` asks for and returns its number.
+fn execute(github: &mut impl GitHub, repo: &Repo, action: &Action) -> anyhow::Result<u64> {
+    match action {
+        Action::OpenBundlePr(bundle) => {
+            let branch = reporter::BUNDLE_BRANCH.to_string();
+            github.create_branch(repo, &branch, &bundle.commit())?;
+            github.open_pull_request(repo, &bundle.pull_request(branch))
+        }
+        Action::OpenPr { .. } => bail!("opening a PR per drifted file is not implemented yet"),
+    }
 }

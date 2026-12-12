@@ -15,16 +15,19 @@ pub struct RepoState {
 
 /// A difference between a repo and the baseline.
 pub enum Drift {
-    /// A synced or starter file doesn't exist.
-    MissingFile { path: String },
-    /// A synced file's content differs from the rendered one.
-    ChangedFile { path: String },
+    /// A synced or starter file doesn't exist; `expected` is its rendered
+    /// content.
+    MissingFile { path: String, expected: String },
+    /// A synced file's content differs from `expected`, the rendered one.
+    ChangedFile { path: String, expected: String },
 }
 
 impl Drift {
     pub fn check_id(&self) -> CheckId {
         match self {
-            Drift::MissingFile { path } | Drift::ChangedFile { path } => CheckId::file(path),
+            Drift::MissingFile { path, .. } | Drift::ChangedFile { path, .. } => {
+                CheckId::file(path)
+            }
         }
     }
 }
@@ -44,12 +47,13 @@ pub fn detect(expected: &[ExpectedFile], actual: &RepoState) -> Vec<Drift> {
         .iter()
         .filter_map(|file| {
             let path = file.path.clone();
+            let expected = file.content.clone();
             match actual.files.get(&file.path) {
-                None => Some(Drift::MissingFile { path }),
+                None => Some(Drift::MissingFile { path, expected }),
                 Some(content)
                     if file.kind == FileKind::Synced && !same_text(content, &file.content) =>
                 {
-                    Some(Drift::ChangedFile { path })
+                    Some(Drift::ChangedFile { path, expected })
                 }
                 Some(_) => None,
             }
