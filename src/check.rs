@@ -62,7 +62,7 @@ fn check_repo(
             (RepoStatus::New, repo_file::detect_layers(has_rust_marker))
         }
     };
-    let expected = definition.render(&layers)?;
+    let expected = definition.render(repo, &layers)?;
     let mut actual = RepoState::default();
     for file in &expected {
         if let Some(content) = github.read_file(repo, &file.path)? {

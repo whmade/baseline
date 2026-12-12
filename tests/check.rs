@@ -88,6 +88,68 @@ fn a_differing_synced_file_is_drift_but_a_starter_file_with_any_content_is_not()
 }
 
 #[test]
+fn rendered_files_contain_the_repo_name_where_the_template_asks_for_it() {
+    let definition = DefinitionDir::new().file(
+        "layers/base/synced/docs/agents/issue-tracker.md.jinja",
+        "Issues live in GitHub issues on `{{ owner }}/{{ repo }}`.\n",
+    );
+    let alpha_tracker = "Issues live in GitHub issues on `whmade/alpha`.\n";
+    let mut org = FakeOrg::new("whmade")
+        .with_repo(FakeRepo::new("alpha").with_file("docs/agents/issue-tracker.md", alpha_tracker))
+        .with_repo(FakeRepo::new("beta").with_file("docs/agents/issue-tracker.md", alpha_tracker));
+
+    let out = definition.check(&mut org, &["--dry-run"]);
+
+    assert_eq!(summary_row(&out, "alpha"), Some(base_row(0)), "{out}");
+    assert!(
+        out.contains(
+            "## whmade/beta\n\nNew repo, layers: base\n\n\
+             Would open bundle PR \"Adopt the baseline\" with 1 file:\n\
+             - file:docs/agents/issue-tracker.md (differs)\n"
+        ),
+        "{out}"
+    );
+}
+
+#[test]
+fn templates_see_the_active_layers() {
+    let definition = DefinitionDir::new()
+        .file(
+            "layers/base/synced/.github/dependabot.yml.jinja",
+            "version: 2\n\
+             updates:\n\
+             \x20 - package-ecosystem: github-actions\n\
+             {% if \"rust\" in layers %}\n\
+             \x20 - package-ecosystem: cargo\n\
+             {% endif %}\n",
+        )
+        .file(
+            "layers/rust/starter/rustfmt.toml",
+            "reorder_imports = true\n",
+        );
+    let both_ecosystems = "version: 2\n\
+         updates:\n\
+         \x20 - package-ecosystem: github-actions\n\
+         \x20 - package-ecosystem: cargo\n";
+    let actions_only = "version: 2\n\
+         updates:\n\
+         \x20 - package-ecosystem: github-actions\n";
+    let mut org = FakeOrg::new("whmade")
+        .with_repo(
+            FakeRepo::new("rusty")
+                .with_file("Cargo.toml", "[package]\n")
+                .with_file("rustfmt.toml", "")
+                .with_file(".github/dependabot.yml", both_ecosystems),
+        )
+        .with_repo(FakeRepo::new("plain").with_file(".github/dependabot.yml", actions_only));
+
+    let out = definition.check(&mut org, &["--dry-run"]);
+
+    assert_eq!(summary_row(&out, "rusty"), Some(rust_row(0)), "{out}");
+    assert_eq!(summary_row(&out, "plain"), Some(base_row(0)), "{out}");
+}
+
+#[test]
 fn a_new_repo_with_cargo_toml_gets_the_base_and_rust_layers() {
     let definition = DefinitionDir::new()
         .file("layers/base/starter/README.md", "Hello\n")
