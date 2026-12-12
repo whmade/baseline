@@ -216,7 +216,9 @@ fn an_adopted_repo_gets_one_issue_per_drifted_setting() {
          gh api -X PATCH repos/whmade/drifted -F has_wiki=false\n\
          ```\n\
          \n\
-         Diverge by adding this exception to `.github/baseline.yml`:\n\
+         Diverge by adding this exception with your reason to \
+         `.github/baseline.yml`, under its `exceptions:` key if it already \
+         has one:\n\
          \n\
          ```yaml\n\
          exceptions:\n\

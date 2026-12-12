@@ -174,14 +174,7 @@ fn a_new_repo_gets_one_issue_saying_how_to_comply_or_diverge_for_each_differing_
              gh api -X PATCH repos/whmade/fresh -F has_wiki=false\n\
              ```\n\
              \n\
-             Diverge by adding this exception to `.github/baseline.yml`:\n\
-             \n\
-             ```yaml\n\
-             exceptions:\n\
-             \x20 - check: setting:has_wiki\n\
-             \x20   expected: true\n\
-             \x20   reason: <why this repo differs>\n\
-             ```\n"
+             ### `setting:delete_branch_on_merge`\n"
         ),
         "{}",
         issue.body
@@ -190,6 +183,10 @@ fn a_new_repo_gets_one_issue_saying_how_to_comply_or_diverge_for_each_differing_
         "### `setting:delete_branch_on_merge`\n\nExpected `true`, actual `false`.\n",
         "Settings > General > Pull Requests > \"Automatically delete head branches\"",
         "gh api -X PATCH repos/whmade/fresh -F delete_branch_on_merge=true\n",
+        "\n## Diverge\n\n\
+         To keep a setting as it is, add an exception for its check id with \
+         your reason to `.github/baseline.yml`, under its `exceptions:` key \
+         if it already has one:\n\n```yaml\nexceptions:\n",
         "  - check: setting:delete_branch_on_merge\n    expected: false\n",
     ] {
         assert!(issue.body.contains(expected), "{expected}\n{}", issue.body);
@@ -201,6 +198,36 @@ fn a_new_repo_gets_one_issue_saying_how_to_comply_or_diverge_for_each_differing_
     );
     assert_eq!(summary_row(&out, "fresh"), Some(row(2)), "{out}");
     assert_eq!(org.settings("fresh"), &settings);
+}
+
+#[test]
+fn the_exceptions_a_bundle_issue_offers_paste_together_into_one_baseline_file() {
+    let definition = DefinitionDir::new().file(
+        "layers/base/settings.yml",
+        "has_wiki: false\ndelete_branch_on_merge: true\n",
+    );
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("fresh"));
+
+    definition.check(&mut org, &[]);
+
+    let body = &org.issues("fresh")[0].body;
+    let pasted: String = body
+        .split("```yaml\n")
+        .skip(1)
+        .map(|block| block.split_once("```").expect("closed block").0)
+        .collect();
+    assert_eq!(
+        pasted,
+        "exceptions:\n\
+         \x20 - check: setting:has_wiki\n\
+         \x20   expected: true\n\
+         \x20   reason: <why this repo differs>\n\
+         \x20 - check: setting:delete_branch_on_merge\n\
+         \x20   expected: false\n\
+         \x20   reason: <why this repo differs>\n",
+        "{body}"
+    );
+    serde_norway::from_str::<serde_norway::Value>(&pasted).expect("valid YAML");
 }
 
 #[test]

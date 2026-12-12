@@ -324,8 +324,9 @@ impl fmt::Display for Action {
 }
 
 impl BundleIssue {
-    /// The issue's body: for each drifted setting of `repo`, what differs,
-    /// how to comply and how to diverge. `expected` are all settings the
+    /// The issue's body: for each drifted setting of `repo`, what differs
+    /// and how to comply, then one exceptions snippet holding them all, so
+    /// they share one `exceptions:` key. `expected` are all settings the
     /// repo must have.
     pub fn body(&self, repo: &Repo, expected: &BTreeMap<Setting, SettingValue>) -> String {
         let mut body = format!(
@@ -339,6 +340,21 @@ impl BundleIssue {
             body += "\n";
             body += &setting_entry(drift, repo, expected);
         }
+        let exceptions: Vec<_> = self.drifts.iter().map(setting_exception).collect();
+        body += &format!(
+            "\n\
+             ## Diverge\n\
+             \n\
+             To keep a setting as it is, add an exception for its check id with \
+             your reason to `{}`, under its `exceptions:` key if it already \
+             has one:\n\
+             \n\
+             ```yaml\n\
+             {}\
+             ```\n",
+            repo_file::PATH,
+            repo_file::exceptions_snippet(&exceptions),
+        );
         let marker = Marker {
             scope: Scope::Bundle,
             check_ids: self.drifts.iter().map(Drift::check_id).collect(),
@@ -373,17 +389,35 @@ impl SettingIssue {
              the setting again if it still differs.\n\
              \n\
              {}\n\
+             Diverge by adding this exception with your reason to `{}`, \
+             under its `exceptions:` key if it already has one:\n\
+             \n\
+             ```yaml\n\
+             {}\
+             ```\n\
+             \n\
              {marker}",
             repo.owner,
             repo.name,
             setting_entry(&self.drift, repo, expected),
+            repo_file::PATH,
+            repo_file::exceptions_snippet(&[setting_exception(&self.drift)]),
         )
     }
 }
 
+/// The exception that keeps a drifted setting as it is: it expects the
+/// actual value, where GitHub returned one.
+fn setting_exception(drift: &Drift) -> (CheckId, Option<String>) {
+    let Drift::ChangedSetting { actual, .. } = drift else {
+        unreachable!("a settings issue holds only setting drift");
+    };
+    (drift.check_id(), actual.as_ref().map(ToString::to_string))
+}
+
 /// The part of a settings issue about one drifted setting of `repo`: what
-/// differs, how to comply and how to diverge. `expected` are all settings
-/// the repo must have.
+/// differs and how to comply. `expected` are all settings the repo must
+/// have.
 fn setting_entry(drift: &Drift, repo: &Repo, expected: &BTreeMap<Setting, SettingValue>) -> String {
     let Drift::ChangedSetting {
         setting,
@@ -397,14 +431,10 @@ fn setting_entry(drift: &Drift, repo: &Repo, expected: &BTreeMap<Setting, Settin
     let shown = actual
         .as_ref()
         .map_or("none".to_string(), ToString::to_string);
-    let exception = (id.clone(), actual.as_ref().map(ToString::to_string));
     format!(
         "### `{id}`\n\nExpected `{value}`, actual `{shown}`.\n\n\
-         Comply in the GitHub UI under {}, or run:\n\n```sh\n{}\n```\n\n\
-         Diverge by adding this exception to `{}`:\n\n```yaml\n{}```\n",
+         Comply in the GitHub UI under {}, or run:\n\n```sh\n{}\n```\n",
         setting.ui_location(),
         setting.gh_api_command(repo, value, expected),
-        repo_file::PATH,
-        repo_file::exceptions_snippet(&[exception]),
     )
 }
