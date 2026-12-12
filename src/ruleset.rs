@@ -85,6 +85,17 @@ pub fn item(ruleset: &Value, name: &str) -> Option<Value> {
     Some(parameters.clone())
 }
 
+/// The required status checks of `ruleset`, as GitHub's REST API has
+/// them: each `{"context": <name>}`, plus the `integration_id` of the app
+/// that must report it, if any. `None` if it has no such rule.
+pub fn required_status_checks(ruleset: &Value) -> Option<&Value> {
+    let rules = ruleset["rules"].as_array()?;
+    let rule = rules
+        .iter()
+        .find(|rule| rule["type"] == REQUIRED_STATUS_CHECKS)?;
+    rule["parameters"].get(REQUIRED_STATUS_CHECKS)
+}
+
 /// Whether an item's `actual` value has what `expected` prescribes: each
 /// key of an object, since GitHub returns more than it is given, and
 /// exactly the entries of a list, in any order.

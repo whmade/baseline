@@ -3,11 +3,13 @@
 use std::io::Write;
 
 use anyhow::Context;
+use serde::Deserialize;
 
 use crate::check_id::CheckId;
 use crate::definition::Definition;
 use crate::github::{
-    CheckRun, GitHub, HeadMoved, MOST_LISTED_COMMITS, PullRequest, PullRequestCommit, Repo,
+    CheckRun, CommitStatus, GitHub, HeadMoved, MOST_LISTED_COMMITS, PullRequest, PullRequestCommit,
+    Repo,
 };
 use crate::repo_file::{self, RepoBaselineFile};
 use crate::ruleset::{self, REQUIRED_STATUS_CHECKS};
@@ -23,6 +25,16 @@ const DEPENDENCIES: &str = "dependencies";
 
 /// The conclusions that pass a required check, as GitHub counts them.
 const PASSING: [&str; 3] = ["success", "skipped", "neutral"];
+
+/// A check PRs must pass, an entry of the required status checks of a
+/// ruleset.
+#[derive(Deserialize)]
+struct RequiredCheck {
+    context: String,
+    /// The app whose check run alone may pass it; without one, any app's
+    /// check run or a status may.
+    integration_id: Option<u64>,
+}
 
 #[derive(Debug, clap::Args)]
 pub struct Options {
@@ -59,7 +71,10 @@ fn merge_repo(
     let shown = match &required {
         None => "unknown, the baseline file is invalid".to_string(),
         Some(checks) if checks.is_empty() => "none".to_string(),
-        Some(checks) => checks.join(", "),
+        Some(checks) => {
+            let names: Vec<&str> = checks.iter().map(|check| check.context.as_str()).collect();
+            names.join(", ")
+        }
     };
     writeln!(out, "Required checks: {shown}\n")?;
     let prs = github.list_open_pull_requests(repo)?;
@@ -90,15 +105,15 @@ fn merge_repo(
     Ok(())
 }
 
-/// The names of the checks a PR of `repo` must pass, `None` if its
-/// baseline file is invalid: the required status checks of the standard
-/// ruleset of its layers, or the ones its exception for them expects. A
-/// repo that ignores them requires none.
+/// The checks a PR of `repo` must pass, `None` if its baseline file is
+/// invalid: the required status checks of the standard ruleset of its
+/// layers, or the ones its exception for them expects. A repo that
+/// ignores them requires none.
 fn required_checks(
     definition: &Definition,
     github: &impl GitHub,
     repo: &Repo,
-) -> anyhow::Result<Option<Vec<String>>> {
+) -> anyhow::Result<Option<Vec<RequiredCheck>>> {
     let file = match github.read_file(repo, repo_file::PATH)? {
         Some(text) => {
             let Ok(file) = repo_file::parse(&text) else {
@@ -134,7 +149,8 @@ fn required_checks(
     {
         return Ok(None);
     }
-    Ok(serde_json::from_value(checks).ok())
+    let checks = ruleset::required_status_checks(&standard).cloned();
+    Ok(serde_json::from_value(checks.unwrap_or_default()).ok())
 }
 
 /// Why `pr` mustn't be merged, `None` if it may. `required` are the checks
@@ -143,7 +159,7 @@ fn objection(
     github: &impl GitHub,
     repo: &Repo,
     pr: &PullRequest,
-    required: Option<&[String]>,
+    required: Option<&[RequiredCheck]>,
 ) -> anyhow::Result<Option<String>> {
     if let Some(reason) = not_a_candidate(repo, pr) {
         return Ok(Some(reason));
@@ -161,7 +177,8 @@ fn objection(
         Some(required) => required,
     };
     let runs = github.list_check_runs(repo, &pr.head_sha)?;
-    Ok(unpassed(&runs, required))
+    let statuses = github.list_statuses(repo, &pr.head_sha)?;
+    Ok(unpassed(&runs, &statuses, required))
 }
 
 /// Why `pr` isn't one of Dependabot's own updates, `None` if it is.
@@ -220,19 +237,40 @@ fn tampered(pr: &PullRequest, commits: &[PullRequestCommit]) -> Option<String> {
     None
 }
 
-/// Why the `required` checks haven't all passed in `runs`, `None` if they
-/// have. A check that failed in one run fails, even if it passed in
-/// another; one without a finished run is pending.
-fn unpassed(runs: &[CheckRun], required: &[String]) -> Option<String> {
+/// Why the `required` checks haven't all passed by the check `runs` and
+/// `statuses` (newest first) of a commit, `None` if they have. Like GitHub,
+/// a check pinned to an app counts only that app's runs; any other counts
+/// every run and the newest status of its name. A check that failed in one
+/// of them fails, even if it passed in another; one that none reported is
+/// pending.
+fn unpassed(
+    runs: &[CheckRun],
+    statuses: &[CommitStatus],
+    required: &[RequiredCheck],
+) -> Option<String> {
     let mut failed = Vec::new();
     let mut pending = Vec::new();
-    for name in required {
-        let runs = runs.iter().filter(|run| run.name == *name);
-        let ends: Vec<Option<&str>> = runs.map(|run| run.conclusion.as_deref()).collect();
+    for check in required {
+        let name = check.context.as_str();
+        let pinned = check.integration_id;
+        let runs = runs
+            .iter()
+            .filter(|run| run.name == name && pinned.is_none_or(|app| run.app_id == app));
+        // The REST API doesn't say which app set a status.
+        let status = statuses
+            .iter()
+            .find(|status| status.context == name && pinned.is_none());
+        // A pending status is a run that hasn't ended.
+        let status =
+            status.map(|status| Some(status.state.as_str()).filter(|end| *end != "pending"));
+        let ends: Vec<Option<&str>> = runs
+            .map(|run| run.conclusion.as_deref())
+            .chain(status)
+            .collect();
         if ends.iter().flatten().any(|end| !PASSING.contains(end)) {
-            failed.push(name.as_str());
+            failed.push(name);
         } else if ends.is_empty() || ends.contains(&None) {
-            pending.push(name.as_str());
+            pending.push(name);
         }
     }
     [("failed", failed), ("pending", pending)]

@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context, bail};
 
 use super::{
-    CheckRun, Commit, GitHub, HeadMoved, Issue, MOST_LISTED_COMMITS, NewPullRequest, PullRequest,
-    PullRequestCommit, RefusedByPlan, Repo, Ruleset, Setting, SettingValue, StackedPullRequest,
-    Visibility,
+    CheckRun, Commit, CommitStatus, GitHub, HeadMoved, Issue, MOST_LISTED_COMMITS, NewPullRequest,
+    PullRequest, PullRequestCommit, RefusedByPlan, Repo, Ruleset, Setting, SettingValue,
+    StackedPullRequest, Visibility,
 };
 
 /// The default branch of every fake repo.
@@ -15,6 +15,10 @@ pub const DEFAULT_BRANCH: &str = "main";
 
 /// The login the fake opens PRs as.
 const MAINTAINER: &str = "whme";
+
+/// The id of the GitHub Actions app, which reports the check runs of
+/// workflow jobs.
+pub const GITHUB_ACTIONS: u64 = 15368;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FakeOrg {
@@ -47,6 +51,8 @@ pub struct FakeRepo {
     last_number: u64,
     /// The check runs on each commit, by its SHA.
     check_runs: BTreeMap<String, Vec<CheckRun>>,
+    /// The statuses of each commit, by its SHA, oldest first.
+    statuses: BTreeMap<String, Vec<CommitStatus>>,
 }
 
 /// A PR as Dependabot opens one, for `FakeRepo::with_dependabot_pull_request`.
@@ -238,6 +244,7 @@ impl FakeRepo {
             issues: Vec::new(),
             last_number: 0,
             check_runs: BTreeMap::new(),
+            statuses: BTreeMap::new(),
         }
     }
 
@@ -349,13 +356,39 @@ impl FakeRepo {
         self
     }
 
-    /// Adds a check run on commit `sha`, its `conclusion` `None` while it runs.
-    pub fn with_check_run(mut self, sha: &str, name: &str, conclusion: Option<&str>) -> Self {
+    /// Adds a check run of a GitHub Actions job on commit `sha`, its
+    /// `conclusion` `None` while it runs.
+    pub fn with_check_run(self, sha: &str, name: &str, conclusion: Option<&str>) -> Self {
+        self.with_app_check_run(GITHUB_ACTIONS, sha, name, conclusion)
+    }
+
+    /// Adds a check run of the app `app_id` on commit `sha`.
+    pub fn with_app_check_run(
+        mut self,
+        app_id: u64,
+        sha: &str,
+        name: &str,
+        conclusion: Option<&str>,
+    ) -> Self {
         let runs = self.check_runs.entry(sha.to_string()).or_default();
         runs.push(CheckRun {
             name: name.to_string(),
+            app_id,
             conclusion: conclusion.map(str::to_string),
         });
+        self
+    }
+
+    /// Adds a status on commit `sha`, newer than those added before.
+    pub fn with_status(mut self, sha: &str, context: &str, state: &str) -> Self {
+        let status = CommitStatus {
+            context: context.to_string(),
+            state: state.to_string(),
+        };
+        self.statuses
+            .entry(sha.to_string())
+            .or_default()
+            .push(status);
         self
     }
 
@@ -660,6 +693,11 @@ impl GitHub for FakeOrg {
     fn list_check_runs(&self, repo: &Repo, sha: &str) -> anyhow::Result<Vec<CheckRun>> {
         let runs = self.repo(repo)?.check_runs.get(sha);
         Ok(runs.cloned().unwrap_or_default())
+    }
+
+    fn list_statuses(&self, repo: &Repo, sha: &str) -> anyhow::Result<Vec<CommitStatus>> {
+        let statuses = self.repo(repo)?.statuses.get(sha).into_iter().flatten();
+        Ok(statuses.rev().cloned().collect())
     }
 
     fn squash_merge(&mut self, repo: &Repo, number: u64, sha: &str) -> anyhow::Result<()> {
