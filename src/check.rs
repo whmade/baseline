@@ -114,9 +114,9 @@ fn check_repo(
     let setting_ids = expected_settings.keys().copied().map(CheckId::setting);
     let retired = definition.retired(layers);
     let retired_ids = retired.iter().map(|item| CheckId::file(&item.path));
-    let standard = definition.ruleset(layers);
-    let ruleset_items = standard.into_iter().flat_map(ruleset::items);
-    let ruleset_ids = ruleset_items.map(|(item, _)| CheckId::ruleset(&item));
+    let mut standard = definition.ruleset(layers).cloned();
+    let mut ruleset_items = standard.as_ref().map(ruleset::items).unwrap_or_default();
+    let ruleset_ids = ruleset_items.iter().map(|(item, _)| CheckId::ruleset(item));
     let known: Vec<CheckId> = file_ids
         .chain(setting_ids)
         .chain(retired_ids)
@@ -125,6 +125,20 @@ fn check_repo(
     let mut problems = file.exception_problems(&known);
     let settings = expected_settings.iter_mut();
     problems.extend(file.apply_expected(settings.map(|(&s, value)| (CheckId::setting(s), value))));
+    let items = ruleset_items
+        .iter_mut()
+        .map(|(item, value)| (CheckId::ruleset(item), value));
+    problems.extend(file.apply_expected(items));
+    if let Some(standard) = &mut standard {
+        for (item, value) in &ruleset_items {
+            let check_id = CheckId::ruleset(item);
+            if file.expects(&check_id) && !ruleset::set_item(standard, item, value) {
+                problems.push(format!(
+                    "the exception for `{check_id}` expects a value this item can't have"
+                ));
+            }
+        }
+    }
     if !problems.is_empty() {
         return report_invalid_file(options, github, repo, &problems, out);
     }
@@ -155,7 +169,7 @@ fn check_repo(
     }
     let (mut drifts, mut warnings) = drift::detect(&expected, &expected_settings, &actual);
     drifts.extend(drift::detect_retired(&retired, &actual));
-    if let Some(standard) = standard {
+    if let Some(standard) = &standard {
         match github.read_rulesets(repo) {
             Ok(rulesets) => {
                 let ignored = |check_id: &CheckId| file.ignores(check_id);

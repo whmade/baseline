@@ -301,6 +301,13 @@ fn the_command_in_the_report_updates_the_repos_ruleset_of_that_name() {
     assert_eq!(sent, standard());
 }
 
+/// A repo whose baseline file declares the base layer and `exceptions`,
+/// the entries of its `exceptions:` key.
+fn excepting(name: &str, exceptions: &str) -> FakeRepo {
+    let file = format!("layers: [base]\nexceptions:\n{exceptions}");
+    FakeRepo::new(name).with_file(".github/baseline.yml", &file)
+}
+
 /// A repo whose baseline file declares the base layer and ignores the
 /// ruleset items `ignored` by exception.
 fn ignoring(name: &str, ignored: &[&str]) -> FakeRepo {
@@ -308,8 +315,7 @@ fn ignoring(name: &str, ignored: &[&str]) -> FakeRepo {
         .iter()
         .map(|item| format!("  - check: ruleset:{item}\n    reason: this repo differs\n"))
         .collect();
-    let file = format!("layers: [base]\nexceptions:\n{entries}");
-    FakeRepo::new(name).with_file(".github/baseline.yml", &file)
+    excepting(name, &entries)
 }
 
 #[test]
@@ -393,6 +399,128 @@ fn the_command_creates_the_ruleset_without_an_ignored_item_but_with_its_targets(
         .expect("an object")
         .remove("bypass_actors");
     assert_eq!(sent, created);
+}
+
+/// Like the exception of the spec's example baseline file: the repo
+/// requires an extra check.
+const E2E: &str = "  - check: ruleset:required_status_checks\n    \
+                   expected: [ci-summary, news / check, e2e]\n    \
+                   reason: e2e must gate merges here\n";
+
+/// The standard ruleset, but requiring the status checks `checks`.
+fn requiring(checks: &[&str]) -> Value {
+    let mut ruleset = standard();
+    let checks: Vec<Value> = checks.iter().map(|name| json!({"context": name})).collect();
+    ruleset["rules"][2]["parameters"]["required_status_checks"] = json!(checks);
+    ruleset
+}
+
+#[test]
+fn an_exception_expecting_the_repos_required_checks_reports_nothing() {
+    let ruleset = requiring(&["e2e", "ci-summary", "news / check"]);
+    let mut org = FakeOrg::new("whmade").with_repo(excepting("gated", E2E).with_ruleset(ruleset));
+    let before = org.clone();
+
+    let out = definition().check(&mut org, &[]);
+
+    assert_eq!(org, before, "{out}");
+    assert_eq!(summary_row(&out, "gated"), Some(row(0)), "{out}");
+}
+
+#[test]
+fn required_checks_drifting_from_the_expected_ones_are_reported_with_them() {
+    let mut org =
+        FakeOrg::new("whmade").with_repo(excepting("gated", E2E).with_ruleset(standard()));
+
+    let out = definition().check(&mut org, &[]);
+
+    let [issue] = org.issues("gated") else {
+        panic!("{out}")
+    };
+    assert_eq!(issue.title, "Update required_status_checks in the ruleset");
+    let entry = "\n### `ruleset:required_status_checks`\n\n\
+                 Expected `[\"ci-summary\",\"news / check\",\"e2e\"]`, \
+                 actual `[\"ci-summary\",\"news / check\"]`.\n";
+    assert!(issue.body.contains(entry), "{}", issue.body);
+    assert!(
+        out.contains("Opened #1: issue for ruleset:required_status_checks (differs)\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn the_command_sends_the_required_checks_the_repo_expects() {
+    let mut pinned = standard();
+    pinned["rules"][2]["parameters"]["required_status_checks"][0]["integration_id"] = json!(15368);
+    let definition = DefinitionDir::new().file("layers/base/ruleset.json", &pinned.to_string());
+    let mut org =
+        FakeOrg::new("whmade").with_repo(excepting("gated", E2E).with_ruleset(pinned.clone()));
+
+    definition.check(&mut org, &[]);
+
+    let [issue] = org.issues("gated") else {
+        panic!("{:#?}", org.issues("gated"))
+    };
+    let (_, sent) = gh_api_command(&issue.body);
+    let mut expected = pinned;
+    expected["rules"][2]["parameters"]["required_status_checks"] = json!([
+        {"context": "ci-summary", "integration_id": 15368},
+        {"context": "news / check"},
+        {"context": "e2e"},
+    ]);
+    assert_eq!(sent, expected);
+}
+
+#[test]
+fn an_exception_expecting_the_repos_rule_parameters_reports_nothing() {
+    let exceptions = "  - check: ruleset:pull_request\n    \
+                      expected: {required_approving_review_count: 1}\n    \
+                      reason: a second maintainer reviews\n";
+    let mut ruleset = standard();
+    ruleset["rules"][1]["parameters"]["required_approving_review_count"] = json!(1);
+    let repo = excepting("reviewed", exceptions).with_ruleset(ruleset);
+    let mut org = FakeOrg::new("whmade").with_repo(repo);
+
+    let out = definition().check(&mut org, &[]);
+
+    assert_eq!(summary_row(&out, "reviewed"), Some(row(0)), "{out}");
+}
+
+#[test]
+fn an_exception_expecting_a_disabled_ruleset_reports_nothing() {
+    let exceptions = "  - check: ruleset:enforcement\n    \
+                      expected: disabled\n    \
+                      reason: not ready to gate merges\n";
+    let mut ruleset = standard();
+    ruleset["enforcement"] = json!("disabled");
+    let mut org =
+        FakeOrg::new("whmade").with_repo(excepting("paused", exceptions).with_ruleset(ruleset));
+
+    let out = definition().check(&mut org, &[]);
+
+    assert_eq!(summary_row(&out, "paused"), Some(row(0)), "{out}");
+}
+
+#[test]
+fn an_expected_value_the_ruleset_item_cant_have_makes_the_file_invalid() {
+    for (item, expected) in [
+        ("required_status_checks", "e2e"),
+        ("deletion", "false"),
+        ("pull_request", "{}"),
+        ("bypass_actors", "[whme]"),
+    ] {
+        let exceptions =
+            format!("  - check: ruleset:{item}\n    expected: {expected}\n    reason: typo\n");
+        let mut org = FakeOrg::new("whmade").with_repo(excepting("typo", &exceptions));
+
+        let out = definition().check(&mut org, &["--dry-run"]);
+
+        let problem = format!(
+            "Invalid baseline file:\n\
+             - the exception for `ruleset:{item}` expects a value this item can't have\n\n"
+        );
+        assert!(out.contains(&problem), "{out}");
+    }
 }
 
 #[test]
