@@ -307,7 +307,9 @@ impl FilePr {
                 "the file this PR deletes",
                 format!("To keep `{path}`, drop its deletion from this PR"),
             ),
-            Drift::ChangedSetting { .. } => unreachable!("a file PR holds only file drift"),
+            Drift::ChangedSetting { .. } | Drift::ChangedRulesetItem { .. } => {
+                unreachable!("a file PR holds only file drift")
+            }
         };
         let ids_label = match check_ids.len() {
             1 => "Check id",
@@ -360,7 +362,9 @@ impl FilePr {
                 format!("Replace {path} with {new} from the baseline")
             }
             Drift::RetiredFile { path, .. } => format!("Delete {path}, retired from the baseline"),
-            Drift::ChangedSetting { .. } => unreachable!("a file PR holds only file drift"),
+            Drift::ChangedSetting { .. } | Drift::ChangedRulesetItem { .. } => {
+                unreachable!("a file PR holds only file drift")
+            }
         }
     }
 }
@@ -372,7 +376,9 @@ fn file_write(drift: &Drift) -> Option<(String, String)> {
             Some((path.clone(), expected.clone()))
         }
         Drift::RetiredFile { .. } => None,
-        Drift::ChangedSetting { .. } => unreachable!("only file drift has a file fix"),
+        Drift::ChangedSetting { .. } | Drift::ChangedRulesetItem { .. } => {
+            unreachable!("only file drift has a file fix")
+        }
     }
 }
 
@@ -381,7 +387,9 @@ fn file_deletion(drift: &Drift) -> Option<String> {
     match drift {
         Drift::RetiredFile { path, .. } => Some(path.clone()),
         Drift::MissingFile { .. } | Drift::ChangedFile { .. } => None,
-        Drift::ChangedSetting { .. } => unreachable!("only file drift has a file fix"),
+        Drift::ChangedSetting { .. } | Drift::ChangedRulesetItem { .. } => {
+            unreachable!("only file drift has a file fix")
+        }
     }
 }
 
@@ -463,7 +471,10 @@ impl SettingIssue {
             Drift::ChangedSetting {
                 setting, expected, ..
             } => format!("Set {} to {expected}", setting.name()),
-            Drift::MissingFile { .. } | Drift::ChangedFile { .. } | Drift::RetiredFile { .. } => {
+            Drift::MissingFile { .. }
+            | Drift::ChangedFile { .. }
+            | Drift::RetiredFile { .. }
+            | Drift::ChangedRulesetItem { .. } => {
                 unreachable!("a setting issue holds only setting drift")
             }
         }

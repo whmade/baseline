@@ -6,7 +6,9 @@
 //! and placed at its path without the suffix; any other file is used as is.
 //! `layers/<layer>/settings.yml` maps setting names to the values a repo
 //! with that layer must have. `layers/<layer>/retired.yml` lists the files
-//! a repo with that layer must not have.
+//! a repo with that layer must not have. `layers/<layer>/ruleset.json` is
+//! the ruleset a repo with that layer must have, as GitHub's REST API takes
+//! it.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -27,12 +29,16 @@ const SETTINGS_FILE: &str = "settings.yml";
 
 const RETIRED_LIST: &str = "retired.yml";
 
+const RULESET_FILE: &str = "ruleset.json";
+
 pub struct Definition {
     layers: BTreeMap<String, Vec<DefinedFile>>,
     /// Each layer's `settings.yml`, by layer.
     settings: BTreeMap<String, BTreeMap<Setting, SettingValue>>,
     /// Each layer's `retired.yml`, by layer.
     retired: BTreeMap<String, Vec<RetiredFile>>,
+    /// Each layer's `ruleset.json`, by layer.
+    rulesets: BTreeMap<String, serde_json::Value>,
     templates: Environment<'static>,
 }
 
@@ -93,6 +99,7 @@ impl Definition {
             layers: BTreeMap::new(),
             settings: BTreeMap::new(),
             retired: BTreeMap::new(),
+            rulesets: BTreeMap::new(),
             templates: template_environment()?,
         };
         for entry in read_dir(&root.join("layers"))? {
@@ -179,6 +186,15 @@ impl Definition {
         retired.into_values().cloned().collect()
     }
 
+    /// The ruleset a repo with `layers` must have, if any: the last layer's
+    /// that has one.
+    pub fn ruleset(&self, layers: &[String]) -> Option<&serde_json::Value> {
+        layers
+            .iter()
+            .rev()
+            .find_map(|layer| self.rulesets.get(layer))
+    }
+
     fn load_layer(&mut self, layer: &str, dir: &Path) -> anyhow::Result<Vec<DefinedFile>> {
         let mut files = Vec::new();
         for entry in read_dir(dir)? {
@@ -201,6 +217,14 @@ impl Definition {
                     let retired = serde_norway::from_str(&text)
                         .with_context(|| format!("parsing {}", path.display()))?;
                     self.retired.insert(layer.to_string(), retired);
+                    continue;
+                }
+                RULESET_FILE => {
+                    let text = fs::read_to_string(&path)
+                        .with_context(|| format!("reading {}", path.display()))?;
+                    let ruleset = serde_json::from_str(&text)
+                        .with_context(|| format!("parsing {}", path.display()))?;
+                    self.rulesets.insert(layer.to_string(), ruleset);
                     continue;
                 }
                 _ => bail!("unexpected {} in the baseline definition", path.display()),

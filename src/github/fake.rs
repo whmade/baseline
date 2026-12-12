@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context, bail};
 
 use super::{
-    Commit, GitHub, Issue, NewPullRequest, PullRequest, RefusedByPlan, Repo, Setting, SettingValue,
-    Visibility,
+    Commit, GitHub, Issue, NewPullRequest, PullRequest, RefusedByPlan, Repo, Ruleset, Setting,
+    SettingValue, Visibility,
 };
 
 /// The default branch of every fake repo.
@@ -30,6 +30,7 @@ pub struct FakeRepo {
     settings: BTreeMap<Setting, SettingValue>,
     /// Settings whose read fails with `RefusedByPlan`.
     refused: BTreeSet<Setting>,
+    rulesets: Vec<Ruleset>,
     /// Every other branch: its name to its files.
     branches: BTreeMap<String, BTreeMap<String, String>>,
     pull_requests: Vec<FakePullRequest>,
@@ -176,6 +177,7 @@ impl FakeRepo {
             files: BTreeMap::new(),
             settings: new_repo_settings(),
             refused: BTreeSet::new(),
+            rulesets: Vec::new(),
             branches: BTreeMap::new(),
             pull_requests: Vec::new(),
             issues: Vec::new(),
@@ -339,6 +341,10 @@ impl GitHub for FakeOrg {
             }
         }
         Ok(repo.settings.get(&setting).cloned())
+    }
+
+    fn read_rulesets(&self, repo: &Repo) -> anyhow::Result<Vec<Ruleset>> {
+        Ok(self.repo(repo)?.rulesets.clone())
     }
 
     fn list_open_pull_requests(&self, repo: &Repo) -> anyhow::Result<Vec<PullRequest>> {
