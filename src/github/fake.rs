@@ -2,9 +2,12 @@
 
 use std::collections::BTreeMap;
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 
-use super::{GitHub, Repo, Visibility};
+use super::{Commit, GitHub, NewPullRequest, PullRequest, Repo, Visibility};
+
+/// The default branch of every fake repo.
+pub const DEFAULT_BRANCH: &str = "main";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FakeOrg {
@@ -19,6 +22,15 @@ pub struct FakeRepo {
     archived: bool,
     /// Files on the default branch, by path.
     files: BTreeMap<String, String>,
+    /// Every other branch: its name to its files.
+    branches: BTreeMap<String, BTreeMap<String, String>>,
+    pull_requests: Vec<FakePullRequest>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FakePullRequest {
+    pull_request: PullRequest,
+    open: bool,
 }
 
 impl FakeOrg {
@@ -34,9 +46,46 @@ impl FakeOrg {
         self
     }
 
+    /// Every PR of `repo`, open or not, oldest first.
+    pub fn pull_requests(&self, repo: &str) -> Vec<&PullRequest> {
+        self.named(repo)
+            .pull_requests
+            .iter()
+            .map(|pr| &pr.pull_request)
+            .collect()
+    }
+
+    /// The files PR `number` of `repo` adds or changes: path to content on
+    /// its head branch.
+    pub fn pull_request_files(&self, repo: &str, number: u64) -> BTreeMap<String, String> {
+        let fake = self.named(repo);
+        let pr = fake
+            .pull_requests
+            .iter()
+            .find(|pr| pr.pull_request.number == number)
+            .unwrap_or_else(|| panic!("{repo} has no PR #{number}"));
+        let head = &fake.branches[&pr.pull_request.head];
+        head.iter()
+            .filter(|(path, content)| fake.files.get(*path) != Some(*content))
+            .map(|(path, content)| (path.clone(), content.clone()))
+            .collect()
+    }
+
+    fn named(&self, repo: &str) -> &FakeRepo {
+        self.repos
+            .get(repo)
+            .unwrap_or_else(|| panic!("no repo {repo} in the fake org"))
+    }
+
     fn repo(&self, repo: &Repo) -> anyhow::Result<&FakeRepo> {
         self.repos
             .get(&repo.name)
+            .with_context(|| format!("no repo {} in the fake org", repo.name))
+    }
+
+    fn repo_mut(&mut self, repo: &Repo) -> anyhow::Result<&mut FakeRepo> {
+        self.repos
+            .get_mut(&repo.name)
             .with_context(|| format!("no repo {} in the fake org", repo.name))
     }
 }
@@ -49,6 +98,8 @@ impl FakeRepo {
             visibility: Visibility::Public,
             archived: false,
             files: BTreeMap::new(),
+            branches: BTreeMap::new(),
+            pull_requests: Vec::new(),
         }
     }
 
@@ -65,6 +116,14 @@ impl FakeRepo {
     pub fn archived(mut self) -> Self {
         self.archived = true;
         self
+    }
+
+    fn branch(&self, name: &str) -> Option<&BTreeMap<String, String>> {
+        if name == DEFAULT_BRANCH {
+            Some(&self.files)
+        } else {
+            self.branches.get(name)
+        }
     }
 }
 
@@ -84,5 +143,45 @@ impl GitHub for FakeOrg {
 
     fn read_file(&self, repo: &Repo, path: &str) -> anyhow::Result<Option<String>> {
         Ok(self.repo(repo)?.files.get(path).cloned())
+    }
+
+    fn list_open_pull_requests(&self, repo: &Repo) -> anyhow::Result<Vec<PullRequest>> {
+        Ok(self
+            .repo(repo)?
+            .pull_requests
+            .iter()
+            .filter(|pr| pr.open)
+            .map(|pr| pr.pull_request.clone())
+            .collect())
+    }
+
+    fn create_branch(&mut self, repo: &Repo, name: &str, commit: &Commit) -> anyhow::Result<()> {
+        let fake = self.repo_mut(repo)?;
+        if fake.branch(name).is_some() {
+            bail!("branch {name} already exists in {}", repo.name);
+        }
+        let mut files = fake.files.clone();
+        files.extend(commit.files.clone());
+        fake.branches.insert(name.to_string(), files);
+        Ok(())
+    }
+
+    fn open_pull_request(&mut self, repo: &Repo, pr: &NewPullRequest) -> anyhow::Result<u64> {
+        let fake = self.repo_mut(repo)?;
+        if !fake.branches.contains_key(&pr.head) {
+            bail!("{} has no branch {}", repo.name, pr.head);
+        }
+        let number = fake.pull_requests.len() as u64 + 1;
+        fake.pull_requests.push(FakePullRequest {
+            pull_request: PullRequest {
+                number,
+                head: pr.head.clone(),
+                base: DEFAULT_BRANCH.to_string(),
+                title: pr.title.clone(),
+                body: pr.body.clone(),
+            },
+            open: true,
+        });
+        Ok(number)
     }
 }
