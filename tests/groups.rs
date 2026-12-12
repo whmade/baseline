@@ -4,8 +4,10 @@
 )]
 mod common;
 
+use std::path::Path;
+
 use baseline::github::fake::{FakeOrg, FakeRepo};
-use common::{DefinitionDir, SummaryRow, summary_row};
+use common::{DefinitionDir, SummaryRow, run_check, summary_row};
 
 const CONFIG: &str = "changelogging.toml";
 const CHECK: &str = ".github/workflows/news-fragment-check.yml";
@@ -336,4 +338,47 @@ fn a_closed_pr_of_a_stack_is_reported_again_alone_and_the_others_stay_reported()
         ..row(3, 1)
     };
     assert_eq!(summary_row(&out, "drifted"), Some(row), "{out}");
+}
+
+#[test]
+fn the_base_layer_stacks_the_news_fragment_config_then_comment_then_check() {
+    let mut org = FakeOrg::new("whmade")
+        .with_release("baseline", "v1.0.0")
+        .with_repo(adopted("drifted"));
+
+    let definition = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (result, out) = run_check(definition, &mut org, &["--dry-run"]);
+
+    result.expect("check succeeds");
+    assert!(
+        out.contains(&format!(
+            "Would open stack of 3 PRs:\n\
+             - file:{CONFIG} (missing)\n\
+             - file:{COMMENT} (missing)\n\
+             - file:{CHECK} (missing)\n\n"
+        )),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_new_repo_gets_the_files_of_a_group_in_its_bundle_pr_like_any_other_file() {
+    let mut org = FakeOrg::new("whmade")
+        .with_release("baseline", "v1.0.0")
+        .with_repo(FakeRepo::new("fresh"));
+
+    let definition = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (result, out) = run_check(definition, &mut org, &[]);
+
+    result.expect("check succeeds");
+    let [bundle] = org.pull_requests("fresh")[..] else {
+        panic!("{out}")
+    };
+    assert_eq!(bundle.title, "Adopt the baseline");
+    let files_of_bundle = org.pull_request_files("fresh", bundle.number);
+    for path in [CONFIG, CHECK, COMMENT, "LICENSE"] {
+        assert!(files_of_bundle.contains_key(path), "{path}\n{out}");
+    }
+    assert!(org.stacks("fresh").is_empty(), "{out}");
+    assert!(!out.contains("stack"), "{out}");
 }

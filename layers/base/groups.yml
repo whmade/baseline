@@ -1,0 +1,8 @@
+# The files that only work together, each after the files it depends on.
+# An adopted repo gets the PRs of a group's drifted files as one stack.
+#
+# The check comes last: no earlier PR fails it, and the comment explains it.
+- files:
+    - changelogging.toml
+    - .github/workflows/post-pr-comment.yml
+    - .github/workflows/news-fragment-check.yml
