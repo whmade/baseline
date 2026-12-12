@@ -2,12 +2,13 @@
 
 use std::io::Write;
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 
 use crate::definition::Definition;
 use crate::drift::{self, RepoState};
 use crate::github::{GitHub, Repo};
 use crate::repo_file::{self, RepoStatus};
+use crate::reporter;
 
 #[derive(Debug, clap::Args)]
 pub struct Options {
@@ -22,13 +23,14 @@ pub struct Options {
 
 pub fn run(
     definition: &Definition,
+    options: &Options,
     github: &mut impl GitHub,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     let repos = github.list_repos()?;
     let selected = repos.iter().filter(|repo| !repo.archived);
     for repo in selected {
-        check_repo(definition, github, repo, out)
+        check_repo(definition, options, github, repo, out)
             .with_context(|| format!("checking {}/{}", repo.owner, repo.name))?;
     }
     Ok(())
@@ -36,6 +38,7 @@ pub fn run(
 
 fn check_repo(
     definition: &Definition,
+    options: &Options,
     github: &mut impl GitHub,
     repo: &Repo,
     out: &mut impl Write,
@@ -58,8 +61,11 @@ fn check_repo(
 
     writeln!(out, "## {}/{}\n", repo.owner, repo.name)?;
     writeln!(out, "{status}, layers: {}\n", layers.join(", "))?;
-    for drift in drifts {
-        writeln!(out, "- {drift}")?;
+    for action in reporter::plan(status, drifts) {
+        if !options.dry_run {
+            bail!("only --dry-run is supported until the check can open reports");
+        }
+        writeln!(out, "Would {action}\n")?;
     }
     Ok(())
 }
