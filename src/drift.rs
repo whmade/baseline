@@ -14,6 +14,35 @@ pub struct RepoState {
     pub files: BTreeMap<String, String>,
     /// What GitHub returned for each setting the check read.
     pub settings: BTreeMap<Setting, Option<SettingValue>>,
+    pub private: bool,
+}
+
+/// An item the check can't compare on this repo, so it reports nothing
+/// for it.
+pub struct Warning {
+    pub check_id: CheckId,
+}
+
+impl fmt::Display for Warning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "Warning: {} not checked: GitHub Free doesn't offer it on private repos",
+            self.check_id
+        )
+    }
+}
+
+/// Whether GitHub Free hides the setting on private repos, whatever the
+/// repo has.
+fn hidden_by_free_plan(setting: Setting) -> bool {
+    matches!(
+        setting,
+        Setting::AllowAutoMerge
+            | Setting::PrivateVulnerabilityReporting
+            | Setting::SecretScanning
+            | Setting::SecretScanningPushProtection
+    )
 }
 
 /// A difference between a repo and the baseline.
@@ -66,7 +95,7 @@ pub fn detect(
     expected: &[ExpectedFile],
     expected_settings: &BTreeMap<Setting, SettingValue>,
     actual: &RepoState,
-) -> Vec<Drift> {
+) -> (Vec<Drift>, Vec<Warning>) {
     let mut drifts: Vec<Drift> = expected
         .iter()
         .filter_map(|file| {
@@ -83,9 +112,16 @@ pub fn detect(
             }
         })
         .collect();
+    let mut warnings = Vec::new();
     for (&setting, expected) in expected_settings {
         let value = actual.settings.get(&setting).cloned().flatten();
-        if value.as_ref() != Some(expected) {
+        if value.as_ref() == Some(expected) {
+            continue;
+        }
+        if actual.private && hidden_by_free_plan(setting) {
+            let check_id = CheckId::setting(setting);
+            warnings.push(Warning { check_id });
+        } else {
             drifts.push(Drift::ChangedSetting {
                 setting,
                 expected: expected.clone(),
@@ -93,7 +129,7 @@ pub fn detect(
             });
         }
     }
-    drifts
+    (drifts, warnings)
 }
 
 /// Treats CRLF and LF line endings as equal.

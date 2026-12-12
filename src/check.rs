@@ -7,7 +7,7 @@ use anyhow::{Context, bail};
 
 use crate::definition::Definition;
 use crate::drift::{self, Drift, RepoState};
-use crate::github::{GitHub, Repo, Setting, SettingValue};
+use crate::github::{GitHub, Repo, Setting, SettingValue, Visibility};
 use crate::marker::{Kind, OpenReports};
 use crate::repo_file::RepoStatus;
 use crate::reporter::Action;
@@ -77,7 +77,8 @@ fn check_repo(
         let value = github.read_setting(repo, setting)?;
         actual.settings.insert(setting, value);
     }
-    let drifts = drift::detect(&expected, &expected_settings, &actual);
+    actual.private = repo.visibility == Visibility::Private;
+    let (drifts, warnings) = drift::detect(&expected, &expected_settings, &actual);
     let open_prs = github.list_open_pull_requests(repo)?;
     let open_issues = github.list_open_issues(repo)?;
     let prs = open_prs
@@ -90,10 +91,14 @@ fn check_repo(
 
     writeln!(out, "## {}/{}\n", repo.owner, repo.name)?;
     writeln!(out, "{status}, layers: {}\n", layers.join(", "))?;
+    for warning in &warnings {
+        writeln!(out, "{warning}\n")?;
+    }
     let mut summary = RepoSummary {
         repo: repo.name.clone(),
         layers,
         drift_found: drifts.len(),
+        warnings: warnings.len(),
         ..RepoSummary::default()
     };
     let plan = reporter::plan(status, drifts, &open);

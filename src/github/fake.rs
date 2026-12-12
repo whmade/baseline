@@ -247,7 +247,20 @@ impl GitHub for FakeOrg {
     }
 
     fn read_setting(&self, repo: &Repo, setting: Setting) -> anyhow::Result<Option<SettingValue>> {
-        Ok(self.repo(repo)?.settings.get(&setting).cloned())
+        let repo = self.repo(repo)?;
+        // GitHub Free on a private repo (probes of git-foo and gerrit-pr):
+        // auto merge reads as off, `security_and_analysis` as null, and
+        // private vulnerability reporting answers 404.
+        if repo.visibility == Visibility::Private {
+            match setting {
+                Setting::AllowAutoMerge => return Ok(Some(false.into())),
+                Setting::PrivateVulnerabilityReporting
+                | Setting::SecretScanning
+                | Setting::SecretScanningPushProtection => return Ok(None),
+                _ => {}
+            }
+        }
+        Ok(repo.settings.get(&setting).cloned())
     }
 
     fn list_open_pull_requests(&self, repo: &Repo) -> anyhow::Result<Vec<PullRequest>> {
