@@ -41,6 +41,29 @@ pub struct PullRequest {
     pub labels: Vec<String>,
     /// The commit its head branch points at (`.head.sha`).
     pub head_sha: String,
+    /// Whether its head branch lives in another repo than its base:
+    /// `.head.repo.full_name` differs from `.base.repo.full_name`, or
+    /// `.head.repo` is null (a deleted fork).
+    pub from_fork: bool,
+}
+
+/// The most commits `GET pulls/{number}/commits` lists of a PR.
+pub const MOST_LISTED_COMMITS: usize = 250;
+
+/// A commit of a PR, as `GET pulls/{number}/commits` lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequestCommit {
+    pub sha: String,
+    /// The login of the account GitHub matched the git author to
+    /// (`.author.login`), `None` if it matched none.
+    pub author: Option<String>,
+    /// The login of the account GitHub matched the git committer to
+    /// (`.committer.login`): `web-flow` for commits GitHub makes and signs,
+    /// such as Dependabot's.
+    pub committer: Option<String>,
+    /// Whether GitHub verified its signature, against the committer
+    /// (`.commit.verification.verified`).
+    pub verified: bool,
 }
 
 /// A check run on a commit.
@@ -167,6 +190,14 @@ pub trait GitHub {
 
     /// The open issues of `repo`, without PRs.
     fn list_open_issues(&self, repo: &Repo) -> anyhow::Result<Vec<Issue>>;
+
+    /// The commits of PR `number` of `repo`, oldest first: `GET
+    /// pulls/{number}/commits`, which lists at most [`MOST_LISTED_COMMITS`].
+    fn list_pull_request_commits(
+        &self,
+        repo: &Repo,
+        number: u64,
+    ) -> anyhow::Result<Vec<PullRequestCommit>>;
 
     /// The check runs on commit `sha` of `repo`: `GET
     /// commits/{sha}/check-runs`, whose default `filter=latest` leaves out

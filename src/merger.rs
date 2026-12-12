@@ -7,12 +7,15 @@ use anyhow::Context;
 
 use crate::check_id::CheckId;
 use crate::definition::Definition;
-use crate::github::{CheckRun, GitHub, PullRequest, Repo};
+use crate::github::{CheckRun, GitHub, MOST_LISTED_COMMITS, PullRequest, PullRequestCommit, Repo};
 use crate::repo_file::{self, RepoBaselineFile};
 use crate::ruleset::{self, REQUIRED_STATUS_CHECKS};
 
 /// The login Dependabot opens its PRs as.
 const DEPENDABOT: &str = "dependabot[bot]";
+
+/// The login GitHub commits and signs as, for Dependabot too.
+const WEB_FLOW: &str = "web-flow";
 
 /// The label Dependabot gives its PRs.
 const DEPENDENCIES: &str = "dependencies";
@@ -125,6 +128,13 @@ fn objection(
     if let Some(reason) = not_a_candidate(repo, pr) {
         return Ok(Some(reason));
     }
+    if pr.from_fork {
+        return Ok(Some("its head branch is in a fork".to_string()));
+    }
+    let commits = github.list_pull_request_commits(repo, pr.number)?;
+    if let Some(reason) = tampered(pr, &commits) {
+        return Ok(Some(reason));
+    }
     let required = match required {
         None => return Ok(Some("the required checks are unknown".to_string())),
         Some([]) => return Ok(Some("no checks are required".to_string())),
@@ -148,6 +158,44 @@ fn not_a_candidate(repo: &Repo, pr: &PullRequest) -> Option<String> {
     }
     if pr.draft {
         return Some("a draft".to_string());
+    }
+    None
+}
+
+/// Why `commits`, those GitHub lists of `pr`, may not be all of its commits
+/// up to its head, each Dependabot's; `None` if they are (story 71). GitHub
+/// signs a person's web edits too, so the committer must be GitHub.
+fn tampered(pr: &PullRequest, commits: &[PullRequestCommit]) -> Option<String> {
+    let login = |user: &Option<String>| user.as_deref().unwrap_or("an unknown account").to_string();
+    for commit in commits {
+        let sha = &commit.sha;
+        if commit.author.as_deref() != Some(DEPENDABOT) {
+            let author = login(&commit.author);
+            return Some(format!(
+                "commit {sha} is authored by {author}, not Dependabot"
+            ));
+        }
+        if commit.committer.as_deref() != Some(WEB_FLOW) {
+            let committer = login(&commit.committer);
+            return Some(format!(
+                "commit {sha} is committed by {committer}, not GitHub"
+            ));
+        }
+        if !commit.verified {
+            return Some(format!("commit {sha} has no verified signature"));
+        }
+    }
+    // GitHub doesn't document which commits it lists of a longer PR.
+    if commits.len() >= MOST_LISTED_COMMITS {
+        return Some(format!(
+            "GitHub lists at most {MOST_LISTED_COMMITS} of its commits"
+        ));
+    }
+    let head = &pr.head_sha;
+    if commits.last().is_none_or(|last| last.sha != *head) {
+        return Some(format!(
+            "the commits GitHub listed don't end at its head {head}"
+        ));
     }
     None
 }

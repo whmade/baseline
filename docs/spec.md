@@ -245,7 +245,7 @@ exceptions:
 - Candidates: PRs authored by Dependabot, based on the repo's default branch, labeled `dependencies`, not drafts.
 - Tamper guard, replacing today's `github.actor` check (which needs a triggering event the central merger doesn't have). A candidate qualifies only if:
   - its head branch lives in the same repo, not a fork;
-  - every commit on it is authored by Dependabot and carries a signature GitHub marks as verified (an email can be forged locally; a verified signature for Dependabot's identity can't);
+  - every commit on it is authored by Dependabot, committed by GitHub (`web-flow`) and carries a signature GitHub marks as verified (an email can be forged locally, and GitHub also signs a person's web edits);
   - the merge is requested for the exact head commit the merger checked, so a push between check and merge makes GitHub reject the merge.
 - Merges a candidate with squash once every required check has passed. The required checks are the ruleset's, adjusted by the repo's `expected` exception if it has one.
 - On public repos GitHub enforces the ruleset on the App like on anyone else; the App has no bypass. On private repos, where Free enforces no ruleset, the merger verifies the required checks itself.

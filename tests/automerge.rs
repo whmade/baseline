@@ -4,7 +4,8 @@
 )]
 mod common;
 
-use baseline::github::fake::{DependabotPr, FakeOrg, FakeRepo};
+use baseline::github::PullRequestCommit;
+use baseline::github::fake::{DependabotPr, FakeOrg, FakeRepo, dependabot_commit};
 use common::DefinitionDir;
 use serde_json::{Value, json};
 
@@ -34,6 +35,17 @@ fn definition() -> DefinitionDir {
 fn green(repo: FakeRepo, sha: &str) -> FakeRepo {
     repo.with_check_run(sha, "ci-summary", Some("success"))
         .with_check_run(sha, "news / check", Some("success"))
+}
+
+/// Commit `sha`, authored by `author`, a GitHub login or `None` if GitHub
+/// matched no account, and committed by `committer`.
+fn commit(sha: &str, author: Option<&str>, committer: &str, verified: bool) -> PullRequestCommit {
+    PullRequestCommit {
+        sha: sha.to_string(),
+        author: author.map(str::to_string),
+        committer: Some(committer.to_string()),
+        verified,
+    }
 }
 
 /// A baseline file with layer `base` and the exception `exception`.
@@ -216,4 +228,48 @@ fn a_pr_that_isnt_dependabots_own_update_is_skipped_with_the_reason() {
     ] {
         assert!(out.contains(expected), "{expected}\n{out}");
     }
+}
+
+#[test]
+fn a_pr_from_a_fork_or_with_a_commit_not_made_by_dependabot_is_skipped() {
+    let pr = |title: &str| DependabotPr::new(title, "c1");
+    let web_edit = commit("c2", Some("whme"), "web-flow", true);
+    let unsigned = commit("c3", Some("dependabot[bot]"), "web-flow", false);
+    let rebased = commit("c4", Some("dependabot[bot]"), "whme", true);
+    let unknown = commit("c5", None, "web-flow", true);
+    let repo = FakeRepo::new("app")
+        .with_dependabot_pull_request(pr("Bump serde").from_fork())
+        .with_dependabot_pull_request(pr("Bump clap").with_commit(web_edit))
+        .with_dependabot_pull_request(pr("Bump anyhow").with_commit(unsigned))
+        .with_dependabot_pull_request(pr("Bump tempfile").with_commit(rebased))
+        .with_dependabot_pull_request(pr("Bump toml").with_commit(unknown));
+    let repo = ["c1", "c2", "c3", "c4", "c5"].into_iter().fold(repo, green);
+    let mut org = FakeOrg::new("whmade").with_repo(repo);
+
+    let out = definition().automerge(&mut org, &[]);
+
+    assert!(!out.contains("Would merge"), "{out}");
+    for expected in [
+        "- Skipped #1 \"Bump serde\": its head branch is in a fork\n",
+        "- Skipped #2 \"Bump clap\": commit c2 is authored by whme, not Dependabot\n",
+        "- Skipped #3 \"Bump anyhow\": commit c3 has no verified signature\n",
+        "- Skipped #4 \"Bump tempfile\": commit c4 is committed by whme, not GitHub\n",
+        "- Skipped #5 \"Bump toml\": commit c5 is authored by an unknown account, not Dependabot\n",
+    ] {
+        assert!(out.contains(expected), "{expected}\n{out}");
+    }
+}
+
+#[test]
+fn a_pr_with_more_commits_than_github_lists_is_skipped() {
+    let pr = (2..=251).fold(DependabotPr::new("Bump serde", "c1"), |pr, n| {
+        pr.with_commit(dependabot_commit(&format!("c{n}")))
+    });
+    let repo = FakeRepo::new("app").with_dependabot_pull_request(pr);
+    let mut org = FakeOrg::new("whmade").with_repo(green(repo, "c251"));
+
+    let out = definition().automerge(&mut org, &[]);
+
+    let expected = "- Skipped #1 \"Bump serde\": GitHub lists at most 250 of its commits\n";
+    assert!(out.contains(expected), "{out}");
 }
