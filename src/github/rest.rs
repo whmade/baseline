@@ -10,7 +10,7 @@ use ureq::http::{self, Method};
 
 use super::{
     CheckRun, Commit, CommitStatus, GitHub, Issue, NewPullRequest, PullRequest, PullRequestCommit,
-    Repo, Ruleset, Setting, SettingValue, StackedPullRequest, Visibility,
+    RefusedByPlan, Repo, Ruleset, Setting, SettingValue, StackedPullRequest, Visibility,
 };
 
 #[cfg(test)]
@@ -20,6 +20,9 @@ const API: &str = "https://api.github.com";
 const JSON: &str = "application/vnd.github+json";
 /// Asks the contents API for a file's bytes instead of JSON around them.
 const RAW: &str = "application/vnd.github.raw+json";
+/// The start of GitHub Free's 403 for a feature it lacks on a private repo
+/// (probe of git-foo); it says "Pro" for an org too.
+const PLAN_REFUSAL: &str = "Upgrade to GitHub Pro or make this repository public";
 
 /// The org `owner` on github.com.
 pub struct RestOrg {
@@ -75,8 +78,15 @@ impl RestOrg {
             .with_context(|| format!("{method} {path}"))
     }
 
+    /// `GET path` as JSON.
+    fn get<T: DeserializeOwned>(&self, path: &str) -> anyhow::Result<T> {
+        self.request(Method::GET, path, JSON, None, |response| {
+            json(&success(response)?)
+        })
+    }
+
     /// `GET path` as JSON; `None` if GitHub answers 404.
-    fn get_json<T: DeserializeOwned>(&self, path: &str) -> anyhow::Result<Option<T>> {
+    fn get_optional<T: DeserializeOwned>(&self, path: &str) -> anyhow::Result<Option<T>> {
         self.request(Method::GET, path, JSON, None, |response| {
             match response.status {
                 404 => Ok(None),
@@ -102,16 +112,17 @@ impl RestOrg {
     }
 }
 
-/// `response` if GitHub answered with success, else the error.
+/// `response` if GitHub answered with success, else the error:
+/// [`RefusedByPlan`] if the org's plan is why.
 fn success(response: Response) -> anyhow::Result<Response> {
     if (200..300).contains(&response.status) {
         return Ok(response);
     }
-    bail!(
-        "GitHub answered {}: {}",
-        response.status,
-        message(&response)
-    )
+    let message = message(&response);
+    if response.status == 403 && message.starts_with(PLAN_REFUSAL) {
+        return Err(RefusedByPlan.into());
+    }
+    bail!("GitHub answered {}: {message}", response.status)
 }
 
 /// The `message` of GitHub's answer, else its whole body.
@@ -128,6 +139,12 @@ fn json<T: DeserializeOwned>(response: &Response) -> anyhow::Result<T> {
 #[derive(Deserialize)]
 struct ReleaseJson {
     tag_name: String,
+}
+
+/// A ruleset as GitHub lists it, without its rules.
+#[derive(Deserialize)]
+struct RulesetSummary {
+    id: u64,
 }
 
 #[derive(Deserialize)]
@@ -168,7 +185,7 @@ impl GitHub for RestOrg {
 
     fn latest_release(&self, repo: &str) -> anyhow::Result<Option<String>> {
         let path = format!("{}/releases/latest", self.repo_path(repo));
-        let release: Option<ReleaseJson> = self.get_json(&path)?;
+        let release: Option<ReleaseJson> = self.get_optional(&path)?;
         Ok(release.map(|release| release.tag_name))
     }
 
@@ -176,8 +193,17 @@ impl GitHub for RestOrg {
         bail!("the REST port can't read settings yet")
     }
 
-    fn read_rulesets(&self, _: &Repo) -> anyhow::Result<Vec<Ruleset>> {
-        bail!("the REST port can't read rulesets yet")
+    fn read_rulesets(&self, repo: &Repo) -> anyhow::Result<Vec<Ruleset>> {
+        let path = format!("{}/rulesets", self.repo_path(&repo.name));
+        let summaries: Vec<RulesetSummary> = self.get_list(&format!("{path}?per_page=100"))?;
+        let rulesets = summaries.into_iter().map(|summary| {
+            let body = self.get(&format!("{path}/{}", summary.id))?;
+            Ok(Ruleset {
+                id: summary.id,
+                body,
+            })
+        });
+        rulesets.collect()
     }
 
     fn list_open_pull_requests(&self, _: &Repo) -> anyhow::Result<Vec<PullRequest>> {
