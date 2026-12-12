@@ -93,6 +93,9 @@ pub trait GitHub {
     /// Every open PR of `repo`.
     fn list_open_pull_requests(&self, repo: &Repo) -> anyhow::Result<Vec<PullRequest>>;
 
+    /// The open issues of `repo`, without PRs.
+    fn list_open_issues(&self, repo: &Repo) -> anyhow::Result<Vec<Issue>>;
+
     /// Whether `repo` has a branch called `name`.
     fn branch_exists(&self, repo: &Repo, name: &str) -> anyhow::Result<bool>;
 

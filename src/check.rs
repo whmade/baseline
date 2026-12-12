@@ -5,9 +5,9 @@ use std::io::Write;
 use anyhow::{Context, bail};
 
 use crate::definition::Definition;
-use crate::drift::{self, RepoState};
+use crate::drift::{self, Drift, RepoState};
 use crate::github::{GitHub, Repo};
-use crate::marker::OpenReports;
+use crate::marker::{Kind, OpenReports};
 use crate::repo_file::RepoStatus;
 use crate::reporter::Action;
 use crate::summary::{RepoSummary, RunSummary};
@@ -78,7 +78,14 @@ fn check_repo(
     }
     let drifts = drift::detect(&expected, &expected_settings, &actual);
     let open_prs = github.list_open_pull_requests(repo)?;
-    let open = OpenReports::new(open_prs.iter().map(|pr| (pr.number, pr.body.as_str())));
+    let open_issues = github.list_open_issues(repo)?;
+    let prs = open_prs
+        .iter()
+        .map(|pr| (Kind::PullRequest, pr.number, pr.body.as_str()));
+    let issues = open_issues
+        .iter()
+        .map(|issue| (Kind::Issue, issue.number, issue.body.as_str()));
+    let open = OpenReports::new(prs.chain(issues));
 
     writeln!(out, "## {}/{}\n", repo.owner, repo.name)?;
     writeln!(out, "{status}, layers: {}\n", layers.join(", "))?;
@@ -97,8 +104,14 @@ fn check_repo(
         writeln!(out)?;
         summary.already_reported += drifts.len();
     }
-    if let Some((number, drifts)) = &plan.waiting {
-        writeln!(out, "Waits for #{number} to be merged or closed:")?;
+    for (number, drifts) in &plan.waiting {
+        // Only the bundle issue holds back settings, and an issue can't be merged.
+        let until = if drifts.iter().all(Drift::is_setting) {
+            "closed"
+        } else {
+            "merged or closed"
+        };
+        writeln!(out, "Waits for #{number} to be {until}:")?;
         for drift in drifts {
             writeln!(out, "- {drift}")?;
         }

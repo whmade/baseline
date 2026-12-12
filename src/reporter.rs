@@ -6,7 +6,7 @@ use std::fmt;
 use crate::check_id::CheckId;
 use crate::drift::Drift;
 use crate::github::{Commit, NewPullRequest, Repo};
-use crate::marker::{Marker, OpenReports, Scope};
+use crate::marker::{Kind, Marker, OpenReports, Scope};
 use crate::repo_file::{self, RepoStatus};
 
 const BUNDLE_PR_TITLE: &str = "Adopt the baseline";
@@ -39,11 +39,11 @@ pub struct BundleIssue {
 pub struct Plan {
     /// Drift an open report already covers, by that report's number.
     pub already_reported: BTreeMap<u64, Vec<Drift>>,
-    /// Drift of a new repo that its open bundle (by number) lacks. A new
-    /// repo has one bundle at a time, so this waits until that one is
-    /// merged (then it is reported per item) or closed (then it goes into
-    /// the next bundle).
-    pub waiting: Option<(u64, Vec<Drift>)>,
+    /// Drift of a new repo that its open bundle PR or bundle issue (by
+    /// number) lacks. It waits until the bundle PR is merged (then it is
+    /// reported per item) or its own bundle is closed (then it goes into the
+    /// next bundle).
+    pub waiting: BTreeMap<u64, Vec<Drift>>,
     pub actions: Vec<Action>,
 }
 
@@ -59,12 +59,12 @@ pub fn plan(status: RepoStatus, drifts: Vec<Drift>, open: &OpenReports) -> Plan 
             None => unreported.push(drift),
         }
     }
-    let mut waiting = None;
+    let mut waiting = BTreeMap::new();
     let mut actions = match status {
         RepoStatus::New if unreported.is_empty() => Vec::new(),
-        RepoStatus::New => match open.bundle() {
+        RepoStatus::New => match open.bundle(Kind::PullRequest) {
             Some(number) => {
-                waiting = Some((number, unreported));
+                waiting.insert(number, unreported);
                 Vec::new()
             }
             None => vec![Action::OpenBundlePr(BundlePr { drifts: unreported })],
@@ -74,10 +74,15 @@ pub fn plan(status: RepoStatus, drifts: Vec<Drift>, open: &OpenReports) -> Plan 
             .map(|drift| Action::OpenPr { drift })
             .collect(),
     };
-    match status {
-        RepoStatus::New if settings.is_empty() => {}
-        RepoStatus::New => actions.push(Action::OpenBundleIssue(BundleIssue { drifts: settings })),
-        RepoStatus::Adopted => {
+    match (status, open.bundle(Kind::Issue)) {
+        (RepoStatus::New, _) if settings.is_empty() => {}
+        (RepoStatus::New, Some(number)) => {
+            waiting.insert(number, settings);
+        }
+        (RepoStatus::New, None) => {
+            actions.push(Action::OpenBundleIssue(BundleIssue { drifts: settings }));
+        }
+        (RepoStatus::Adopted, _) => {
             actions.extend(
                 settings
                     .into_iter()
@@ -225,7 +230,8 @@ impl BundleIssue {
         let mut body = format!(
             "These settings of {}/{} differ from the baseline. For each one, either \
              comply by changing it, or diverge by declaring an exception with the \
-             reason this repo differs.\n",
+             reason this repo differs. Once this issue is closed, the next check \
+             reports every setting that still differs.\n",
             repo.owner, repo.name
         );
         for drift in &self.drifts {
@@ -252,6 +258,10 @@ impl BundleIssue {
                 repo_file::exceptions_snippet(&[exception]),
             );
         }
-        body
+        let marker = Marker {
+            scope: Scope::Bundle,
+            check_ids: self.drifts.iter().map(Drift::check_id).collect(),
+        };
+        body + "\n" + &marker.to_string()
     }
 }

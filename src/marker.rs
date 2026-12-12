@@ -22,14 +22,21 @@ pub enum Scope {
     Bundle,
 }
 
+/// Whether a report is a PR or an issue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    PullRequest,
+    Issue,
+}
+
 pub struct Marker {
     pub scope: Scope,
     pub check_ids: Vec<CheckId>,
 }
 
-/// The open PRs or issues of a repo that carry a marker. Reports without
+/// The open PRs and issues of a repo that carry a marker. Reports without
 /// one were not opened by the check and are none of its business.
-pub struct OpenReports(Vec<(u64, Marker)>);
+pub struct OpenReports(Vec<(Kind, u64, Marker)>);
 
 impl Marker {
     /// The marker in a PR or issue body, if it has one.
@@ -50,30 +57,30 @@ impl Marker {
 }
 
 impl OpenReports {
-    /// Indexes open PRs or issues, given as (number, body).
-    pub fn new<'a>(reports: impl IntoIterator<Item = (u64, &'a str)>) -> Self {
+    /// Indexes open PRs and issues, given as (kind, number, body).
+    pub fn new<'a>(reports: impl IntoIterator<Item = (Kind, u64, &'a str)>) -> Self {
         Self(
             reports
                 .into_iter()
-                .filter_map(|(number, body)| Some((number, Marker::find(body)?)))
+                .filter_map(|(kind, number, body)| Some((kind, number, Marker::find(body)?)))
                 .collect(),
         )
     }
 
-    /// The number of the open bundle, if there is one.
-    pub fn bundle(&self) -> Option<u64> {
+    /// The number of the open bundle PR or bundle issue, if there is one.
+    pub fn bundle(&self, kind: Kind) -> Option<u64> {
         self.0
             .iter()
-            .find(|(_, marker)| marker.scope == Scope::Bundle)
-            .map(|(number, _)| *number)
+            .find(|(of, _, marker)| *of == kind && marker.scope == Scope::Bundle)
+            .map(|(_, number, _)| *number)
     }
 
     /// The number of an open report that covers `check_id`.
     pub fn covering(&self, check_id: &CheckId) -> Option<u64> {
         self.0
             .iter()
-            .find(|(_, marker)| marker.check_ids.contains(check_id))
-            .map(|(number, _)| *number)
+            .find(|(_, _, marker)| marker.check_ids.contains(check_id))
+            .map(|(_, number, _)| *number)
     }
 }
 
