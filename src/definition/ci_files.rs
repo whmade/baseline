@@ -73,6 +73,50 @@ fn baseline_calls(files: &[ExpectedFile]) -> Vec<(String, String)> {
     calls
 }
 
+fn strings(value: &Value) -> Vec<&str> {
+    value
+        .as_sequence()
+        .expect("a list")
+        .iter()
+        .map(|item| item.as_str().expect("a string"))
+        .collect()
+}
+
+/// The `package-ecosystem` of every update block, sorted.
+fn ecosystems(dependabot: &Value) -> Vec<&str> {
+    let mut ecosystems: Vec<&str> = dependabot["updates"]
+        .as_sequence()
+        .expect("updates is a list")
+        .iter()
+        .map(|update| update["package-ecosystem"].as_str().expect("a name"))
+        .collect();
+    ecosystems.sort_unstable();
+    ecosystems
+}
+
+/// The update block of `ecosystem`.
+fn update<'a>(dependabot: &'a Value, ecosystem: &str) -> &'a Value {
+    dependabot["updates"]
+        .as_sequence()
+        .expect("updates is a list")
+        .iter()
+        .find(|update| update["package-ecosystem"].as_str() == Some(ecosystem))
+        .unwrap_or_else(|| panic!("no {ecosystem} updates"))
+}
+
+/// The group names of `ecosystem`'s update block, in file order.
+fn groups<'a>(dependabot: &'a Value, ecosystem: &str) -> Vec<&'a str> {
+    update(dependabot, ecosystem)["groups"]
+        .as_mapping()
+        .map(|groups| {
+            groups
+                .keys()
+                .map(|key| key.as_str().expect("a name"))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 #[test]
 fn callers_pin_baseline_workflows_to_the_release_from_the_template_context() {
     let files = render("plain", &["base"]);
@@ -113,4 +157,27 @@ fn the_news_fragment_config_names_the_repo_and_leaves_the_version_to_releases() 
     };
     assert_eq!(kind("changelogging.toml"), Some(super::FileKind::Synced));
     assert_eq!(kind("news/.gitkeep"), Some(super::FileKind::Starter));
+}
+
+#[test]
+fn a_base_repo_gets_action_updates_with_every_baseline_update_in_one_group() {
+    let files = render("plain", &["base"]);
+
+    let dependabot = yaml(content(&files, ".github/dependabot.yml"));
+
+    assert_eq!(ecosystems(&dependabot), ["github-actions"]);
+    assert_eq!(
+        groups(&dependabot, "github-actions").first(),
+        Some(&"baseline"),
+        "Dependabot puts an update into the first group that matches"
+    );
+    assert_eq!(
+        strings(&update(&dependabot, "github-actions")["groups"]["baseline"]["patterns"]),
+        ["whmade/baseline*"]
+    );
+    assert_eq!(
+        strings(&update(&dependabot, "github-actions")["cooldown"]["exclude"]),
+        ["whmade/baseline*"],
+        "our own releases need no cooldown"
+    );
 }
