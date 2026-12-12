@@ -29,6 +29,9 @@ const PLAN_REFUSAL: &str = "Upgrade to GitHub Pro or make this repository public
 /// GitHub's 404 message when a repo's Dependabot alerts are off; a plain
 /// "Not Found" means the token can't see them.
 const ALERTS_DISABLED: &str = "Vulnerability alerts are disabled.";
+/// The start of the contents API's 404 for a ref naming no commit; a missing
+/// file's is "Not Found".
+const NO_COMMIT: &str = "No commit found for the ref";
 /// The git mode of a file that isn't executable, as every baseline file is.
 const FILE_MODE: &str = "100644";
 
@@ -138,6 +141,18 @@ impl RestOrg {
             match response.status {
                 404 => Ok(None),
                 _ => json(&success(response)?).map(Some),
+            }
+        })
+    }
+
+    /// The file the contents API answers `GET path` with, as text; `None` if
+    /// GitHub answers 404, as it does for every file of an empty repo, unless
+    /// the ref names no commit.
+    fn read_contents(&self, path: &str) -> anyhow::Result<Option<String>> {
+        self.request(Method::GET, path, RAW, None, |response| {
+            match response.status {
+                404 if !message(&response).starts_with(NO_COMMIT) => Ok(None),
+                _ => Ok(Some(success(response)?.body)),
             }
         })
     }
@@ -289,6 +304,34 @@ struct RepoName {
     full_name: String,
 }
 
+/// A commit as `GET pulls/{number}/commits` lists it.
+#[derive(Deserialize)]
+struct PullRequestCommitJson {
+    sha: String,
+    commit: GitCommitJson,
+    author: Option<AccountJson>,
+    committer: Option<AccountJson>,
+}
+
+/// The account GitHub matched a git author or committer to; `null` or `{}`
+/// for none.
+#[derive(Deserialize)]
+struct AccountJson {
+    login: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GitCommitJson {
+    message: String,
+    tree: Sha,
+    verification: VerificationJson,
+}
+
+#[derive(Deserialize)]
+struct VerificationJson {
+    verified: bool,
+}
+
 #[derive(Deserialize)]
 struct IssueJson {
     number: u64,
@@ -348,18 +391,17 @@ impl GitHub for RestOrg {
     }
 
     fn read_file(&self, repo: &Repo, path: &str) -> anyhow::Result<Option<String>> {
-        let path = format!("{}/contents/{path}", self.repo_path(&repo.name));
-        // 404 is also GitHub's answer for every file of an empty repo.
-        self.request(Method::GET, &path, RAW, None, |response| {
-            match response.status {
-                404 => Ok(None),
-                _ => Ok(Some(success(response)?.body)),
-            }
-        })
+        self.read_contents(&format!("{}/contents/{path}", self.repo_path(&repo.name)))
     }
 
-    fn read_file_at(&self, _: &Repo, _: &str, _: &str) -> anyhow::Result<Option<String>> {
-        bail!("the REST port can't read a file at a commit yet")
+    fn read_file_at(
+        &self,
+        repo: &Repo,
+        git_ref: &str,
+        path: &str,
+    ) -> anyhow::Result<Option<String>> {
+        let repo_path = self.repo_path(&repo.name);
+        self.read_contents(&format!("{repo_path}/contents/{path}?ref={git_ref}"))
     }
 
     fn latest_release(&self, repo: &str) -> anyhow::Result<Option<String>> {
@@ -431,10 +473,22 @@ impl GitHub for RestOrg {
 
     fn list_pull_request_commits(
         &self,
-        _: &Repo,
-        _: u64,
+        repo: &Repo,
+        number: u64,
     ) -> anyhow::Result<Vec<PullRequestCommit>> {
-        bail!("the REST port can't list a PR's commits yet")
+        let repo_path = self.repo_path(&repo.name);
+        let path = format!("{repo_path}/pulls/{number}/commits?per_page=100");
+        let commits: Vec<PullRequestCommitJson> = self.get_list(&path)?;
+        let login = |account: Option<AccountJson>| account.and_then(|account| account.login);
+        let commits = commits.into_iter().map(|commit| PullRequestCommit {
+            sha: commit.sha,
+            author: login(commit.author),
+            committer: login(commit.committer),
+            verified: commit.commit.verification.verified,
+            message: commit.commit.message,
+            tree: commit.commit.tree.sha,
+        });
+        Ok(commits.collect())
     }
 
     fn list_check_runs(&self, _: &Repo, _: &str) -> anyhow::Result<Vec<CheckRun>> {
