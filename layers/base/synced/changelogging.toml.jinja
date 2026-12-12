@@ -1,0 +1,16 @@
+order = ["security", "feature", "bugfix", "deprecation", "removal"]
+
+[context]
+name = "{{ repo }}"
+version = "unreleased"
+url = "https://github.com/{{ owner }}/{{ repo }}"
+
+[paths]
+directory = "news"
+
+[types]
+security = "Security"
+feature = "Features"
+bugfix = "Bug Fixes"
+deprecation = "Deprecations"
+removal = "Removals"

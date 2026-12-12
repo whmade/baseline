@@ -26,6 +26,14 @@ fn render(repo: &str, layers: &[&str]) -> Vec<ExpectedFile> {
         .expect("the real definition renders")
 }
 
+fn content<'a>(files: &'a [ExpectedFile], path: &str) -> &'a str {
+    &files
+        .iter()
+        .find(|file| file.path == path)
+        .unwrap_or_else(|| panic!("no {path} rendered"))
+        .content
+}
+
 fn yaml(text: &str) -> Value {
     serde_norway::from_str(text).expect("valid YAML")
 }
@@ -83,4 +91,26 @@ fn callers_pin_baseline_workflows_to_the_release_from_the_template_context() {
             "{file} is a reusable workflow"
         );
     }
+}
+
+#[test]
+fn the_news_fragment_config_names_the_repo_and_leaves_the_version_to_releases() {
+    let files = render("plain", &["base"]);
+
+    let config = content(&files, "changelogging.toml");
+
+    assert!(config.contains("\nname = \"plain\"\n"), "{config}");
+    assert!(
+        config.contains("\nurl = \"https://github.com/whmade/plain\"\n"),
+        "{config}"
+    );
+    assert!(config.contains("\nversion = \"unreleased\"\n"), "{config}");
+    let kind = |path: &str| {
+        files
+            .iter()
+            .find(|file| file.path == path)
+            .map(|file| file.kind)
+    };
+    assert_eq!(kind("changelogging.toml"), Some(super::FileKind::Synced));
+    assert_eq!(kind("news/.gitkeep"), Some(super::FileKind::Starter));
 }
