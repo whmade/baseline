@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::Path;
 
 use baseline::Cli;
 use baseline::github::fake::FakeOrg;
@@ -40,15 +41,25 @@ impl DefinitionDir {
     }
 
     fn run_check(&self, org: &mut FakeOrg, args: &[&str]) -> (anyhow::Result<()>, String) {
-        let definition = self.dir.path().to_str().expect("utf-8 temp path");
-        let argv = ["baseline", "--definition", definition, "check"]
-            .into_iter()
-            .chain(args.iter().copied());
-        let cli = Cli::try_parse_from(argv).expect("valid command line");
-        let mut out = Vec::new();
-        let result = baseline::run(cli, org, &mut out);
-        (result, String::from_utf8(out).expect("utf-8 output"))
+        run_check(self.dir.path(), org, args)
     }
+}
+
+/// Runs `baseline --definition <definition> check <args>` against `org` and
+/// returns its result and output.
+pub fn run_check(
+    definition: &Path,
+    org: &mut FakeOrg,
+    args: &[&str],
+) -> (anyhow::Result<()>, String) {
+    let definition = definition.to_str().expect("utf-8 definition path");
+    let argv = ["baseline", "--definition", definition, "check"]
+        .into_iter()
+        .chain(args.iter().copied());
+    let cli = Cli::try_parse_from(argv).expect("valid command line");
+    let mut out = Vec::new();
+    let result = baseline::run(cli, org, &mut out);
+    (result, String::from_utf8(out).expect("utf-8 output"))
 }
 
 /// One repo's row of the run summary table.

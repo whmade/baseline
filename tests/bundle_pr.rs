@@ -5,9 +5,10 @@
 mod common;
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use baseline::github::fake::{FakeOrg, FakeRepo};
-use common::{DefinitionDir, SummaryRow, summary_row};
+use common::{DefinitionDir, SummaryRow, run_check, summary_row};
 
 const BASELINE_FILE: &str = "layers/base/starter/.github/baseline.yml.jinja";
 const BASELINE_FILE_TEMPLATE: &str = "layers: [{{ layers | join(\", \") }}]\n";
@@ -57,6 +58,23 @@ fn an_empty_new_repo_gets_one_bundle_pr_with_every_base_file_and_its_baseline_fi
             warnings: 0,
         }),
         "{out}"
+    );
+}
+
+#[test]
+fn the_real_base_layer_gives_a_new_repo_a_baseline_file_declaring_its_layers() {
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("empty"));
+
+    let definition = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (result, out) = run_check(definition, &mut org, &[]);
+
+    result.expect("check succeeds");
+    let prs = org.pull_requests("empty");
+    assert_eq!(prs.len(), 1, "{out}");
+    let files = org.pull_request_files("empty", prs[0].number);
+    assert_eq!(
+        files.get(".github/baseline.yml").map(String::as_str),
+        Some("layers: [base]\n")
     );
 }
 

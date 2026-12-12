@@ -164,3 +164,16 @@ fn configuration_files_carry_no_comment_lines() {
         }
     }
 }
+
+#[test]
+fn the_baseline_file_declares_the_rendered_layers() {
+    let baseline_file = ".github/baseline.yml";
+    assert_eq!(
+        content(&render(&["base"]), baseline_file),
+        "layers: [base]\n"
+    );
+    assert_eq!(
+        content(&render(&["base", "rust"]), baseline_file),
+        "layers: [base, rust]\n"
+    );
+}
