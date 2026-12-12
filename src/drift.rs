@@ -1,6 +1,6 @@
 //! Drift engine: compares the rendered baseline with a repo's actual state.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::check_id::CheckId;
@@ -14,6 +14,8 @@ pub struct RepoState {
     pub files: BTreeMap<String, String>,
     /// What GitHub returned for each setting the check read.
     pub settings: BTreeMap<Setting, Option<SettingValue>>,
+    /// Settings GitHub refused to return because of the org's plan.
+    pub refused: BTreeSet<Setting>,
     pub private: bool,
 }
 
@@ -118,7 +120,7 @@ pub fn detect(
         if value.as_ref() == Some(expected) {
             continue;
         }
-        if actual.private && hidden_by_free_plan(setting) {
+        if actual.refused.contains(&setting) || (actual.private && hidden_by_free_plan(setting)) {
             let check_id = CheckId::setting(setting);
             warnings.push(Warning { check_id });
         } else {

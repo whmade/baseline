@@ -1,11 +1,12 @@
 //! A stateful in memory org implementing the GitHub port, for tests.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, bail};
 
 use super::{
-    Commit, GitHub, Issue, NewPullRequest, PullRequest, Repo, Setting, SettingValue, Visibility,
+    Commit, GitHub, Issue, NewPullRequest, PullRequest, RefusedByPlan, Repo, Setting, SettingValue,
+    Visibility,
 };
 
 /// The default branch of every fake repo.
@@ -25,6 +26,8 @@ pub struct FakeRepo {
     /// Files on the default branch, by path.
     files: BTreeMap<String, String>,
     settings: BTreeMap<Setting, SettingValue>,
+    /// Settings whose read fails with `RefusedByPlan`.
+    refused: BTreeSet<Setting>,
     /// Every other branch: its name to its files.
     branches: BTreeMap<String, BTreeMap<String, String>>,
     pull_requests: Vec<FakePullRequest>,
@@ -143,6 +146,7 @@ impl FakeRepo {
             archived: false,
             files: BTreeMap::new(),
             settings: new_repo_settings(),
+            refused: BTreeSet::new(),
             branches: BTreeMap::new(),
             pull_requests: Vec::new(),
             issues: Vec::new(),
@@ -167,6 +171,13 @@ impl FakeRepo {
 
     pub fn with_setting(mut self, setting: Setting, value: impl Into<SettingValue>) -> Self {
         self.settings.insert(setting, value.into());
+        self
+    }
+
+    /// Makes GitHub refuse to read `setting` because of the plan, as Free
+    /// refuses rulesets on private repos.
+    pub fn refusing(mut self, setting: Setting) -> Self {
+        self.refused.insert(setting);
         self
     }
 
@@ -248,6 +259,9 @@ impl GitHub for FakeOrg {
 
     fn read_setting(&self, repo: &Repo, setting: Setting) -> anyhow::Result<Option<SettingValue>> {
         let repo = self.repo(repo)?;
+        if repo.refused.contains(&setting) {
+            return Err(RefusedByPlan.into());
+        }
         // GitHub Free on a private repo (probes of git-foo and gerrit-pr):
         // auto merge reads as off, `security_and_analysis` as null, and
         // private vulnerability reporting answers 404.
