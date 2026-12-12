@@ -35,8 +35,9 @@ pub struct Cli {
 pub enum Command {
     /// Compare repos with the baseline and report the drift.
     Check(check::Options),
-    /// Merge green Dependabot PRs (not implemented yet).
-    Automerge,
+    /// Merge green Dependabot PRs (so far: show the checks each repo
+    /// requires).
+    Automerge(merger::Options),
 }
 
 /// Runs `cli` against the org behind `github`, writing everything the user
@@ -47,6 +48,9 @@ pub fn run(cli: Cli, github: &mut impl GitHub, out: &mut impl Write) -> anyhow::
             let definition = Definition::load(&cli.definition)?;
             check::run(&definition, &options, github, out)
         }
-        Command::Automerge => merger::run(),
+        Command::Automerge(options) => {
+            let definition = Definition::load(&cli.definition)?;
+            merger::run(&definition, &options, github, out)
+        }
     }
 }

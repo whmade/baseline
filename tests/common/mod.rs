@@ -45,6 +45,18 @@ impl DefinitionDir {
     pub fn run_check(&self, org: &mut FakeOrg, args: &[&str]) -> (anyhow::Result<()>, String) {
         run_check(self.dir.path(), org, args)
     }
+
+    /// Runs `baseline automerge <args>` against `org` and returns its output.
+    pub fn automerge(&self, org: &mut FakeOrg, args: &[&str]) -> String {
+        let definition = self.dir.path().to_str().expect("utf-8 definition path");
+        let argv = ["baseline", "--definition", definition, "automerge"]
+            .into_iter()
+            .chain(args.iter().copied());
+        let cli = Cli::try_parse_from(argv).expect("valid command line");
+        let mut out = Vec::new();
+        baseline::run(cli, org, &mut out).expect("automerge succeeds");
+        String::from_utf8(out).expect("utf-8 output")
+    }
 }
 
 /// Runs `baseline --definition <definition> check <args>` against `org` and
