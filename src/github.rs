@@ -172,6 +172,23 @@ impl fmt::Display for HeadMoved {
 
 impl std::error::Error for HeadMoved {}
 
+/// The error of a merge GitHub refuses for another reason than a moved
+/// head: 405 "Method Not Allowed if merge cannot be performed", as for a
+/// conflict or a ruleset GitHub enforces.
+#[derive(Debug)]
+pub struct MergeRefused {
+    /// GitHub's message (`.message`), which may span lines.
+    pub reason: String,
+}
+
+impl fmt::Display for MergeRefused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "GitHub refused the merge: {}", self.reason)
+    }
+}
+
+impl std::error::Error for MergeRefused {}
+
 /// A ruleset of a repo.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ruleset {
@@ -265,7 +282,8 @@ pub trait GitHub {
 
     /// Squash merges PR `number` of `repo` if its head is still the commit
     /// `sha`: `PUT pulls/{number}/merge` with `merge_method: squash` and
-    /// `sha`. Fails with [`HeadMoved`] if the head moved.
+    /// `sha`. Fails with [`HeadMoved`] if the head moved, with
+    /// [`MergeRefused`] if GitHub refuses the merge for another reason.
     fn squash_merge(&mut self, repo: &Repo, number: u64, sha: &str) -> anyhow::Result<()>;
 }
 

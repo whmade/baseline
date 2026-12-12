@@ -325,6 +325,39 @@ fn a_pr_whose_head_moves_before_the_merge_is_left_to_the_next_run() {
 }
 
 #[test]
+fn a_pr_whose_merge_fails_is_skipped_with_the_error_and_the_run_goes_on() {
+    // GitHub's message may span lines.
+    let ruleset =
+        "Repository rule violations found\n\nRequired status check \"e2e\" is expected.\n";
+    let pr = |title: &str, sha: &str| DependabotPr::new(title, sha);
+    let app = FakeRepo::new("app")
+        .with_dependabot_pull_request(
+            pr("Bump serde", "c1").unmergeable("Pull Request is not mergeable"),
+        )
+        .with_dependabot_pull_request(pr("Bump clap", "c2").unmergeable(ruleset))
+        .with_dependabot_pull_request(pr("Bump anyhow", "c3").failing_merge("502 Bad Gateway"))
+        .with_dependabot_pull_request(pr("Bump toml", "c4"));
+    let lib = FakeRepo::new("lib").with_dependabot_pull_request(pr("Bump toml", "c1"));
+    let mut org = FakeOrg::new("whmade")
+        .with_repo(["c1", "c2", "c3", "c4"].into_iter().fold(app, green))
+        .with_repo(green(lib, "c1"));
+
+    let out = definition().automerge(&mut org, &[]);
+
+    assert_eq!(org.merges("app"), [(4, "c4")], "{out}");
+    assert_eq!(org.merges("lib"), [(1, "c1")], "{out}");
+    let expected = "- Skipped #1 \"Bump serde\": GitHub refused the merge: Pull Request is not \
+                    mergeable\n\
+                    - Skipped #2 \"Bump clap\": GitHub refused the merge: Repository rule \
+                    violations found: Required status check \"e2e\" is expected.\n\
+                    - Skipped #3 \"Bump anyhow\": the merge request failed: 502 Bad Gateway\n\
+                    - Merged #4 \"Bump toml\" at c4\n\n\
+                    ## whmade/lib\n\nRequired checks: ci-summary, news / check\n\n\
+                    - Merged #1 \"Bump toml\" at c1\n";
+    assert!(out.contains(expected), "{out}");
+}
+
+#[test]
 fn a_check_pinned_to_an_app_needs_its_run_and_another_check_also_takes_a_status() {
     let ruleset = json!({
         "name": "baseline",

@@ -8,8 +8,8 @@ use serde::Deserialize;
 use crate::check_id::CheckId;
 use crate::definition::Definition;
 use crate::github::{
-    CheckRun, CommitStatus, GitHub, HeadMoved, MOST_LISTED_COMMITS, PullRequest, PullRequestCommit,
-    Repo,
+    CheckRun, CommitStatus, GitHub, HeadMoved, MOST_LISTED_COMMITS, MergeRefused, PullRequest,
+    PullRequestCommit, Repo,
 };
 use crate::repo_file::{self, RepoBaselineFile};
 use crate::ruleset::{self, REQUIRED_STATUS_CHECKS};
@@ -89,20 +89,37 @@ fn merge_repo(
             None if options.dry_run => {
                 writeln!(out, "- Would merge #{number} \"{title}\" at {sha}")?;
             }
-            None => match github.squash_merge(repo, number, sha) {
-                Ok(()) => writeln!(out, "- Merged #{number} \"{title}\" at {sha}")?,
-                // The new head is unchecked; the next run checks it.
-                Err(error) if error.is::<HeadMoved>() => writeln!(
-                    out,
-                    "- Skipped #{number} \"{title}\": its head moved after the merger checked \
-                     {sha}, so GitHub refused the merge"
-                )?,
-                Err(error) => return Err(error),
+            None => match merge(github, repo, pr) {
+                None => writeln!(out, "- Merged #{number} \"{title}\" at {sha}")?,
+                Some(reason) => writeln!(out, "- Skipped #{number} \"{title}\": {reason}")?,
             },
         }
     }
     writeln!(out)?;
     Ok(())
+}
+
+/// Squash merges `pr` at the head the merger checked; returns why it
+/// failed, `None` if it merged.
+fn merge(github: &mut impl GitHub, repo: &Repo, pr: &PullRequest) -> Option<String> {
+    let sha = &pr.head_sha;
+    let Err(error) = github.squash_merge(repo, pr.number, sha) else {
+        return None;
+    };
+    let reason = if error.is::<HeadMoved>() {
+        format!("its head moved after the merger checked {sha}, so GitHub refused the merge")
+    } else if let Some(refused) = error.downcast_ref::<MergeRefused>() {
+        refused.to_string()
+    } else {
+        // Such as a 5xx or a network error.
+        format!("the merge request failed: {error:#}")
+    };
+    // One line, so the PR's list item stays whole in Markdown.
+    let lines = reason
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    Some(lines.collect::<Vec<_>>().join(": "))
 }
 
 /// The checks a PR of `repo` must pass, `None` if its baseline file is
