@@ -17,6 +17,10 @@ use crate::github::Repo;
 
 const TEMPLATE_SUFFIX: &str = ".jinja";
 
+/// The `baseline` release callers pin, `baseline_release` in the template
+/// context. A placeholder until the check reads the latest release.
+const BASELINE_RELEASE: &str = "v0.0.0";
+
 pub struct Definition {
     layers: BTreeMap<String, Vec<DefinedFile>>,
     templates: Environment<'static>,
@@ -71,6 +75,7 @@ impl Definition {
             owner => &repo.owner,
             repo => &repo.name,
             layers => Value::from_iter(layers.iter().cloned()),
+            baseline_release => BASELINE_RELEASE,
         };
         let mut expected = BTreeMap::new();
         for layer in layers {
@@ -191,5 +196,7 @@ fn read_dir(dir: &Path) -> anyhow::Result<impl Iterator<Item = anyhow::Result<(S
     }))
 }
 
+#[cfg(test)]
+mod ci_files;
 #[cfg(test)]
 mod real_layers;
