@@ -106,6 +106,14 @@ impl FakeOrg {
         &self.named(repo).settings
     }
 
+    /// Closes issue `number` of the repo named `repo`, as the maintainer
+    /// would.
+    pub fn close_issue(&mut self, repo: &str, number: u64) {
+        let repo = self.repos.get_mut(repo).expect("a repo of the fake org");
+        let issue = repo.issues.iter_mut().find(|issue| issue.number == number);
+        issue.expect("an issue of the repo").open = false;
+    }
+
     fn named(&self, repo: &str) -> &FakeRepo {
         self.repos
             .get(repo)
@@ -160,6 +168,23 @@ impl FakeRepo {
     pub fn with_setting(mut self, setting: Setting, value: impl Into<SettingValue>) -> Self {
         self.settings.insert(setting, value.into());
         self
+    }
+
+    /// Adds an open issue, as if the maintainer had opened it.
+    pub fn with_issue(mut self, title: &str, body: &str) -> Self {
+        self.open_issue(title, body);
+        self
+    }
+
+    fn open_issue(&mut self, title: &str, body: &str) -> u64 {
+        self.last_number += 1;
+        self.issues.push(Issue {
+            number: self.last_number,
+            title: title.to_string(),
+            body: body.to_string(),
+            open: true,
+        });
+        self.last_number
     }
 
     pub fn private(mut self) -> Self {
@@ -227,6 +252,11 @@ impl GitHub for FakeOrg {
             .collect())
     }
 
+    fn list_open_issues(&self, repo: &Repo) -> anyhow::Result<Vec<Issue>> {
+        let issues = &self.repo(repo)?.issues;
+        Ok(issues.iter().filter(|issue| issue.open).cloned().collect())
+    }
+
     fn branch_exists(&self, repo: &Repo, name: &str) -> anyhow::Result<bool> {
         Ok(self.repo(repo)?.branch(name).is_some())
     }
@@ -263,14 +293,6 @@ impl GitHub for FakeOrg {
     }
 
     fn create_issue(&mut self, repo: &Repo, title: &str, body: &str) -> anyhow::Result<u64> {
-        let fake = self.repo_mut(repo)?;
-        fake.last_number += 1;
-        fake.issues.push(Issue {
-            number: fake.last_number,
-            title: title.to_string(),
-            body: body.to_string(),
-            open: true,
-        });
-        Ok(fake.last_number)
+        Ok(self.repo_mut(repo)?.open_issue(title, body))
     }
 }

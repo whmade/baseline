@@ -15,6 +15,92 @@ fn row(newly_reported: usize) -> SummaryRow {
     }
 }
 
+fn wiki_off() -> DefinitionDir {
+    DefinitionDir::new().file(
+        "layers/base/settings.yml",
+        "has_wiki: false\nhas_projects: false\n",
+    )
+}
+
+#[test]
+fn an_open_bundle_issue_suppresses_a_new_one() {
+    let definition = wiki_off();
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("fresh"));
+    definition.check(&mut org, &[]);
+
+    let out = definition.check(&mut org, &[]);
+
+    assert_eq!(org.issues("fresh").len(), 1, "{:#?}", org.issues("fresh"));
+    assert!(
+        out.contains(
+            "Already reported in #1:\n\
+             - setting:has_wiki (expected false, actual true)\n\
+             - setting:has_projects (expected false, actual true)\n"
+        ),
+        "{out}"
+    );
+    let already = SummaryRow {
+        newly_reported: 0,
+        already_reported: 2,
+        ..row(2)
+    };
+    assert_eq!(summary_row(&out, "fresh"), Some(already), "{out}");
+}
+
+#[test]
+fn a_closed_bundle_issue_is_reported_again_while_settings_still_differ() {
+    let definition = wiki_off();
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("fresh"));
+    definition.check(&mut org, &[]);
+    org.close_issue("fresh", 1);
+
+    let out = definition.check(&mut org, &[]);
+
+    let [closed, reopened] = org.issues("fresh") else {
+        panic!("{:#?}", org.issues("fresh"))
+    };
+    assert!(!closed.open);
+    assert!(reopened.open);
+    assert_eq!(reopened.body, closed.body);
+    assert_eq!(summary_row(&out, "fresh"), Some(row(2)), "{out}");
+}
+
+#[test]
+fn an_issue_the_check_did_not_open_does_not_suppress_the_bundle_issue() {
+    let definition = wiki_off();
+    let mut org = FakeOrg::new("whmade")
+        .with_repo(FakeRepo::new("fresh").with_issue("Adopt the baseline settings", "Mine."));
+
+    let out = definition.check(&mut org, &[]);
+
+    assert_eq!(org.issues("fresh").len(), 2, "{:#?}", org.issues("fresh"));
+    assert_eq!(summary_row(&out, "fresh"), Some(row(2)), "{out}");
+}
+
+#[test]
+fn the_open_bundle_pr_and_bundle_issue_each_cover_and_hold_back_their_own_drift() {
+    let license = ("layers/base/synced/LICENSE", "Apache License\n");
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("fresh"));
+    DefinitionDir::new()
+        .file(license.0, license.1)
+        .file("layers/base/settings.yml", "has_wiki: false\n")
+        .check(&mut org, &[]);
+    let after_first_run = org.clone();
+
+    let out = wiki_off().file(license.0, license.1).check(&mut org, &[]);
+
+    assert_eq!(org, after_first_run, "{out}");
+    assert!(
+        out.contains(
+            "Already reported in #1:\n- file:LICENSE (missing)\n\n\
+             Already reported in #2:\n- setting:has_wiki (expected false, actual true)\n\n\
+             Waits for #2 to be closed:\n\
+             - setting:has_projects (expected false, actual true)\n"
+        ),
+        "{out}"
+    );
+}
+
 #[test]
 fn a_new_repo_gets_one_issue_saying_how_to_comply_or_diverge_for_each_differing_setting() {
     let definition = DefinitionDir::new().file(
