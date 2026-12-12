@@ -276,3 +276,56 @@ fn a_retired_file_whose_replacement_exists_gets_deleted_on_its_own() {
         ["LICENSE.txt"]
     );
 }
+
+#[test]
+fn an_ignore_exception_keeps_a_retired_file() {
+    let definition = renovate_retired();
+    let file = "layers: [base]\n\
+                exceptions:\n\
+                \x20 - check: file:renovate.json\n\
+                \x20   reason: Renovate also updates the Nix flake\n";
+    let repo = FakeRepo::new("old")
+        .with_file(".github/baseline.yml", file)
+        .with_file("renovate.json", "{}\n");
+    let mut org = FakeOrg::new("whmade").with_repo(repo);
+    let before = org.clone();
+
+    let out = definition.check(&mut org, &[]);
+
+    assert_eq!(org, before, "{out}");
+    let ignored = SummaryRow {
+        ignored_by_exception: 1,
+        ..row(0, 0)
+    };
+    assert_eq!(summary_row(&out, "old"), Some(ignored), "{out}");
+}
+
+#[test]
+fn ignoring_only_the_old_file_of_a_rename_still_proposes_the_new_one() {
+    let definition = license_renamed();
+    let file = "layers: [base]\n\
+                exceptions:\n\
+                \x20 - check: file:LICENSE.txt\n\
+                \x20   reason: Holds the third party notices\n";
+    let repo = FakeRepo::new("old")
+        .with_file(".github/baseline.yml", file)
+        .with_file("LICENSE.txt", " Apache License");
+    let mut org = FakeOrg::new("whmade").with_repo(repo);
+
+    let out = definition.check(&mut org, &[]);
+
+    let [pr] = org.pull_requests("old")[..] else {
+        panic!("{out}")
+    };
+    assert_eq!(pr.title, "Add LICENSE from the baseline");
+    assert_eq!(
+        org.pull_request_files("old", pr.number),
+        files(&[("LICENSE", "Apache License\n")])
+    );
+    assert!(org.pull_request_deletions("old", pr.number).is_empty());
+    let reported = SummaryRow {
+        ignored_by_exception: 1,
+        ..row(1, 1)
+    };
+    assert_eq!(summary_row(&out, "old"), Some(reported), "{out}");
+}
