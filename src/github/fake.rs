@@ -360,17 +360,6 @@ impl GitHub for FakeOrg {
         Ok(self.repo(repo)?.branch(name).is_some())
     }
 
-    fn create_branch(&mut self, repo: &Repo, name: &str, commit: &Commit) -> anyhow::Result<()> {
-        let fake = self.repo_mut(repo)?;
-        if fake.branch(name).is_some() {
-            bail!("branch {name} already exists in {}", repo.name);
-        }
-        let mut files = fake.files.clone();
-        files.extend(commit.files.clone());
-        fake.branches.insert(name.to_string(), files);
-        Ok(())
-    }
-
     fn create_branch_deleting(
         &mut self,
         repo: &Repo,
@@ -378,16 +367,19 @@ impl GitHub for FakeOrg {
         commit: &Commit,
         deleted: &[String],
     ) -> anyhow::Result<()> {
-        let files = &self.repo(repo)?.files;
-        if let Some(path) = deleted.iter().find(|path| !files.contains_key(*path)) {
+        let fake = self.repo_mut(repo)?;
+        if let Some(path) = deleted.iter().find(|path| !fake.files.contains_key(*path)) {
             bail!("{} has no file {path} to delete", repo.name);
         }
-        self.create_branch(repo, name, commit)?;
-        let branch = self.repo_mut(repo)?.branches.get_mut(name);
-        let branch = branch.expect("the branch just created");
-        for path in deleted {
-            branch.remove(path);
+        if fake.branch(name).is_some() {
+            bail!("branch {name} already exists in {}", repo.name);
         }
+        let mut files = fake.files.clone();
+        files.extend(commit.files.clone());
+        for path in deleted {
+            files.remove(path);
+        }
+        fake.branches.insert(name.to_string(), files);
         Ok(())
     }
 

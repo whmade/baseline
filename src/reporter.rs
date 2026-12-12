@@ -125,6 +125,11 @@ impl BundlePr {
         }
     }
 
+    /// The retired files `commit()` deletes.
+    pub fn deleted(&self) -> Vec<String> {
+        self.drifts.iter().filter_map(file_deletion).collect()
+    }
+
     /// The PR to open from `head`, a branch holding `commit()`.
     pub fn pull_request(&self, head: String) -> NewPullRequest {
         NewPullRequest {
@@ -150,9 +155,14 @@ impl BundlePr {
             scope: Scope::Bundle,
             check_ids,
         };
+        let deletes = if self.deleted().is_empty() {
+            ""
+        } else {
+            "deletes the files the baseline retired, "
+        };
         format!(
             "This PR adopts the org baseline: it adds the files this repo lacks, \
-             updates the synced files that differ, and adds `{baseline_file}`, \
+             updates the synced files that differ, {deletes}and adds `{baseline_file}`, \
              which records the repo's layers and exceptions.\n\
              \n\
              Files by check id:\n\

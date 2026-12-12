@@ -4,8 +4,17 @@
 )]
 mod common;
 
+use std::collections::BTreeMap;
+
 use baseline::github::fake::{FakeOrg, FakeRepo};
 use common::{DefinitionDir, SummaryRow, summary_row};
+
+fn files(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
+    entries
+        .iter()
+        .map(|(path, content)| (path.to_string(), content.to_string()))
+        .collect()
+}
 
 /// A repo whose default branch has a baseline file.
 fn adopted(name: &str) -> FakeRepo {
@@ -81,6 +90,49 @@ fn an_adopted_repo_with_a_retired_file_gets_one_pr_deleting_it() {
     );
     assert_eq!(summary_row(&out, "old"), Some(row(1, 1)), "{out}");
     assert_eq!(org.branch("old", "main"), before.branch("old", "main"));
+}
+
+#[test]
+fn a_new_repos_bundle_pr_deletes_the_retired_files_on_its_default_branch() {
+    let definition = renovate_retired().file("layers/base/synced/LICENSE", "Apache License\n");
+    let mut org =
+        FakeOrg::new("whmade").with_repo(FakeRepo::new("fresh").with_file("renovate.json", "{}\n"));
+
+    let out = definition.check(&mut org, &[]);
+
+    let [bundle] = org.pull_requests("fresh")[..] else {
+        panic!("{out}")
+    };
+    assert_eq!(
+        org.pull_request_files("fresh", bundle.number),
+        files(&[("LICENSE", "Apache License\n")])
+    );
+    assert_eq!(
+        org.pull_request_deletions("fresh", bundle.number),
+        ["renovate.json"]
+    );
+    for expected in [
+        "it adds the files this repo lacks, updates the synced files that \
+         differ, deletes the files the baseline retired, and adds",
+        "\n- file:LICENSE (missing)\n- file:renovate.json (retired)\n",
+        "\n  - check: file:renovate.json\n    reason: <why this repo differs>\n",
+        "\nfile:LICENSE\nfile:renovate.json\n-->\n",
+    ] {
+        assert!(
+            bundle.body.contains(expected),
+            "{expected}\n{}",
+            bundle.body
+        );
+    }
+    assert!(
+        out.contains(
+            "Opened #1: bundle PR \"Adopt the baseline\" with 2 files:\n\
+             - file:LICENSE (missing)\n\
+             - file:renovate.json (retired)\n"
+        ),
+        "{out}"
+    );
+    assert_eq!(summary_row(&out, "fresh"), Some(row(2, 2)), "{out}");
 }
 
 #[test]

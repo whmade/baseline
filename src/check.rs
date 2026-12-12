@@ -278,7 +278,7 @@ fn execute(
     match action {
         Action::OpenBundlePr(bundle) => {
             let branch = free_branch(github, repo, reporter::BUNDLE_BRANCH)?;
-            github.create_branch(repo, &branch, &bundle.commit())?;
+            github.create_branch_deleting(repo, &branch, &bundle.commit(), &bundle.deleted())?;
             github.open_pull_request(repo, &bundle.pull_request(branch))
         }
         Action::OpenPr(pr) => {

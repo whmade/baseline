@@ -128,13 +128,10 @@ pub trait GitHub {
     fn branch_exists(&self, repo: &Repo, name: &str) -> anyhow::Result<bool>;
 
     /// Creates the branch `name` from the head of `repo`'s default branch,
-    /// plus `commit` on top. Fails if the branch exists, so it never moves
-    /// an existing branch.
-    fn create_branch(&mut self, repo: &Repo, name: &str, commit: &Commit) -> anyhow::Result<()>;
-
-    /// Like `create_branch`, but the commit also deletes the files at
-    /// `deleted`, each of which must exist on the default branch. In the Git
-    /// Data API, each is a tree entry with `"sha": null`.
+    /// plus `commit` on top, which also deletes the files at `deleted`, each
+    /// of which must exist on the default branch. In the Git Data API, each
+    /// is a tree entry with `"sha": null`. Fails if the branch exists, so it
+    /// never moves an existing branch.
     fn create_branch_deleting(
         &mut self,
         repo: &Repo,
