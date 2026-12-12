@@ -187,6 +187,37 @@ impl FakeRepo {
         self
     }
 
+    /// Adds an open PR from the existing branch `head` into the default
+    /// branch, as if the maintainer had opened it.
+    pub fn with_pull_request(mut self, head: &str, title: &str, body: &str) -> Self {
+        let pr = NewPullRequest {
+            head: head.to_string(),
+            title: title.to_string(),
+            body: body.to_string(),
+        };
+        self.open_pull_request(&pr)
+            .expect("PR from an existing branch");
+        self
+    }
+
+    fn open_pull_request(&mut self, pr: &NewPullRequest) -> anyhow::Result<u64> {
+        if !self.branches.contains_key(&pr.head) {
+            bail!("{} has no branch {}", self.name, pr.head);
+        }
+        self.last_number += 1;
+        self.pull_requests.push(FakePullRequest {
+            pull_request: PullRequest {
+                number: self.last_number,
+                head: pr.head.clone(),
+                base: DEFAULT_BRANCH.to_string(),
+                title: pr.title.clone(),
+                body: pr.body.clone(),
+            },
+            open: true,
+        });
+        Ok(self.last_number)
+    }
+
     fn open_issue(&mut self, title: &str, body: &str) -> u64 {
         self.last_number += 1;
         self.issues.push(Issue {
@@ -308,23 +339,7 @@ impl GitHub for FakeOrg {
     }
 
     fn open_pull_request(&mut self, repo: &Repo, pr: &NewPullRequest) -> anyhow::Result<u64> {
-        let fake = self.repo_mut(repo)?;
-        if !fake.branches.contains_key(&pr.head) {
-            bail!("{} has no branch {}", repo.name, pr.head);
-        }
-        fake.last_number += 1;
-        let number = fake.last_number;
-        fake.pull_requests.push(FakePullRequest {
-            pull_request: PullRequest {
-                number,
-                head: pr.head.clone(),
-                base: DEFAULT_BRANCH.to_string(),
-                title: pr.title.clone(),
-                body: pr.body.clone(),
-            },
-            open: true,
-        });
-        Ok(number)
+        self.repo_mut(repo)?.open_pull_request(pr)
     }
 
     fn create_issue(&mut self, repo: &Repo, title: &str, body: &str) -> anyhow::Result<u64> {
