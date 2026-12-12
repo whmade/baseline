@@ -5,7 +5,7 @@ use std::fmt;
 
 use crate::check_id::CheckId;
 use crate::drift::Drift;
-use crate::github::{Commit, NewPullRequest, Repo};
+use crate::github::{Commit, NewPullRequest, Repo, Setting, SettingValue};
 use crate::marker::{Kind, Marker, OpenReports, Scope};
 use crate::repo_file::{self, RepoStatus};
 
@@ -225,8 +225,9 @@ impl fmt::Display for Action {
 
 impl BundleIssue {
     /// The issue's body: for each drifted setting of `repo`, what differs,
-    /// how to comply and how to diverge.
-    pub fn body(&self, repo: &Repo) -> String {
+    /// how to comply and how to diverge. `expected` are all settings the
+    /// repo must have.
+    pub fn body(&self, repo: &Repo, expected: &BTreeMap<Setting, SettingValue>) -> String {
         let mut body = format!(
             "These settings of {}/{} differ from the baseline. For each one, either \
              comply by changing it, or diverge by declaring an exception with the \
@@ -237,7 +238,7 @@ impl BundleIssue {
         for drift in &self.drifts {
             let Drift::ChangedSetting {
                 setting,
-                expected,
+                expected: value,
                 actual,
             } = drift
             else {
@@ -249,11 +250,11 @@ impl BundleIssue {
                 .map_or("none".to_string(), ToString::to_string);
             let exception = (id.clone(), actual.as_ref().map(ToString::to_string));
             body += &format!(
-                "\n### `{id}`\n\nExpected `{expected}`, actual `{shown}`.\n\n\
+                "\n### `{id}`\n\nExpected `{value}`, actual `{shown}`.\n\n\
                  Comply in the GitHub UI under {}, or run:\n\n```sh\n{}\n```\n\n\
                  Diverge by adding this exception to `{}`:\n\n```yaml\n{}```\n",
                 setting.ui_location(),
-                setting.gh_api_command(repo, expected),
+                setting.gh_api_command(repo, value, expected),
                 repo_file::PATH,
                 repo_file::exceptions_snippet(&[exception]),
             );

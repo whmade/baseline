@@ -57,17 +57,22 @@ pub enum Setting {
     HasProjects,
     AllowMergeCommit,
     AllowSquashMerge,
+    SquashMergeCommitTitle,
+    SquashMergeCommitMessage,
     AllowRebaseMerge,
     AllowUpdateBranch,
     AllowAutoMerge,
     DeleteBranchOnMerge,
+    DefaultWorkflowPermissions,
 }
 
-/// A setting's value as the GitHub REST API reads and writes it.
+/// A setting's value as the GitHub REST API reads and writes it: `true`,
+/// `PR_TITLE`, `read`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
 pub enum SettingValue {
     Bool(bool),
+    Text(String),
 }
 
 /// An issue of a repo.
@@ -119,10 +124,13 @@ impl Setting {
             Setting::HasProjects => "has_projects",
             Setting::AllowMergeCommit => "allow_merge_commit",
             Setting::AllowSquashMerge => "allow_squash_merge",
+            Setting::SquashMergeCommitTitle => "squash_merge_commit_title",
+            Setting::SquashMergeCommitMessage => "squash_merge_commit_message",
             Setting::AllowRebaseMerge => "allow_rebase_merge",
             Setting::AllowUpdateBranch => "allow_update_branch",
             Setting::AllowAutoMerge => "allow_auto_merge",
             Setting::DeleteBranchOnMerge => "delete_branch_on_merge",
+            Setting::DefaultWorkflowPermissions => "default_workflow_permissions",
         }
     }
 }
@@ -133,10 +141,17 @@ impl From<bool> for SettingValue {
     }
 }
 
+impl From<&str> for SettingValue {
+    fn from(value: &str) -> Self {
+        SettingValue::Text(value.to_string())
+    }
+}
+
 impl fmt::Display for SettingValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             SettingValue::Bool(value) => write!(f, "{value}"),
+            SettingValue::Text(value) => f.write_str(value),
         }
     }
 }

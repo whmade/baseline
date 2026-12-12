@@ -213,10 +213,13 @@ fn new_repo_settings() -> BTreeMap<Setting, SettingValue> {
         (Setting::HasProjects, true.into()),
         (Setting::AllowMergeCommit, true.into()),
         (Setting::AllowSquashMerge, true.into()),
+        (Setting::SquashMergeCommitTitle, "COMMIT_OR_PR_TITLE".into()),
+        (Setting::SquashMergeCommitMessage, "COMMIT_MESSAGES".into()),
         (Setting::AllowRebaseMerge, true.into()),
         (Setting::AllowUpdateBranch, false.into()),
         (Setting::AllowAutoMerge, false.into()),
         (Setting::DeleteBranchOnMerge, false.into()),
+        (Setting::DefaultWorkflowPermissions, "read".into()),
     ])
 }
 
