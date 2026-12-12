@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 
 use anyhow::{Context, bail};
 
-use super::{Commit, GitHub, NewPullRequest, PullRequest, Repo, Setting, SettingValue, Visibility};
+use super::{
+    Commit, GitHub, Issue, NewPullRequest, PullRequest, Repo, Setting, SettingValue, Visibility,
+};
 
 /// The default branch of every fake repo.
 pub const DEFAULT_BRANCH: &str = "main";
@@ -26,6 +28,9 @@ pub struct FakeRepo {
     /// Every other branch: its name to its files.
     branches: BTreeMap<String, BTreeMap<String, String>>,
     pull_requests: Vec<FakePullRequest>,
+    issues: Vec<Issue>,
+    /// The latest issue or PR number: GitHub numbers both in one sequence.
+    last_number: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,6 +97,15 @@ impl FakeOrg {
         pr.open = false;
     }
 
+    /// The issues of the repo named `repo`, open and closed, oldest first.
+    pub fn issues(&self, repo: &str) -> &[Issue] {
+        &self.named(repo).issues
+    }
+
+    pub fn settings(&self, repo: &str) -> &BTreeMap<Setting, SettingValue> {
+        &self.named(repo).settings
+    }
+
     fn named(&self, repo: &str) -> &FakeRepo {
         self.repos
             .get(repo)
@@ -123,6 +137,8 @@ impl FakeRepo {
             settings: new_repo_settings(),
             branches: BTreeMap::new(),
             pull_requests: Vec::new(),
+            issues: Vec::new(),
+            last_number: 0,
         }
     }
 
@@ -231,7 +247,8 @@ impl GitHub for FakeOrg {
         if !fake.branches.contains_key(&pr.head) {
             bail!("{} has no branch {}", repo.name, pr.head);
         }
-        let number = fake.pull_requests.len() as u64 + 1;
+        fake.last_number += 1;
+        let number = fake.last_number;
         fake.pull_requests.push(FakePullRequest {
             pull_request: PullRequest {
                 number,
@@ -243,5 +260,17 @@ impl GitHub for FakeOrg {
             open: true,
         });
         Ok(number)
+    }
+
+    fn create_issue(&mut self, repo: &Repo, title: &str, body: &str) -> anyhow::Result<u64> {
+        let fake = self.repo_mut(repo)?;
+        fake.last_number += 1;
+        fake.issues.push(Issue {
+            number: fake.last_number,
+            title: title.to_string(),
+            body: body.to_string(),
+            open: true,
+        });
+        Ok(fake.last_number)
     }
 }

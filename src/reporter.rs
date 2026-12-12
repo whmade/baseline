@@ -5,7 +5,7 @@ use std::fmt;
 
 use crate::check_id::CheckId;
 use crate::drift::Drift;
-use crate::github::{Commit, NewPullRequest};
+use crate::github::{Commit, NewPullRequest, Repo};
 use crate::marker::{Marker, OpenReports, Scope};
 use crate::repo_file::{self, RepoStatus};
 
@@ -123,10 +123,10 @@ impl BundlePr {
 
     fn body(&self) -> String {
         let check_ids: Vec<CheckId> = self.drifts.iter().map(Drift::check_id).collect();
-        let exceptions: Vec<CheckId> = check_ids
+        let exceptions: Vec<(CheckId, Option<String>)> = check_ids
             .iter()
             .filter(|check_id| **check_id != CheckId::file(repo_file::PATH))
-            .cloned()
+            .map(|check_id| (check_id.clone(), None))
             .collect();
         let files: String = self
             .drifts
@@ -158,9 +158,9 @@ impl BundlePr {
     }
 }
 
-/// How to keep the files of `check_ids` as they are; empty without any.
-fn diverge(check_ids: &[CheckId]) -> String {
-    if check_ids.is_empty() {
+/// How to keep the files of `exceptions` as they are; empty without any.
+fn diverge(exceptions: &[(CheckId, Option<String>)]) -> String {
+    if exceptions.is_empty() {
         return String::new();
     }
     format!(
@@ -175,7 +175,7 @@ fn diverge(check_ids: &[CheckId]) -> String {
          {snippet}\
          ```\n",
         baseline_file = repo_file::PATH,
-        snippet = repo_file::exceptions_snippet(check_ids),
+        snippet = repo_file::exceptions_snippet(exceptions),
     )
 }
 
@@ -215,5 +215,43 @@ impl fmt::Display for Action {
             }
             Action::OpenIssue { drift } => write!(f, "issue for {drift}"),
         }
+    }
+}
+
+impl BundleIssue {
+    /// The issue's body: for each drifted setting of `repo`, what differs,
+    /// how to comply and how to diverge.
+    pub fn body(&self, repo: &Repo) -> String {
+        let mut body = format!(
+            "These settings of {}/{} differ from the baseline. For each one, either \
+             comply by changing it, or diverge by declaring an exception with the \
+             reason this repo differs.\n",
+            repo.owner, repo.name
+        );
+        for drift in &self.drifts {
+            let Drift::ChangedSetting {
+                setting,
+                expected,
+                actual,
+            } = drift
+            else {
+                continue;
+            };
+            let id = drift.check_id();
+            let shown = actual
+                .as_ref()
+                .map_or("none".to_string(), ToString::to_string);
+            let exception = (id.clone(), actual.as_ref().map(ToString::to_string));
+            body += &format!(
+                "\n### `{id}`\n\nExpected `{expected}`, actual `{shown}`.\n\n\
+                 Comply in the GitHub UI under {}, or run:\n\n```sh\n{}\n```\n\n\
+                 Diverge by adding this exception to `{}`:\n\n```yaml\n{}```\n",
+                setting.ui_location(),
+                setting.gh_api_command(repo, expected),
+                repo_file::PATH,
+                repo_file::exceptions_snippet(&[exception]),
+            );
+        }
+        body
     }
 }

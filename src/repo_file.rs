@@ -38,14 +38,17 @@ pub fn detect_layers(has_rust_marker: bool) -> Vec<String> {
     layers
 }
 
-/// An `exceptions:` block, ready to paste, that ignores `check_ids`; each
-/// entry has a placeholder for the reason.
-pub fn exceptions_snippet(check_ids: &[CheckId]) -> String {
+/// An `exceptions:` block, ready to paste, with an entry per check id;
+/// each entry has a placeholder for the reason. An entry with an
+/// `expected` value compares the item with it instead of ignoring it.
+pub fn exceptions_snippet(entries: &[(CheckId, Option<String>)]) -> String {
     let mut snippet = String::from("exceptions:\n");
-    for check_id in check_ids {
-        snippet.push_str(&format!(
-            "  - check: {check_id}\n    reason: <why this repo differs>\n"
-        ));
+    for (check_id, expected) in entries {
+        snippet.push_str(&format!("  - check: {check_id}\n"));
+        if let Some(expected) = expected {
+            snippet.push_str(&format!("    expected: {expected}\n"));
+        }
+        snippet.push_str("    reason: <why this repo differs>\n");
     }
     snippet
 }
