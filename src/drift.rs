@@ -78,6 +78,8 @@ pub enum Drift {
         /// How to give the repo the whole standard ruleset.
         fix: ruleset::Fix,
     },
+    /// A branch ruleset of the repo's own exists besides the standard one.
+    ExtraRuleset { name: String, id: u64 },
 }
 
 impl Drift {
@@ -88,6 +90,7 @@ impl Drift {
             | Drift::RetiredFile { path, .. } => CheckId::file(path),
             Drift::ChangedSetting { setting, .. } => CheckId::setting(*setting),
             Drift::ChangedRulesetItem { item, .. } => CheckId::ruleset(item),
+            Drift::ExtraRuleset { name, .. } => CheckId::extra_ruleset(name),
         }
     }
 
@@ -103,7 +106,9 @@ impl Drift {
     pub fn is_setting(&self) -> bool {
         matches!(
             self,
-            Drift::ChangedSetting { .. } | Drift::ChangedRulesetItem { .. }
+            Drift::ChangedSetting { .. }
+                | Drift::ChangedRulesetItem { .. }
+                | Drift::ExtraRuleset { .. }
         )
     }
 }
@@ -122,6 +127,7 @@ impl fmt::Display for Drift {
             },
             Drift::ChangedRulesetItem { actual: None, .. } => "missing".to_string(),
             Drift::ChangedRulesetItem { .. } => "differs".to_string(),
+            Drift::ExtraRuleset { .. } => "exists".to_string(),
         };
         write!(f, "{} ({what})", self.check_id())
     }
@@ -184,6 +190,22 @@ pub fn refused_ruleset(standard: &Value) -> Vec<Warning> {
     let items = ruleset::items(standard).into_iter();
     let check_ids = items.map(|(item, _)| CheckId::ruleset(&item));
     check_ids.map(|check_id| Warning { check_id }).collect()
+}
+
+/// The repo's own branch rulesets among `rulesets`, besides the `standard` one.
+pub fn detect_extra_rulesets(standard: &Value, rulesets: &[Ruleset]) -> Vec<Drift> {
+    rulesets
+        .iter()
+        .filter(|Ruleset { body, .. }| {
+            body["target"] == "branch"
+                && body["source_type"] == "Repository"
+                && body["name"] != standard["name"]
+        })
+        .map(|Ruleset { id, body }| Drift::ExtraRuleset {
+            name: body["name"].as_str().unwrap_or_default().to_string(),
+            id: *id,
+        })
+        .collect()
 }
 
 /// Compares each item of the `standard` ruleset with the repo's ruleset of

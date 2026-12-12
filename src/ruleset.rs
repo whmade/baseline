@@ -38,6 +38,15 @@ impl Fix {
     }
 }
 
+/// The command that deletes the ruleset `id` of `repo`, see
+/// <https://docs.github.com/en/rest/repos/rules#delete-a-repository-ruleset>.
+pub fn delete_command(repo: &Repo, id: u64) -> String {
+    format!(
+        "gh api -X DELETE repos/{}/{}/rulesets/{id}",
+        repo.owner, repo.name
+    )
+}
+
 /// Every item `ruleset` has, as (name, value): `enforcement`, `conditions`,
 /// then each rule in its order, then `bypass_actors`.
 pub fn items(ruleset: &Value) -> Vec<(String, Value)> {

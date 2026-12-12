@@ -122,7 +122,9 @@ fn check_repo(
         .chain(retired_ids)
         .chain(ruleset_ids)
         .collect();
-    let mut problems = file.exception_problems(&known);
+    // Every branch ruleset besides the standard one is an item, whatever its name.
+    let extra = |id: &CheckId| standard.is_some() && id.is_extra_ruleset();
+    let mut problems = file.exception_problems(|id| known.contains(id) || extra(id));
     let settings = expected_settings.iter_mut();
     problems.extend(file.apply_expected(settings.map(|(&s, value)| (CheckId::setting(s), value))));
     let items = ruleset_items
@@ -173,6 +175,7 @@ fn check_repo(
         match github.read_rulesets(repo) {
             Ok(rulesets) => {
                 let ignored = |check_id: &CheckId| file.ignores(check_id);
+                drifts.extend(drift::detect_extra_rulesets(standard, &rulesets));
                 drifts.extend(drift::detect_ruleset(standard, &rulesets, ignored));
             }
             Err(error) if actual.private && error.is::<RefusedByPlan>() => {
