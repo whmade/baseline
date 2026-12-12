@@ -53,6 +53,8 @@ pub struct FakeRepo {
     check_runs: BTreeMap<String, Vec<CheckRun>>,
     /// The statuses of each commit, by its SHA, oldest first.
     statuses: BTreeMap<String, Vec<CommitStatus>>,
+    /// The error reading its check runs fails with, if any.
+    failing_check_runs: Option<String>,
 }
 
 /// A PR as Dependabot opens one, for `FakeRepo::with_dependabot_pull_request`.
@@ -256,6 +258,7 @@ impl FakeRepo {
             last_number: 0,
             check_runs: BTreeMap::new(),
             statuses: BTreeMap::new(),
+            failing_check_runs: None,
         }
     }
 
@@ -290,6 +293,12 @@ impl FakeRepo {
     /// on a public repo.
     pub fn refusing_rulesets(mut self) -> Self {
         self.refuses_rulesets = true;
+        self
+    }
+
+    /// Makes reading the check runs of any commit fail with `error`.
+    pub fn failing_check_runs(mut self, error: &str) -> Self {
+        self.failing_check_runs = Some(error.to_string());
         self
     }
 
@@ -718,8 +727,11 @@ impl GitHub for FakeOrg {
     }
 
     fn list_check_runs(&self, repo: &Repo, sha: &str) -> anyhow::Result<Vec<CheckRun>> {
-        let runs = self.repo(repo)?.check_runs.get(sha);
-        Ok(runs.cloned().unwrap_or_default())
+        let repo = self.repo(repo)?;
+        if let Some(error) = &repo.failing_check_runs {
+            bail!("{error}");
+        }
+        Ok(repo.check_runs.get(sha).cloned().unwrap_or_default())
     }
 
     fn list_statuses(&self, repo: &Repo, sha: &str) -> anyhow::Result<Vec<CommitStatus>> {

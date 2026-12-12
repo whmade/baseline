@@ -53,6 +53,15 @@ fn baseline_file(exception: &str) -> String {
     format!("layers: [base]\nexceptions:\n  - check: ruleset:required_status_checks\n{exception}")
 }
 
+/// The run summary's heading and the head of its table.
+const SUMMARY: &str = "## Summary\n\n| repo | PR | status |\n| --- | --- | --- |\n";
+
+/// The run summary's row of PR `number` of `repo`, titled `title`.
+fn row(repo: &str, number: u64, title: &str, status: &str) -> String {
+    let link = format!("[#{number} {title}](https://github.com/whmade/{repo}/pull/{number})");
+    format!("| {repo} | {link} | {status} |\n")
+}
+
 #[test]
 fn each_repo_requires_the_checks_of_the_standard_ruleset_of_its_layers() {
     let definition = definition().file("layers/rust/ruleset.json", &ruleset(&["ci-summary"]));
@@ -66,7 +75,8 @@ fn each_repo_requires_the_checks_of_the_standard_ruleset_of_its_layers() {
     let expected = "## whmade/app\n\nRequired checks: ci-summary, news / check\n\n\
                     No open PRs.\n\n\
                     ## whmade/rusty\n\nRequired checks: ci-summary\n\n\
-                    No open PRs.\n\n";
+                    No open PRs.\n\n\
+                    ## Summary\n\nNo open Dependabot PRs.\n";
     assert_eq!(out, expected);
 }
 
@@ -355,6 +365,84 @@ fn a_pr_whose_merge_fails_is_skipped_with_the_error_and_the_run_goes_on() {
                     ## whmade/lib\n\nRequired checks: ci-summary, news / check\n\n\
                     - Merged #1 \"Bump toml\" at c1\n";
     assert!(out.contains(expected), "{out}");
+}
+
+#[test]
+fn the_run_summary_says_for_each_dependabot_pr_what_the_run_did_with_it() {
+    let pr = |title: &str, sha: &str| DependabotPr::new(title, sha);
+    let app = FakeRepo::new("app")
+        .with_dependabot_pull_request(pr("Bump serde", "c1"))
+        .with_dependabot_pull_request(
+            pr("Bump clap", "c2").pushed_before_merge(dependabot_commit("c9")),
+        )
+        .with_dependabot_pull_request(
+            pr("Bump anyhow", "c3").unmergeable("Pull Request is not mergeable"),
+        )
+        .with_dependabot_pull_request(pr("Bump toml", "c4"))
+        .with_branch("tidy", &[("README.md", "# app\n")])
+        .with_pull_request("tidy", "Tidy the README", "");
+    let lib = FakeRepo::new("lib").with_dependabot_pull_request(pr("Bump toml", "c1").draft());
+    let org = FakeOrg::new("whmade")
+        .with_repo(["c1", "c2", "c3"].into_iter().fold(app, green))
+        .with_repo(green(lib, "c1"));
+
+    let out = definition().automerge(&mut org.clone(), &[]);
+    let dry_run = definition().automerge(&mut org.clone(), &["--dry-run"]);
+
+    // The maintainer's own PR #5 gets no row.
+    let failed = "skipped: error trying to merge";
+    let not_ready = "skipped: not ready";
+    let summary = |merged: &str, moved: &str, refused: &str| {
+        [
+            SUMMARY.to_string(),
+            row("app", 1, "Bump serde", merged),
+            row("app", 2, "Bump clap", moved),
+            row("app", 3, "Bump anyhow", refused),
+            row("app", 4, "Bump toml", not_ready),
+            row("lib", 1, "Bump toml", not_ready),
+        ]
+        .concat()
+    };
+    let expected = format!("\n\n{}", summary("merged", failed, failed));
+    assert!(out.ends_with(&expected), "{out}");
+    let would = "would merge";
+    let expected = format!("\n\n{}", summary(would, would, would));
+    assert!(dry_run.ends_with(&expected), "{dry_run}");
+}
+
+#[test]
+fn a_run_without_dependabot_prs_says_so_in_place_of_the_summary_table() {
+    let repo = FakeRepo::new("app")
+        .with_branch("tidy", &[("README.md", "# app\n")])
+        .with_pull_request("tidy", "Tidy the README", "")
+        .with_dependabot_pull_request(DependabotPr::new("Bump serde", "c2").by("whme"));
+    let mut org = FakeOrg::new("whmade").with_repo(green(repo, "c2"));
+
+    let out = definition().automerge(&mut org, &[]);
+
+    let expected = "- Skipped #2 \"Bump serde\": opened by whme, not Dependabot\n\n\
+                    ## Summary\n\nNo open Dependabot PRs.\n";
+    assert!(out.ends_with(expected), "{out}");
+}
+
+#[test]
+fn a_run_that_fails_sums_up_what_it_did_before() {
+    let app =
+        FakeRepo::new("app").with_dependabot_pull_request(DependabotPr::new("Bump serde", "c1"));
+    let broken = FakeRepo::new("broken")
+        .with_dependabot_pull_request(DependabotPr::new("Bump clap", "c1"))
+        .failing_check_runs("502 Bad Gateway");
+    let mut org = FakeOrg::new("whmade")
+        .with_repo(green(app, "c1"))
+        .with_repo(broken);
+
+    let (result, out) = definition().run_automerge(&mut org, &[]);
+
+    let error = format!("{:#}", result.expect_err("automerge fails"));
+    assert_eq!(error, "merging the PRs of whmade/broken: 502 Bad Gateway");
+    assert_eq!(org.merges("app"), [(1, "c1")], "{out}");
+    let expected = format!("\n{SUMMARY}{}", row("app", 1, "Bump serde", "merged"));
+    assert!(out.ends_with(&expected), "{out}");
 }
 
 #[test]
