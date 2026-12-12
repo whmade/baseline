@@ -25,7 +25,7 @@ pub enum Action {
     /// The PR an adopted repo gets for one drifted file.
     OpenPr(FilePr),
     /// The PRs an adopted repo gets for the drifted files of one file
-    /// group, as one stack in the group's order.
+    /// group, at least two, as one stack in the group's order.
     OpenStack(Vec<FilePr>),
     /// The single issue a new repo gets, with every drifted setting.
     OpenBundleIssue(BundleIssue),
@@ -145,7 +145,8 @@ fn file_prs(drifts: Vec<Drift>) -> Vec<FilePr> {
 
 /// One action per PR, except that the PRs of a file group stack in the
 /// group's order, after the plain PRs. A rename stacks where its
-/// replacement does.
+/// replacement does. A stack holds at least two PRs, so a group's only
+/// PR stays a plain one.
 fn file_actions(mut prs: Vec<FilePr>, groups: &[&FileGroup]) -> Vec<Action> {
     let position = |group: &FileGroup, pr: &FilePr| {
         group.files.iter().position(|path| {
@@ -159,7 +160,9 @@ fn file_actions(mut prs: Vec<FilePr>, groups: &[&FileGroup]) -> Vec<Action> {
             .into_iter()
             .partition(|pr| position(group, pr).is_some());
         prs = others;
-        if !stack.is_empty() {
+        if stack.len() < 2 {
+            prs.extend(stack);
+        } else {
             stack.sort_by_key(|pr| position(group, pr));
             stacks.push(Action::OpenStack(stack));
         }

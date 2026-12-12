@@ -157,3 +157,103 @@ fn a_file_in_two_groups_fails_the_run() {
 
     assert!(error.contains("groups.yml names LICENSE twice"), "{error}");
 }
+
+#[test]
+fn only_the_drifted_files_of_a_group_stack_still_in_the_groups_order() {
+    let definition = news_group();
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("drifted").with_file(CHECK, "check\n"));
+
+    let out = definition.check(&mut org, &["--dry-run"]);
+
+    assert!(
+        out.contains(&format!(
+            "Would open stack of 2 PRs:\n\
+             - file:{CONFIG} (missing)\n\
+             - file:{COMMENT} (missing)\n\n"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains(CHECK), "{out}");
+    assert_eq!(summary_row(&out, "drifted"), Some(row(2, 2)), "{out}");
+}
+
+#[test]
+fn the_only_drifted_file_of_a_group_gets_a_plain_pr() {
+    let definition = news_group();
+    let mut org = FakeOrg::new("whmade").with_repo(
+        adopted("drifted")
+            .with_file(CHECK, "check\n")
+            .with_file(COMMENT, "comment\n"),
+    );
+
+    let out = definition.check(&mut org, &["--dry-run"]);
+
+    assert!(
+        out.contains(&format!("Would open PR for file:{CONFIG} (missing)\n\n")),
+        "{out}"
+    );
+    assert!(!out.contains("Would open stack"), "{out}");
+    assert_eq!(summary_row(&out, "drifted"), Some(row(1, 1)), "{out}");
+}
+
+#[test]
+fn an_exception_leaves_its_file_out_of_the_groups_stack() {
+    let definition = news_group();
+    let baseline_file = format!(
+        "layers: [base]\n\
+         exceptions:\n\
+         \x20 - check: file:{CHECK}\n\
+         \x20   reason: this repo needs no news fragments\n"
+    );
+    let mut org = FakeOrg::new("whmade").with_repo(
+        adopted("drifted")
+            .with_file(".github/baseline.yml", &baseline_file)
+            .with_file(CHECK, "old\n"),
+    );
+
+    let out = definition.check(&mut org, &["--dry-run"]);
+
+    assert!(
+        out.contains(&format!(
+            "Ignored by exception:\n- file:{CHECK} (differs)\n\n\
+             Would open stack of 2 PRs:\n\
+             - file:{CONFIG} (missing)\n\
+             - file:{COMMENT} (missing)\n\n"
+        )),
+        "{out}"
+    );
+    let expected = SummaryRow {
+        ignored_by_exception: 1,
+        ..row(2, 2)
+    };
+    assert_eq!(summary_row(&out, "drifted"), Some(expected), "{out}");
+}
+
+#[test]
+fn an_open_report_leaves_its_file_out_of_the_groups_stack() {
+    let definition = news_group();
+    let marker = format!("<!-- baseline-report item\nfile:{CHECK}\n-->\n");
+    let mut org = FakeOrg::new("whmade").with_repo(
+        adopted("drifted")
+            .with_file(CHECK, "old\n")
+            .with_branch("baseline/file-check", &[(CHECK, "check\n")])
+            .with_pull_request("baseline/file-check", "Update the check", &marker),
+    );
+
+    let out = definition.check(&mut org, &["--dry-run"]);
+
+    assert!(
+        out.contains(&format!(
+            "Already reported in #1:\n- file:{CHECK} (differs)\n\n\
+             Would open stack of 2 PRs:\n\
+             - file:{CONFIG} (missing)\n\
+             - file:{COMMENT} (missing)\n\n"
+        )),
+        "{out}"
+    );
+    let expected = SummaryRow {
+        already_reported: 1,
+        ..row(3, 2)
+    };
+    assert_eq!(summary_row(&out, "drifted"), Some(expected), "{out}");
+}
