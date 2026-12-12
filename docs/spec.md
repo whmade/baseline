@@ -220,9 +220,10 @@ exceptions:
 - **Scope:** every repo in the org that isn't archived, or a single repo when given one.
 - **Per repo:** read the baseline file (or detect layers), render the expected files and settings, compare against the repo's default branch and settings, remove items covered by exceptions, then report.
 - **New repos** get one bundle PR (every missing or differing file, plus the baseline file) and one bundle issue (every differing setting). Divergence at this stage happens by editing the bundle PR.
-- **Adopted repos** get one PR per drifted file and one issue per drifted setting. Each file group becomes one PR per file, linked as a GitHub stack in the group's order. A retired file with a replacement becomes one PR.
+- **Adopted repos** get one PR per drifted file and one issue per drifted setting. Each file group becomes one PR per file, linked as a GitHub stack in the group's order; a group with only one drifted file gets a plain PR, since a stack needs at least two. A retired file with a replacement becomes one PR.
 - **Deduplication:** every PR and issue carries a hidden marker with its check id. If an open PR or issue with that marker exists, the drift is not reported again. If none is open and the drift persists, it is reported again.
 - **Refresh:** an open drift PR whose branch contains only the check's own commits is updated when the rendered content changes. Once any other commit is on the branch, the check never touches it again.
+- **Labels:** every PR the check opens carries the `no-news-fragment-needed` label, like Dependabot's, so the news fragment check passes without a fragment.
 - **Content of reports:** what drifted (expected and actual), how to comply (merge the PR; for settings, the UI location plus a `gh api` command), how to diverge (an exception entry ready to paste, with a reason placeholder), and the check id.
 - **The check never** pushes to a default branch, changes settings, closes or edits issues it didn't open, or deletes branches.
 - **Private repos:** every item is attempted. API refusals caused by the Free plan become warnings in the run summary and produce no issue.
@@ -265,7 +266,7 @@ exceptions:
   - **Drift engine:** a pure function from the rendered baseline, the repo's actual state and its exceptions to a list of drift items with check ids.
   - **Reporter:** turns drift items plus the existing marked PRs and issues into actions (open PR, open stack, open issue, refresh PR, open bundle) and renders their text.
   - **Merger:** selects candidates and decides which to merge.
-  - **GitHub port:** the only interface to GitHub. The production implementation uses the REST API and `gh stack link` for stacks. Tests use an in memory fake.
+  - **GitHub port:** the only interface to GitHub. The production implementation uses the REST API, including its stacks endpoint (`POST /repos/{owner}/{repo}/stacks`) to link a stack. Tests use an in memory fake.
 
 ### Workflows in `baseline`
 
@@ -308,9 +309,9 @@ exceptions:
 ## Further Notes
 
 - **Unverified, to settle early in implementation:**
-  - whether `gh stack link` works with an App installation token (fallback: chained PRs without the native stack);
   - whether an App installed on "All repositories" also covers repos created later;
   - whether a ruleset added in the UI to a private Free repo is enforced once the repo goes public (the check can't see it either way).
+- **Stacks with an App token** (settled in #9): the [REST stacks endpoint](https://docs.github.com/en/rest/pulls/stacks) accepts App installation tokens with Pull requests write. Its docs don't give a size limit (earlier research says 2 to 100 PRs) or say what a 404 means; the fallback stays chained PRs without the native stack.
 - **Scheduled workflows in public repos are disabled after 60 days without activity.** Only commits count, not workflow runs. Merged Dependabot PRs in `baseline` help but aren't guaranteed. A reliable mitigation must be chosen during implementation.
 - **Private Actions minutes:** called workflows run and bill in the calling repo, so making `baseline` public doesn't restore CI on git-foo and gerrit-pr.
 - **Auto merge on private repos:** Free doesn't offer it, so `setting:allow_auto_merge` on private repos ends up as a warning.
