@@ -147,9 +147,11 @@ fn check_repo(
     }
     let (mut drifts, mut warnings) = drift::detect(&expected, &expected_settings, &actual);
     drifts.extend(drift::detect_retired(&retired, &actual));
-    let (ignored, drifts): (Vec<Drift>, Vec<Drift>) = drifts
-        .into_iter()
-        .partition(|drift| file.ignores(&drift.check_id()));
+    let (ignored, drifts): (Vec<Drift>, Vec<Drift>) = drifts.into_iter().partition(|drift| {
+        // Deleting the old name of an ignored file would leave the repo with neither.
+        let replacement = drift.replaced_by().map(CheckId::file);
+        file.ignores(&drift.check_id()) || replacement.is_some_and(|id| file.ignores(&id))
+    });
     warnings.retain(|warning| !file.ignores(&warning.check_id));
     // So the squash message command sends the repo's own title if it is ignored.
     expected_settings.retain(|&setting, _| !file.ignores(&CheckId::setting(setting)));

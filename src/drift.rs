@@ -55,7 +55,10 @@ pub enum Drift {
     /// A synced file's content differs from `expected`, the rendered one.
     ChangedFile { path: String, expected: String },
     /// A retired file exists.
-    RetiredFile { path: String },
+    RetiredFile {
+        path: String,
+        replaced_by: Option<String>,
+    },
     /// A setting has another value than the baseline's, or none.
     ChangedSetting {
         setting: Setting,
@@ -69,8 +72,16 @@ impl Drift {
         match self {
             Drift::MissingFile { path, .. }
             | Drift::ChangedFile { path, .. }
-            | Drift::RetiredFile { path } => CheckId::file(path),
+            | Drift::RetiredFile { path, .. } => CheckId::file(path),
             Drift::ChangedSetting { setting, .. } => CheckId::setting(*setting),
+        }
+    }
+
+    /// The file that replaces a retired file, if any.
+    pub fn replaced_by(&self) -> Option<&str> {
+        match self {
+            Drift::RetiredFile { replaced_by, .. } => replaced_by.as_deref(),
+            _ => None,
         }
     }
 
@@ -142,6 +153,7 @@ pub fn detect_retired(retired: &[RetiredFile], actual: &RepoState) -> Vec<Drift>
         .filter(|file| actual.files.contains_key(&file.path))
         .map(|file| Drift::RetiredFile {
             path: file.path.clone(),
+            replaced_by: file.replaced_by.clone(),
         })
         .collect()
 }

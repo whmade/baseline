@@ -83,6 +83,8 @@ pub struct ExpectedFile {
 #[serde(deny_unknown_fields)]
 pub struct RetiredFile {
     pub path: String,
+    /// The file that replaces it, if the baseline renamed it.
+    pub replaced_by: Option<String>,
 }
 
 impl Definition {
