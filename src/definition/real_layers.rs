@@ -17,6 +17,7 @@ fn render(layers: &[&str]) -> BTreeMap<String, (FileKind, String)> {
         name: "sample-repo".to_string(),
         visibility: Visibility::Public,
         archived: false,
+        default_branch: "main".to_string(),
     };
     let layers: Vec<String> = layers.iter().map(|layer| layer.to_string()).collect();
     definition

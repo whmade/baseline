@@ -12,6 +12,9 @@ use super::{
 /// The default branch of every fake repo.
 pub const DEFAULT_BRANCH: &str = "main";
 
+/// The login the fake opens PRs as.
+const MAINTAINER: &str = "whme";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FakeOrg {
     owner: String,
@@ -46,9 +49,14 @@ pub struct FakeRepo {
 }
 
 /// A PR as Dependabot opens one, for `FakeRepo::with_dependabot_pull_request`.
+/// Each method changes one thing the merger checks.
 #[derive(Clone, Debug)]
 pub struct DependabotPr {
     title: String,
+    author: String,
+    base: String,
+    labels: Vec<String>,
+    draft: bool,
     head_sha: String,
 }
 
@@ -306,9 +314,12 @@ impl FakeRepo {
         self.add_pull_request(PullRequest {
             number: 0,
             head,
-            base: DEFAULT_BRANCH.to_string(),
+            base: pr.base,
             title: pr.title,
             body: String::new(),
+            author: pr.author,
+            draft: pr.draft,
+            labels: pr.labels,
             head_sha: pr.head_sha,
         });
         self
@@ -324,8 +335,8 @@ impl FakeRepo {
         self
     }
 
-    /// Opens `pr`. The fake has no commits; a branch's head commit is
-    /// named after the branch.
+    /// Opens `pr` as the maintainer. The fake has no commits; a branch's
+    /// head commit is named after the branch.
     fn open_pull_request(&mut self, pr: &NewPullRequest, base: &str) -> anyhow::Result<u64> {
         if !self.branches.contains_key(&pr.head) {
             bail!("{} has no branch {}", self.name, pr.head);
@@ -336,6 +347,9 @@ impl FakeRepo {
             base: base.to_string(),
             title: pr.title.clone(),
             body: pr.body.clone(),
+            author: MAINTAINER.to_string(),
+            draft: false,
+            labels: Vec::new(),
             head_sha: format!("{}-head", pr.head),
         }))
     }
@@ -382,12 +396,43 @@ impl FakeRepo {
 }
 
 impl DependabotPr {
-    /// Titled `title`, its head the commit `head_sha`.
+    /// Titled `title`, its head the commit `head_sha`. Like Dependabot's,
+    /// it is labeled `dependencies` and based on the default branch.
     pub fn new(title: &str, head_sha: &str) -> Self {
         Self {
             title: title.to_string(),
+            author: "dependabot[bot]".to_string(),
+            base: DEFAULT_BRANCH.to_string(),
+            labels: vec![
+                "dependencies".to_string(),
+                "no-news-fragment-needed".to_string(),
+            ],
+            draft: false,
             head_sha: head_sha.to_string(),
         }
+    }
+
+    /// Opened by `login` instead.
+    pub fn by(mut self, login: &str) -> Self {
+        self.author = login.to_string();
+        self
+    }
+
+    /// Based on `branch` instead.
+    pub fn based_on(mut self, branch: &str) -> Self {
+        self.base = branch.to_string();
+        self
+    }
+
+    /// Labeled `labels` instead.
+    pub fn labeled(mut self, labels: &[&str]) -> Self {
+        self.labels = labels.iter().map(ToString::to_string).collect();
+        self
+    }
+
+    pub fn draft(mut self) -> Self {
+        self.draft = true;
+        self
     }
 }
 
@@ -423,6 +468,7 @@ impl GitHub for FakeOrg {
                 name: repo.name.clone(),
                 visibility: repo.visibility,
                 archived: repo.archived,
+                default_branch: DEFAULT_BRANCH.to_string(),
             })
             .collect())
     }

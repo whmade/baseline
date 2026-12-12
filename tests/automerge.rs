@@ -188,3 +188,32 @@ fn without_known_required_checks_no_pr_would_be_merged() {
         assert!(out.contains(expected), "{expected}\n{out}");
     }
 }
+
+#[test]
+fn a_pr_that_isnt_dependabots_own_update_is_skipped_with_the_reason() {
+    let pr = |title: &str, sha: &str| DependabotPr::new(title, sha);
+    let mut repo = FakeRepo::new("app")
+        .with_branch("tidy", &[("README.md", "# app\n")])
+        .with_pull_request("tidy", "Tidy the README", "")
+        .with_dependabot_pull_request(pr("Bump serde", "c2").by("whme"))
+        .with_dependabot_pull_request(pr("Bump clap", "c3").based_on("1.2-maintenance"))
+        .with_dependabot_pull_request(pr("Bump anyhow", "c4").labeled(&["rust"]))
+        .with_dependabot_pull_request(pr("Bump tempfile", "c5").draft());
+    for sha in ["c2", "c3", "c4", "c5"] {
+        repo = green(repo, sha);
+    }
+    let mut org = FakeOrg::new("whmade").with_repo(repo);
+
+    let out = definition().automerge(&mut org, &[]);
+
+    assert!(!out.contains("Would merge"), "{out}");
+    for expected in [
+        "- Skipped #1 \"Tidy the README\": opened by whme, not Dependabot\n",
+        "- Skipped #2 \"Bump serde\": opened by whme, not Dependabot\n",
+        "- Skipped #3 \"Bump clap\": based on 1.2-maintenance, not the default branch main\n",
+        "- Skipped #4 \"Bump anyhow\": not labeled dependencies\n",
+        "- Skipped #5 \"Bump tempfile\": a draft\n",
+    ] {
+        assert!(out.contains(expected), "{expected}\n{out}");
+    }
+}

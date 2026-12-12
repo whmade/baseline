@@ -11,6 +11,12 @@ use crate::github::{CheckRun, GitHub, PullRequest, Repo};
 use crate::repo_file::{self, RepoBaselineFile};
 use crate::ruleset::{self, REQUIRED_STATUS_CHECKS};
 
+/// The login Dependabot opens its PRs as.
+const DEPENDABOT: &str = "dependabot[bot]";
+
+/// The label Dependabot gives its PRs.
+const DEPENDENCIES: &str = "dependencies";
+
 /// The conclusions that pass a required check, as GitHub counts them.
 const PASSING: [&str; 3] = ["success", "skipped", "neutral"];
 
@@ -116,6 +122,9 @@ fn objection(
     pr: &PullRequest,
     required: Option<&[String]>,
 ) -> anyhow::Result<Option<String>> {
+    if let Some(reason) = not_a_candidate(repo, pr) {
+        return Ok(Some(reason));
+    }
     let required = match required {
         None => return Ok(Some("the required checks are unknown".to_string())),
         Some([]) => return Ok(Some("no checks are required".to_string())),
@@ -123,6 +132,24 @@ fn objection(
     };
     let runs = github.list_check_runs(repo, &pr.head_sha)?;
     Ok(unpassed(&runs, required))
+}
+
+/// Why `pr` isn't one of Dependabot's own updates, `None` if it is.
+fn not_a_candidate(repo: &Repo, pr: &PullRequest) -> Option<String> {
+    if pr.author != DEPENDABOT {
+        return Some(format!("opened by {}, not Dependabot", pr.author));
+    }
+    if pr.base != repo.default_branch {
+        let (base, default) = (&pr.base, &repo.default_branch);
+        return Some(format!("based on {base}, not the default branch {default}"));
+    }
+    if !pr.labels.iter().any(|label| label == DEPENDENCIES) {
+        return Some(format!("not labeled {DEPENDENCIES}"));
+    }
+    if pr.draft {
+        return Some("a draft".to_string());
+    }
+    None
 }
 
 /// Why the `required` checks haven't all passed in `runs`, `None` if they
