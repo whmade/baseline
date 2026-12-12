@@ -209,6 +209,53 @@ struct RulesetSummary {
 }
 
 #[derive(Deserialize)]
+struct PullRequestJson {
+    number: u64,
+    title: String,
+    /// `null` for a PR without a description.
+    body: Option<String>,
+    user: UserJson,
+    draft: bool,
+    labels: Vec<LabelJson>,
+    head: BranchJson,
+    base: BranchJson,
+}
+
+#[derive(Deserialize)]
+struct BranchJson {
+    #[serde(rename = "ref")]
+    name: String,
+    sha: String,
+    /// The repo the branch lives in; `null` once a fork is deleted.
+    repo: Option<RepoName>,
+}
+
+#[derive(Deserialize)]
+struct UserJson {
+    login: String,
+}
+
+#[derive(Deserialize)]
+struct LabelJson {
+    name: String,
+}
+
+#[derive(Deserialize, PartialEq)]
+struct RepoName {
+    full_name: String,
+}
+
+#[derive(Deserialize)]
+struct IssueJson {
+    number: u64,
+    title: String,
+    body: Option<String>,
+    state: String,
+    /// Set on a PR: GitHub lists PRs among the issues.
+    pull_request: Option<Value>,
+}
+
+#[derive(Deserialize)]
 struct RepoJson {
     name: String,
     private: bool,
@@ -272,12 +319,43 @@ impl GitHub for RestOrg {
         rulesets.collect()
     }
 
-    fn list_open_pull_requests(&self, _: &Repo) -> anyhow::Result<Vec<PullRequest>> {
-        bail!("the REST port can't list PRs yet")
+    fn list_open_pull_requests(&self, repo: &Repo) -> anyhow::Result<Vec<PullRequest>> {
+        let path = format!(
+            "{}/pulls?state=open&per_page=100",
+            self.repo_path(&repo.name)
+        );
+        let pulls: Vec<PullRequestJson> = self.get_list(&path)?;
+        let pulls = pulls.into_iter().map(|pr| PullRequest {
+            number: pr.number,
+            from_fork: pr.head.repo != pr.base.repo,
+            head: pr.head.name,
+            base: pr.base.name,
+            title: pr.title,
+            body: pr.body.unwrap_or_default(),
+            author: pr.user.login,
+            draft: pr.draft,
+            labels: pr.labels.into_iter().map(|label| label.name).collect(),
+            head_sha: pr.head.sha,
+        });
+        Ok(pulls.collect())
     }
 
-    fn list_open_issues(&self, _: &Repo) -> anyhow::Result<Vec<Issue>> {
-        bail!("the REST port can't list issues yet")
+    fn list_open_issues(&self, repo: &Repo) -> anyhow::Result<Vec<Issue>> {
+        let path = format!(
+            "{}/issues?state=open&per_page=100",
+            self.repo_path(&repo.name)
+        );
+        let issues: Vec<IssueJson> = self.get_list(&path)?;
+        let issues = issues
+            .into_iter()
+            .filter(|issue| issue.pull_request.is_none());
+        let issues = issues.map(|issue| Issue {
+            number: issue.number,
+            title: issue.title,
+            body: issue.body.unwrap_or_default(),
+            open: issue.state == "open",
+        });
+        Ok(issues.collect())
     }
 
     fn list_pull_request_commits(
@@ -296,8 +374,11 @@ impl GitHub for RestOrg {
         bail!("the REST port can't read commit statuses yet")
     }
 
-    fn branch_exists(&self, _: &Repo, _: &str) -> anyhow::Result<bool> {
-        bail!("the REST port can't read branches yet")
+    fn branch_exists(&self, repo: &Repo, name: &str) -> anyhow::Result<bool> {
+        // The singular `ref` matches the name exactly, never a prefix.
+        let path = format!("{}/git/ref/heads/{name}", self.repo_path(&repo.name));
+        let found: Option<Value> = self.get_optional(&path)?;
+        Ok(found.is_some())
     }
 
     fn create_branch_deleting(
