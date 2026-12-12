@@ -160,6 +160,11 @@ impl FakeOrg {
             .unwrap_or_else(|| panic!("{repo} has no PR #{number}"));
         let head = fake.branch(&pr.pull_request.head).expect("the head branch");
         let base = fake.branch(&pr.pull_request.base).expect("the base branch");
+        // Like GitHub, from the last commit the head shares with the base.
+        let below = fake.branches.get(&pr.pull_request.base);
+        let mut commits = fake.branches[&pr.pull_request.head].iter().rev();
+        let shared = commits.find(|commit| below.is_some_and(|below| below.contains(commit)));
+        let base = shared.map_or(base, |commit| &commit.files);
         head.iter()
             .filter(|(path, content)| base.get(*path) != Some(*content))
             .map(|(path, content)| (path.clone(), content.clone()))
