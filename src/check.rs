@@ -108,10 +108,23 @@ fn check_repo(
 fn execute(github: &mut impl GitHub, repo: &Repo, action: &Action) -> anyhow::Result<u64> {
     match action {
         Action::OpenBundlePr(bundle) => {
-            let branch = reporter::BUNDLE_BRANCH.to_string();
+            let branch = free_branch(github, repo, reporter::BUNDLE_BRANCH)?;
             github.create_branch(repo, &branch, &bundle.commit())?;
             github.open_pull_request(repo, &bundle.pull_request(branch))
         }
         Action::OpenPr { .. } => bail!("opening a PR per drifted file is not implemented yet"),
     }
+}
+
+/// `name`, or `name-2`, `name-3`, ... if taken: the branch of an earlier,
+/// closed report stays, and the check never moves or deletes a branch.
+fn free_branch(github: &impl GitHub, repo: &Repo, name: &str) -> anyhow::Result<String> {
+    let mut candidate = name.to_string();
+    for suffix in 2.. {
+        if !github.branch_exists(repo, &candidate)? {
+            break;
+        }
+        candidate = format!("{name}-{suffix}");
+    }
+    Ok(candidate)
 }

@@ -71,6 +71,26 @@ impl FakeOrg {
             .collect()
     }
 
+    /// The files on branch `name` of `repo`, the default branch included.
+    pub fn branch(&self, repo: &str, name: &str) -> Option<&BTreeMap<String, String>> {
+        self.named(repo).branch(name)
+    }
+
+    /// Closes PR `number` of `repo` without merging it, as the maintainer
+    /// would.
+    pub fn close_pull_request(&mut self, repo: &str, number: u64) {
+        let pr = self
+            .repos
+            .get_mut(repo)
+            .and_then(|fake| {
+                fake.pull_requests
+                    .iter_mut()
+                    .find(|pr| pr.pull_request.number == number)
+            })
+            .unwrap_or_else(|| panic!("{repo} has no PR #{number}"));
+        pr.open = false;
+    }
+
     fn named(&self, repo: &str) -> &FakeRepo {
         self.repos
             .get(repo)
@@ -105,6 +125,16 @@ impl FakeRepo {
 
     pub fn with_file(mut self, path: &str, content: &str) -> Self {
         self.files.insert(path.to_string(), content.to_string());
+        self
+    }
+
+    /// Adds branch `name`: the default branch as it is so far, plus `files`.
+    pub fn with_branch(mut self, name: &str, files: &[(&str, &str)]) -> Self {
+        let mut branch = self.files.clone();
+        for (path, content) in files {
+            branch.insert(path.to_string(), content.to_string());
+        }
+        self.branches.insert(name.to_string(), branch);
         self
     }
 
@@ -153,6 +183,10 @@ impl GitHub for FakeOrg {
             .filter(|pr| pr.open)
             .map(|pr| pr.pull_request.clone())
             .collect())
+    }
+
+    fn branch_exists(&self, repo: &Repo, name: &str) -> anyhow::Result<bool> {
+        Ok(self.repo(repo)?.branch(name).is_some())
     }
 
     fn create_branch(&mut self, repo: &Repo, name: &str, commit: &Commit) -> anyhow::Result<()> {

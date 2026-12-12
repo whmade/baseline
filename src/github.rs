@@ -56,6 +56,9 @@ pub trait GitHub {
     /// Every open PR of `repo`.
     fn list_open_pull_requests(&self, repo: &Repo) -> anyhow::Result<Vec<PullRequest>>;
 
+    /// Whether `repo` has a branch called `name`.
+    fn branch_exists(&self, repo: &Repo, name: &str) -> anyhow::Result<bool>;
+
     /// Creates the branch `name` from the head of `repo`'s default branch,
     /// plus `commit` on top. Fails if the branch exists, so it never moves
     /// an existing branch.
