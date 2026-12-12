@@ -161,3 +161,65 @@ fn the_message_command_sends_the_squash_commit_title_the_repo_expects() {
         issue.body
     );
 }
+
+/// The `exceptions:` snippet in the diverge part of a report's `body`.
+fn snippet(body: &str) -> &str {
+    let (_, rest) = body.split_once("```yaml\n").expect("a snippet");
+    rest.split_once("```").expect("a closed snippet").0
+}
+
+/// The baseline file `layers: [base]` with the diverge snippets of the PR
+/// and the issue an adopted repo gets for a differing LICENSE and wiki, the
+/// issue's entry pasted under the PR's `exceptions:` key.
+fn pasted_snippets() -> (DefinitionDir, String) {
+    let definition = DefinitionDir::new()
+        .file("layers/base/synced/LICENSE", "Apache License\n")
+        .file("layers/base/settings.yml", "has_wiki: false\n");
+    let repo = FakeRepo::new("plugins").with_file(".github/baseline.yml", "layers: [base]\n");
+    let mut org = FakeOrg::new("whmade").with_repo(repo.with_file("LICENSE", "MIT License\n"));
+    let out = definition.check(&mut org, &[]);
+    let ([pr], [issue]) = (&org.pull_requests("plugins")[..], org.issues("plugins")) else {
+        panic!("{out}")
+    };
+    let (_, wiki) = snippet(&issue.body)
+        .split_once("exceptions:\n")
+        .expect("an exceptions key");
+    let file = format!("layers: [base]\n{}{wiki}", snippet(&pr.body));
+    (definition, file)
+}
+
+#[test]
+fn pasted_diverge_snippets_with_their_placeholder_reasons_make_the_file_invalid() {
+    let (definition, file) = pasted_snippets();
+    let repo = FakeRepo::new("plugins").with_file(".github/baseline.yml", &file);
+    let mut org = FakeOrg::new("whmade").with_repo(repo.with_file("LICENSE", "MIT License\n"));
+
+    let out = definition.check(&mut org, &[]);
+
+    assert!(
+        out.contains(
+            "Invalid baseline file:\n\
+             - the exception for `file:LICENSE` still has the placeholder reason\n\
+             - the exception for `setting:has_wiki` still has the placeholder reason\n\n"
+        ),
+        "{out}"
+    );
+    assert!(org.pull_requests("plugins").is_empty(), "{out}");
+}
+
+#[test]
+fn pasted_diverge_snippets_with_reasons_keep_the_repo_as_it_is() {
+    let (definition, file) = pasted_snippets();
+    let file = file.replace(
+        "<why this repo differs>",
+        "MIT, matching the Claude plugins",
+    );
+    let repo = FakeRepo::new("plugins").with_file(".github/baseline.yml", &file);
+    let mut org = FakeOrg::new("whmade").with_repo(repo.with_file("LICENSE", "MIT License\n"));
+    let before = org.clone();
+
+    let out = definition.check(&mut org, &[]);
+
+    assert_eq!(org, before, "{out}");
+    assert_eq!(summary_row(&out, "plugins"), Some(row(0, 0, 1)), "{out}");
+}

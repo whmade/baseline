@@ -22,7 +22,10 @@ pub enum RepoStatus {
     Adopted,
 }
 
+/// Unknown keys make the file invalid: a misspelled `expected` would turn
+/// a compared item into an ignored one.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RepoBaselineFile {
     #[serde(deserialize_with = "explicit_layers")]
     pub layers: Vec<String>,
@@ -33,15 +36,30 @@ pub struct RepoBaselineFile {
 /// An entry of `exceptions:`: the repo diverges from the baseline on the
 /// item `check`.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Exception {
     check: CheckId,
     /// The value to compare the item with instead of the baseline's;
     /// without one, the check ignores the item.
+    #[serde(default, deserialize_with = "present")]
     expected: Option<serde_norway::Value>,
+    /// Why the repo diverges; required.
+    reason: Option<String>,
+}
+
+/// `Some` whenever the key is there, so a blank `expected:` ignores nothing.
+fn present<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<serde_norway::Value>, D::Error> {
+    serde_norway::Value::deserialize(deserializer).map(Some)
 }
 
 /// The layer every repo's layers start with.
 const BASE_LAYER: &str = "base";
+
+/// The reason in the exceptions snippets of reports, for the maintainer to
+/// replace.
+const REASON_PLACEHOLDER: &str = "<why this repo differs>";
 
 /// Reads a baseline file; `Err` says what makes it invalid.
 pub fn parse(text: &str) -> Result<RepoBaselineFile, String> {
@@ -69,6 +87,39 @@ impl RepoBaselineFile {
         }
         if self.layers.first().is_some_and(|first| first != BASE_LAYER) {
             problems.push(format!("the first layer must be `{BASE_LAYER}`"));
+        }
+        problems
+    }
+
+    /// What makes the exceptions invalid; `known` are the check ids of the
+    /// items the repo's layers define.
+    pub fn exception_problems(&self, known: &[CheckId]) -> Vec<String> {
+        let mut problems = Vec::new();
+        for (index, exception) in self.exceptions.iter().enumerate() {
+            let check = &exception.check;
+            let earlier = &self.exceptions[..index];
+            if earlier.iter().any(|other| other.check == *check) {
+                problems.push(format!("more than one exception for `{check}`"));
+            }
+            if !known.contains(check) {
+                problems.push(format!(
+                    "unknown check id `{check}`: no item of this repo's layers has it"
+                ));
+            } else if check.is_file() && exception.expected.is_some() {
+                problems.push(format!(
+                    "the exception for `{check}` has an `expected` value, but a file can \
+                     only be ignored"
+                ));
+            }
+            match exception.reason.as_deref().map(str::trim) {
+                None | Some("") => {
+                    problems.push(format!("the exception for `{check}` has no reason"));
+                }
+                Some(REASON_PLACEHOLDER) => problems.push(format!(
+                    "the exception for `{check}` still has the placeholder reason"
+                )),
+                Some(_) => {}
+            }
         }
         problems
     }
@@ -134,7 +185,7 @@ pub fn exceptions_snippet(entries: &[(CheckId, Option<String>)]) -> String {
         if let Some(expected) = expected {
             snippet.push_str(&format!("    expected: {expected}\n"));
         }
-        snippet.push_str("    reason: <why this repo differs>\n");
+        snippet.push_str(&format!("    reason: {REASON_PLACEHOLDER}\n"));
     }
     snippet
 }
