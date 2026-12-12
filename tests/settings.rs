@@ -159,6 +159,59 @@ fn a_new_repo_gets_one_issue_saying_how_to_comply_or_diverge_for_each_differing_
 }
 
 #[test]
+fn the_issue_sets_the_squash_commit_message_together_with_its_title() {
+    let definition = DefinitionDir::new().file(
+        "layers/base/settings.yml",
+        "squash_merge_commit_title: PR_TITLE\n\
+         squash_merge_commit_message: PR_BODY\n\
+         default_workflow_permissions: read\n",
+    );
+    let mut org = FakeOrg::new("whmade").with_repo(
+        FakeRepo::new("fresh").with_setting(Setting::DefaultWorkflowPermissions, "write"),
+    );
+
+    definition.check(&mut org, &[]);
+
+    let body = &org.issues("fresh")[0].body;
+    for expected in [
+        "### `setting:squash_merge_commit_title`\n\n\
+         Expected `PR_TITLE`, actual `COMMIT_OR_PR_TITLE`.\n",
+        "\ngh api -X PATCH repos/whmade/fresh -f squash_merge_commit_title=PR_TITLE\n",
+        "### `setting:squash_merge_commit_message`\n\n\
+         Expected `PR_BODY`, actual `COMMIT_MESSAGES`.\n",
+        "\ngh api -X PATCH repos/whmade/fresh \
+         -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=PR_BODY\n",
+        "\"Allow squash merging\" > default commit message",
+        "### `setting:default_workflow_permissions`\n\nExpected `read`, actual `write`.\n",
+        "under Settings > Actions > General > \"Workflow permissions\", or run",
+        "\ngh api -X PUT repos/whmade/fresh/actions/permissions/workflow \
+         -f default_workflow_permissions=read\n",
+        "  - check: setting:default_workflow_permissions\n    expected: write\n",
+    ] {
+        assert!(body.contains(expected), "{expected}\n{body}");
+    }
+}
+
+#[test]
+fn the_issue_keeps_the_squash_commit_title_if_the_baseline_has_none() {
+    let definition = DefinitionDir::new().file(
+        "layers/base/settings.yml",
+        "squash_merge_commit_message: COMMIT_MESSAGES\n",
+    );
+    let mut org = FakeOrg::new("whmade")
+        .with_repo(FakeRepo::new("fresh").with_setting(Setting::SquashMergeCommitMessage, "BLANK"));
+
+    definition.check(&mut org, &[]);
+
+    let command = "\ngh api -X PATCH repos/whmade/fresh \
+                   -f squash_merge_commit_title=$(gh api repos/whmade/fresh \
+                   --jq .squash_merge_commit_title) \
+                   -f squash_merge_commit_message=COMMIT_MESSAGES\n";
+    let body = &org.issues("fresh")[0].body;
+    assert!(body.contains(command), "{body}");
+}
+
+#[test]
 fn a_new_repo_whose_settings_all_match_gets_no_issue() {
     let definition = DefinitionDir::new().file(
         "layers/base/settings.yml",

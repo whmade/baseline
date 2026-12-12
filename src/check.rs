@@ -1,12 +1,13 @@
 //! `baseline check`: compares repos with the baseline and reports the drift.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 
 use anyhow::{Context, bail};
 
 use crate::definition::Definition;
 use crate::drift::{self, Drift, RepoState};
-use crate::github::{GitHub, Repo};
+use crate::github::{GitHub, Repo, Setting, SettingValue};
 use crate::marker::{Kind, OpenReports};
 use crate::repo_file::RepoStatus;
 use crate::reporter::Action;
@@ -121,7 +122,7 @@ fn check_repo(
         if options.dry_run {
             writeln!(out, "Would open {action}\n")?;
         } else {
-            let number = execute(github, repo, &action)?;
+            let number = execute(github, repo, &action, &expected_settings)?;
             writeln!(out, "Opened #{number}: {action}\n")?;
         }
         summary.newly_reported += action.drift_count();
@@ -130,7 +131,12 @@ fn check_repo(
 }
 
 /// Opens the PR or issue `action` asks for and returns its number.
-fn execute(github: &mut impl GitHub, repo: &Repo, action: &Action) -> anyhow::Result<u64> {
+fn execute(
+    github: &mut impl GitHub,
+    repo: &Repo,
+    action: &Action,
+    expected_settings: &BTreeMap<Setting, SettingValue>,
+) -> anyhow::Result<u64> {
     match action {
         Action::OpenBundlePr(bundle) => {
             let branch = free_branch(github, repo, reporter::BUNDLE_BRANCH)?;
@@ -139,7 +145,8 @@ fn execute(github: &mut impl GitHub, repo: &Repo, action: &Action) -> anyhow::Re
         }
         Action::OpenPr { .. } => bail!("opening a PR per drifted file is not implemented yet"),
         Action::OpenBundleIssue(bundle) => {
-            github.create_issue(repo, reporter::BUNDLE_ISSUE_TITLE, &bundle.body(repo))
+            let body = bundle.body(repo, expected_settings);
+            github.create_issue(repo, reporter::BUNDLE_ISSUE_TITLE, &body)
         }
         Action::OpenIssue { .. } => {
             bail!("opening an issue per drifted setting is not implemented yet")
