@@ -9,6 +9,12 @@ impl CheckId {
     pub fn file(path: &str) -> Self {
         Self(format!("file:{path}"))
     }
+
+    /// A check id read back from text the check wrote, such as a report
+    /// marker. Not validated.
+    pub fn from_text(text: &str) -> Self {
+        Self(text.to_string())
+    }
 }
 
 impl fmt::Display for CheckId {

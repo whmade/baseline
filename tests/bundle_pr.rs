@@ -87,7 +87,7 @@ fn a_rust_new_repos_bundle_pr_also_has_the_rust_files_and_declares_both_layers()
 }
 
 #[test]
-fn the_bundle_pr_body_lists_each_check_id_and_explains_comply_and_diverge() {
+fn the_bundle_pr_body_lists_each_check_id_explains_comply_and_diverge_and_carries_the_marker() {
     let definition = DefinitionDir::new()
         .file("layers/base/synced/LICENSE", "Apache License\n")
         .file("layers/base/starter/README.md", "Hello\n")
@@ -127,7 +127,47 @@ fn the_bundle_pr_body_lists_each_check_id_and_explains_comply_and_diverge() {
          \x20   reason: <why this repo differs>\n\
          \x20 - check: file:README.md\n\
          \x20   reason: <why this repo differs>\n\
-         ```\n"
+         ```\n\
+         \n\
+         <!-- baseline-report bundle\n\
+         file:.github/baseline.yml\n\
+         file:LICENSE\n\
+         file:README.md\n\
+         -->\n"
+    );
+}
+
+#[test]
+fn a_second_run_with_the_bundle_pr_open_opens_nothing_and_counts_the_drift_as_already_reported() {
+    let definition = DefinitionDir::new()
+        .file("layers/base/synced/LICENSE", "Apache License\n")
+        .file(BASELINE_FILE, BASELINE_FILE_TEMPLATE);
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("empty"));
+    definition.check(&mut org, &[]);
+    let after_first_run = org.clone();
+
+    let out = definition.check(&mut org, &[]);
+
+    assert_eq!(org, after_first_run, "{out}");
+    assert!(
+        out.contains(
+            "Already reported in #1:\n\
+             - file:.github/baseline.yml (missing)\n\
+             - file:LICENSE (missing)\n"
+        ),
+        "{out}"
+    );
+    assert_eq!(
+        summary_row(&out, "empty"),
+        Some(SummaryRow {
+            layers: "base".to_string(),
+            drift_found: 2,
+            newly_reported: 0,
+            already_reported: 2,
+            ignored_by_exception: 0,
+            warnings: 0,
+        }),
+        "{out}"
     );
 }
 
@@ -143,9 +183,5 @@ fn a_bundle_pr_with_only_the_baseline_file_offers_no_diverge() {
 
     let prs = org.pull_requests("aligned");
     assert_eq!(prs.len(), 1, "{out}");
-    assert!(
-        prs[0].body.ends_with("## Comply\n\nMerge this PR.\n"),
-        "{}",
-        prs[0].body
-    );
+    assert!(!prs[0].body.contains("## Diverge"), "{}", prs[0].body);
 }
