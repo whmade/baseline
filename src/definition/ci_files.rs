@@ -119,7 +119,7 @@ fn groups<'a>(dependabot: &'a Value, ecosystem: &str) -> Vec<&'a str> {
 
 #[test]
 fn callers_pin_baseline_workflows_to_the_release_from_the_template_context() {
-    let files = render("plain", &["base"]);
+    let files = render("rusty", &["base", "rust"]);
 
     let calls = baseline_calls(&files);
 
@@ -128,6 +128,7 @@ fn callers_pin_baseline_workflows_to_the_release_from_the_template_context() {
         called,
         BTreeSet::from([
             "news-fragment-check.yml",
+            "rust-checks.yml",
             "sticky-pr-comment.yml",
             "sync-labels.yml",
         ])
