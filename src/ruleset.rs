@@ -3,9 +3,9 @@
 //! targets), each rule by its `type`, and `bypass_actors`. Rulesets are
 //! given as GitHub's REST API reads and writes them.
 
-use std::iter;
+use std::{iter, mem};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::github::{Repo, Ruleset};
 
@@ -16,7 +16,8 @@ const REQUIRED_STATUS_CHECKS: &str = "required_status_checks";
 
 /// How to give a repo the `standard` ruleset: create it, or replace the
 /// repo's ruleset of the same name, whose id is `existing`. `standard`
-/// keeps the items the repo ignores as the repo has them.
+/// has the values the repo's exceptions expect, and keeps the items the
+/// repo ignores as the repo has them.
 #[derive(Clone)]
 pub struct Fix {
     pub standard: Value,
@@ -93,6 +94,65 @@ pub fn matches(expected: &Value, actual: &Value) -> bool {
             expected.iter().all(present) && actual.iter().all(prescribed)
         }
         _ => expected == actual,
+    }
+}
+
+/// Sets the item `name` of `ruleset` to `value`, as `item` reads it: the
+/// names of the required status checks, or else the rule's parameters. A
+/// check `ruleset` already requires keeps its entry, such as the app it is
+/// pinned to. Returns false, changing nothing, if the item can't have
+/// `value`: a rule without parameters is only `true`, any other item keeps
+/// the shape of its value in `ruleset`.
+pub fn set_item(ruleset: &mut Value, name: &str, value: &Value) -> bool {
+    let Some(current) = item(ruleset, name) else {
+        return false;
+    };
+    if current.is_boolean() {
+        return *value == current;
+    }
+    if !shaped_like(value, &current) {
+        return false;
+    }
+    if name == ENFORCEMENT || name == CONDITIONS || name == BYPASS_ACTORS {
+        ruleset[name] = value.clone();
+    } else if let Some(rules) = ruleset.get_mut("rules").and_then(Value::as_array_mut)
+        && let Some(rule) = rules.iter_mut().find(|rule| rule["type"] == name)
+    {
+        match value {
+            Value::Array(contexts) if name == REQUIRED_STATUS_CHECKS => {
+                let checks = &mut rule["parameters"][REQUIRED_STATUS_CHECKS];
+                let baseline = checks.take();
+                let baseline = baseline.as_array().into_iter().flatten();
+                let entry = |context: &Value| {
+                    let check = baseline.clone().find(|check| check["context"] == *context);
+                    check
+                        .cloned()
+                        .unwrap_or_else(|| json!({"context": context}))
+                };
+                *checks = contexts.iter().map(entry).collect();
+            }
+            parameters => rule["parameters"] = parameters.clone(),
+        }
+    }
+    true
+}
+
+/// Whether `value` has the JSON type of `model`, each key of an object
+/// and, in a list, entries shaped like one of `model`'s.
+fn shaped_like(value: &Value, model: &Value) -> bool {
+    match (value, model) {
+        (Value::Object(value), Value::Object(model)) => model.iter().all(|(key, model)| {
+            value
+                .get(key)
+                .is_some_and(|value| shaped_like(value, model))
+        }),
+        (Value::Array(value), Value::Array(model)) => {
+            model.is_empty()
+                || value
+                    .iter()
+                    .all(|value| model.iter().any(|model| shaped_like(value, model)))
+        }
+        _ => mem::discriminant(value) == mem::discriminant(model),
     }
 }
 
