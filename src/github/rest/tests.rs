@@ -8,13 +8,16 @@ use serde_json::{Value, json};
 use ureq::http::Method;
 
 use super::{JSON, RAW, Response, RestOrg, Transport, next_page};
-use crate::github::{GitHub, RefusedByPlan, Repo, Visibility};
+use crate::github::{GitHub, RefusedByPlan, Repo, Setting, SettingValue, Visibility};
+use Setting::*;
 
 const REPOS: &str = include_str!("fixtures/repos.json");
 const RELEASE: &str = include_str!("fixtures/release.json");
 const RULESETS: &str = include_str!("fixtures/rulesets.json");
 const RULESET: &str = include_str!("fixtures/ruleset.json");
 const REFUSED_BY_PLAN: &str = include_str!("fixtures/refused-by-plan.json");
+const REPO: &str = include_str!("fixtures/repo.json");
+const ALERTS_DISABLED: &str = include_str!("fixtures/vulnerability-alerts-disabled.json");
 const NOT_FOUND: &str = include_str!("fixtures/not-found.json");
 
 /// Answers each request (`GET /orgs/whmade/repos`, plus ` as <type>` unless
@@ -263,5 +266,142 @@ fn any_other_refusal_is_an_error() {
         format!("{error:#}"),
         "GET /repos/whmade/cssh-rs/rulesets?per_page=100: \
          GitHub answered 403: Resource not accessible by integration"
+    );
+}
+
+/// Every setting of `repo` the port reads.
+fn settings(org: &RestOrg, repo: &Repo) -> BTreeMap<Setting, Option<SettingValue>> {
+    let settings = [
+        HasWiki,
+        HasProjects,
+        AllowMergeCommit,
+        AllowSquashMerge,
+        SquashMergeCommitTitle,
+        SquashMergeCommitMessage,
+        AllowRebaseMerge,
+        AllowUpdateBranch,
+        AllowAutoMerge,
+        DeleteBranchOnMerge,
+        DefaultWorkflowPermissions,
+        PrivateVulnerabilityReporting,
+        DependabotAlerts,
+        DependabotSecurityUpdates,
+        SecretScanning,
+        SecretScanningPushProtection,
+    ];
+    let read = |setting| (setting, org.read_setting(repo, setting).unwrap());
+    settings.into_iter().map(read).collect()
+}
+
+/// Answers the setting reads of whmade/`name`: the repo itself with
+/// `repo`, workflow permissions and security updates as on cssh-rs.
+fn settings_replay(name: &str, repo: &str) -> Replay {
+    let path = format!("GET /repos/whmade/{name}");
+    let workflow =
+        r#"{"default_workflow_permissions":"read","can_approve_pull_request_reviews":true}"#;
+    Replay::default()
+        .answer(&path, 200, repo)
+        .answer(
+            &format!("{path}/actions/permissions/workflow"),
+            200,
+            workflow,
+        )
+        .answer(
+            &format!("{path}/automated-security-fixes"),
+            200,
+            r#"{"enabled":true,"paused":false}"#,
+        )
+}
+
+#[test]
+fn reads_each_setting_from_where_github_keeps_it() {
+    let org = settings_replay("cssh-rs", REPO)
+        .answer(
+            "GET /repos/whmade/cssh-rs/private-vulnerability-reporting",
+            200,
+            r#"{"enabled":false}"#,
+        )
+        .answer("GET /repos/whmade/cssh-rs/vulnerability-alerts", 204, "")
+        .org();
+
+    let settings = settings(&org, &repo("cssh-rs", Visibility::Public));
+
+    let expected = BTreeMap::from([
+        (HasWiki, Some(false.into())),
+        (HasProjects, Some(true.into())),
+        (AllowMergeCommit, Some(false.into())),
+        (AllowSquashMerge, Some(true.into())),
+        (SquashMergeCommitTitle, Some("COMMIT_OR_PR_TITLE".into())),
+        (SquashMergeCommitMessage, Some("COMMIT_MESSAGES".into())),
+        (AllowRebaseMerge, Some(true.into())),
+        (AllowUpdateBranch, Some(false.into())),
+        (AllowAutoMerge, Some(true.into())),
+        (DeleteBranchOnMerge, Some(true.into())),
+        (DefaultWorkflowPermissions, Some("read".into())),
+        (PrivateVulnerabilityReporting, Some(false.into())),
+        (DependabotAlerts, Some(true.into())),
+        (DependabotSecurityUpdates, Some(true.into())),
+        (SecretScanning, Some("disabled".into())),
+        (SecretScanningPushProtection, Some("disabled".into())),
+    ]);
+    assert_eq!(settings, expected);
+}
+
+#[test]
+fn a_private_free_repo_has_no_value_for_what_its_plan_lacks() {
+    let git_foo = r#"{"name":"git-foo","private":true,"security_and_analysis":null}"#;
+    let org = settings_replay("git-foo", git_foo)
+        .answer(
+            "GET /repos/whmade/git-foo/private-vulnerability-reporting",
+            404,
+            NOT_FOUND,
+        )
+        .answer(
+            "GET /repos/whmade/git-foo/vulnerability-alerts",
+            404,
+            ALERTS_DISABLED,
+        )
+        .org();
+
+    let settings = settings(&org, &repo("git-foo", Visibility::Private));
+
+    assert_eq!(settings[&PrivateVulnerabilityReporting], None);
+    assert_eq!(settings[&SecretScanning], None);
+    assert_eq!(settings[&SecretScanningPushProtection], None);
+    assert_eq!(settings[&DependabotAlerts], Some(false.into()));
+}
+
+#[test]
+fn a_public_repo_hiding_a_setting_is_an_error() {
+    let org = Replay::default()
+        .answer(
+            "GET /repos/whmade/cssh-rs/private-vulnerability-reporting",
+            404,
+            NOT_FOUND,
+        )
+        .answer(
+            "GET /repos/whmade/cssh-rs/vulnerability-alerts",
+            404,
+            NOT_FOUND,
+        )
+        .answer("GET /repos/whmade/cssh-rs", 200, r#"{"has_wiki":false}"#)
+        .org();
+    let cssh_rs = repo("cssh-rs", Visibility::Public);
+
+    let reporting = org.read_setting(&cssh_rs, PrivateVulnerabilityReporting);
+    let alerts = org.read_setting(&cssh_rs, DependabotAlerts);
+    let scanning = org.read_setting(&cssh_rs, SecretScanning);
+
+    assert_eq!(
+        format!("{:#}", reporting.unwrap_err()),
+        "GET /repos/whmade/cssh-rs/private-vulnerability-reporting: GitHub answered 404: Not Found"
+    );
+    assert_eq!(
+        format!("{:#}", alerts.unwrap_err()),
+        "GET /repos/whmade/cssh-rs/vulnerability-alerts: GitHub answered 404: Not Found"
+    );
+    assert_eq!(
+        format!("{:#}", scanning.unwrap_err()),
+        "GitHub returned no value"
     );
 }

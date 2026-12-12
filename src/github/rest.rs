@@ -23,6 +23,9 @@ const RAW: &str = "application/vnd.github.raw+json";
 /// The start of GitHub Free's 403 for a feature it lacks on a private repo
 /// (probe of git-foo); it says "Pro" for an org too.
 const PLAN_REFUSAL: &str = "Upgrade to GitHub Pro or make this repository public";
+/// GitHub's 404 message when a repo's Dependabot alerts are off; a plain
+/// "Not Found" means the token can't see them.
+const ALERTS_DISABLED: &str = "Vulnerability alerts are disabled.";
 
 /// The org `owner` on github.com.
 pub struct RestOrg {
@@ -110,6 +113,64 @@ impl RestOrg {
     fn repo_path(&self, repo: &str) -> String {
         format!("/repos/{}/{repo}", self.owner)
     }
+
+    /// The JSON value of `setting` on `repo`, `null` if GitHub returns none.
+    fn setting_json(&self, repo: &Repo, setting: Setting) -> anyhow::Result<Value> {
+        let path = self.repo_path(&repo.name);
+        let name = setting.name();
+        Ok(match setting {
+            Setting::DefaultWorkflowPermissions => {
+                let permissions: Value =
+                    self.get(&format!("{path}/actions/permissions/workflow"))?;
+                permissions[name].clone()
+            }
+            Setting::PrivateVulnerabilityReporting => {
+                let path = format!("{path}/private-vulnerability-reporting");
+                // A private repo answers 404: it can't have the feature.
+                let reporting: Option<Value> = match repo.visibility {
+                    Visibility::Private => self.get_optional(&path)?,
+                    Visibility::Public => Some(self.get(&path)?),
+                };
+                reporting.map_or(Value::Null, |reporting| reporting["enabled"].clone())
+            }
+            Setting::DependabotAlerts => {
+                let path = format!("{path}/vulnerability-alerts");
+                let enabled = self.request(Method::GET, &path, JSON, None, |response| {
+                    match response.status {
+                        204 => Ok(true),
+                        404 if message(&response) == ALERTS_DISABLED => Ok(false),
+                        _ => bail!(
+                            "GitHub answered {}, not 204 or 404",
+                            success(response)?.status
+                        ),
+                    }
+                })?;
+                Value::Bool(enabled)
+            }
+            Setting::DependabotSecurityUpdates => {
+                let fixes: Value = self.get(&format!("{path}/automated-security-fixes"))?;
+                fixes["enabled"].clone()
+            }
+            // `security_and_analysis` is null on a private repo on GitHub Free.
+            Setting::SecretScanning | Setting::SecretScanningPushProtection => {
+                let repo_json: Value = self.get(&path)?;
+                repo_json["security_and_analysis"][name]["status"].clone()
+            }
+            Setting::HasWiki
+            | Setting::HasProjects
+            | Setting::AllowMergeCommit
+            | Setting::AllowSquashMerge
+            | Setting::SquashMergeCommitTitle
+            | Setting::SquashMergeCommitMessage
+            | Setting::AllowRebaseMerge
+            | Setting::AllowUpdateBranch
+            | Setting::AllowAutoMerge
+            | Setting::DeleteBranchOnMerge => {
+                let repo_json: Value = self.get(&path)?;
+                repo_json[name].clone()
+            }
+        })
+    }
 }
 
 /// `response` if GitHub answered with success, else the error:
@@ -189,8 +250,13 @@ impl GitHub for RestOrg {
         Ok(release.map(|release| release.tag_name))
     }
 
-    fn read_setting(&self, _: &Repo, _: Setting) -> anyhow::Result<Option<SettingValue>> {
-        bail!("the REST port can't read settings yet")
+    fn read_setting(&self, repo: &Repo, setting: Setting) -> anyhow::Result<Option<SettingValue>> {
+        let value = self.setting_json(repo, setting)?;
+        // A public repo has every setting, so none means the token can't see it.
+        if value.is_null() && repo.visibility == Visibility::Public {
+            bail!("GitHub returned no value");
+        }
+        serde_json::from_value(value).context("reading GitHub's answer")
     }
 
     fn read_rulesets(&self, repo: &Repo) -> anyhow::Result<Vec<Ruleset>> {
