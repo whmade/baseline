@@ -167,8 +167,9 @@ fn execute(
             let body = bundle.body(repo, expected_settings);
             github.create_issue(repo, reporter::BUNDLE_ISSUE_TITLE, &body)
         }
-        Action::OpenIssue { .. } => {
-            bail!("opening an issue per drifted setting is not implemented yet")
+        Action::OpenIssue(issue) => {
+            let body = issue.body(repo, expected_settings);
+            github.create_issue(repo, &issue.title(), &body)
         }
     }
 }

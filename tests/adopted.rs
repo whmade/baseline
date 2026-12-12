@@ -176,3 +176,106 @@ fn a_closed_file_pr_whose_drift_persists_is_reported_again_from_a_new_branch() {
     assert_eq!(org.branch("drifted", &first.head).cloned(), first_branch);
     assert_eq!(summary_row(&out, "drifted"), Some(row(2, 1, 1)), "{out}");
 }
+
+/// Prescribes two settings that differ on a fresh repo.
+fn wiki_and_projects_off() -> DefinitionDir {
+    DefinitionDir::new().file(
+        "layers/base/settings.yml",
+        "has_wiki: false\nhas_projects: false\n",
+    )
+}
+
+#[test]
+fn an_adopted_repo_gets_one_issue_per_drifted_setting() {
+    let definition = wiki_and_projects_off();
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("drifted"));
+    let settings = org.settings("drifted").clone();
+
+    let out = definition.check(&mut org, &[]);
+
+    let [wiki, projects] = org.issues("drifted") else {
+        panic!("{out}")
+    };
+    assert_eq!(wiki.title, "Set has_wiki to false");
+    assert!(wiki.open);
+    assert_eq!(
+        wiki.body,
+        "This setting of whmade/drifted differs from the baseline. Either \
+         comply by changing it, or diverge by declaring an exception with the \
+         reason this repo differs. Once this issue is closed, the next check \
+         reports the setting again if it still differs.\n\
+         \n\
+         ### `setting:has_wiki`\n\
+         \n\
+         Expected `false`, actual `true`.\n\
+         \n\
+         Comply in the GitHub UI under Settings > General > Features > \"Wikis\", or run:\n\
+         \n\
+         ```sh\n\
+         gh api -X PATCH repos/whmade/drifted -F has_wiki=false\n\
+         ```\n\
+         \n\
+         Diverge by adding this exception to `.github/baseline.yml`:\n\
+         \n\
+         ```yaml\n\
+         exceptions:\n\
+         \x20 - check: setting:has_wiki\n\
+         \x20   expected: true\n\
+         \x20   reason: <why this repo differs>\n\
+         ```\n\
+         \n\
+         <!-- baseline-report item\n\
+         setting:has_wiki\n\
+         -->\n"
+    );
+    assert_eq!(projects.title, "Set has_projects to false");
+    for expected in [
+        "\n### `setting:has_projects`\n\nExpected `false`, actual `true`.\n",
+        "\ngh api -X PATCH repos/whmade/drifted -F has_projects=false\n",
+        "  - check: setting:has_projects\n    expected: true\n",
+        "\n<!-- baseline-report item\nsetting:has_projects\n-->\n",
+    ] {
+        assert!(
+            projects.body.contains(expected),
+            "{expected}\n{}",
+            projects.body
+        );
+    }
+    assert!(
+        out.contains(
+            "Opened #1: issue for setting:has_wiki (expected false, actual true)\n\n\
+             Opened #2: issue for setting:has_projects (expected false, actual true)\n\n"
+        ),
+        "{out}"
+    );
+    assert_eq!(summary_row(&out, "drifted"), Some(row(2, 2, 0)), "{out}");
+    assert_eq!(org.settings("drifted"), &settings);
+}
+
+#[test]
+fn an_open_setting_issue_suppresses_a_new_one_but_a_closed_one_is_reported_again() {
+    let definition = wiki_and_projects_off();
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("drifted"));
+    definition.check(&mut org, &[]);
+    org.close_issue("drifted", 1);
+
+    let out = definition.check(&mut org, &[]);
+
+    let [closed, open, again] = org.issues("drifted") else {
+        panic!("{out}")
+    };
+    assert!(!closed.open);
+    assert!(open.open);
+    assert!(again.open);
+    assert_eq!(again.title, closed.title);
+    assert_eq!(again.body, closed.body);
+    assert!(
+        out.contains(
+            "Already reported in #2:\n\
+             - setting:has_projects (expected false, actual true)\n\n\
+             Opened #3: issue for setting:has_wiki (expected false, actual true)\n"
+        ),
+        "{out}"
+    );
+    assert_eq!(summary_row(&out, "drifted"), Some(row(2, 1, 1)), "{out}");
+}
