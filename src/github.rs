@@ -146,6 +146,20 @@ impl fmt::Display for RefusedByPlan {
 
 impl std::error::Error for RefusedByPlan {}
 
+/// The error of a merge GitHub refuses because the PR's head is no longer
+/// the commit the merge was asked for: 409 "Head branch was modified.
+/// Review and try the merge again."
+#[derive(Debug)]
+pub struct HeadMoved;
+
+impl fmt::Display for HeadMoved {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("GitHub refused the merge: the PR's head moved")
+    }
+}
+
+impl std::error::Error for HeadMoved {}
+
 /// A ruleset of a repo.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ruleset {
@@ -235,7 +249,7 @@ pub trait GitHub {
 
     /// Squash merges PR `number` of `repo` if its head is still the commit
     /// `sha`: `PUT pulls/{number}/merge` with `merge_method: squash` and
-    /// `sha`, which GitHub refuses if the head moved.
+    /// `sha`. Fails with [`HeadMoved`] if the head moved.
     fn squash_merge(&mut self, repo: &Repo, number: u64, sha: &str) -> anyhow::Result<()>;
 }
 

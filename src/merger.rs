@@ -6,7 +6,9 @@ use anyhow::Context;
 
 use crate::check_id::CheckId;
 use crate::definition::Definition;
-use crate::github::{CheckRun, GitHub, MOST_LISTED_COMMITS, PullRequest, PullRequestCommit, Repo};
+use crate::github::{
+    CheckRun, GitHub, HeadMoved, MOST_LISTED_COMMITS, PullRequest, PullRequestCommit, Repo,
+};
 use crate::repo_file::{self, RepoBaselineFile};
 use crate::ruleset::{self, REQUIRED_STATUS_CHECKS};
 
@@ -72,10 +74,16 @@ fn merge_repo(
             None if options.dry_run => {
                 writeln!(out, "- Would merge #{number} \"{title}\" at {sha}")?;
             }
-            None => {
-                github.squash_merge(repo, number, sha)?;
-                writeln!(out, "- Merged #{number} \"{title}\" at {sha}")?;
-            }
+            None => match github.squash_merge(repo, number, sha) {
+                Ok(()) => writeln!(out, "- Merged #{number} \"{title}\" at {sha}")?,
+                // The new head is unchecked; the next run checks it.
+                Err(error) if error.is::<HeadMoved>() => writeln!(
+                    out,
+                    "- Skipped #{number} \"{title}\": its head moved after the merger checked \
+                     {sha}, so GitHub refused the merge"
+                )?,
+                Err(error) => return Err(error),
+            },
         }
     }
     writeln!(out)?;
