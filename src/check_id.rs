@@ -18,6 +18,11 @@ impl CheckId {
         Self(format!("setting:{}", setting.name()))
     }
 
+    /// The check id of the ruleset item `item`, such as `deletion`.
+    pub fn ruleset(item: &str) -> Self {
+        Self(format!("ruleset:{item}"))
+    }
+
     /// A check id read back from text the check wrote, such as a report
     /// marker. Not validated.
     pub fn from_text(text: &str) -> Self {

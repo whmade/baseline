@@ -9,6 +9,7 @@ mod marker;
 mod merger;
 mod repo_file;
 mod reporter;
+mod ruleset;
 mod setting;
 mod summary;
 

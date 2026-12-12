@@ -94,6 +94,15 @@ impl fmt::Display for RefusedByPlan {
 
 impl std::error::Error for RefusedByPlan {}
 
+/// A ruleset of a repo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ruleset {
+    pub id: u64,
+    /// The ruleset as GitHub's REST API returns it: `name`, `target`,
+    /// `enforcement`, `conditions`, `rules`, `bypass_actors`, ...
+    pub body: serde_json::Value,
+}
+
 /// An issue of a repo.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Issue {
@@ -117,6 +126,11 @@ pub trait GitHub {
 
     /// The value of `setting` on `repo`, `None` if GitHub returns none.
     fn read_setting(&self, repo: &Repo, setting: Setting) -> anyhow::Result<Option<SettingValue>>;
+
+    /// Every ruleset of `repo`, with its rules. GitHub's list holds only
+    /// summaries, so this is `GET rulesets/{id}` for each; GitHub returns
+    /// `bypass_actors` only to callers that may change the ruleset.
+    fn read_rulesets(&self, repo: &Repo) -> anyhow::Result<Vec<Ruleset>>;
 
     /// Every open PR of `repo`.
     fn list_open_pull_requests(&self, repo: &Repo) -> anyhow::Result<Vec<PullRequest>>;

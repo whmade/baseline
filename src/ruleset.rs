@@ -1,0 +1,58 @@
+//! The items of a ruleset, each its own check id `ruleset:<item>`:
+//! `conditions` (the branches it targets), each rule by its `type`, and
+//! `bypass_actors`. Rulesets are given as GitHub's REST API reads and writes
+//! them.
+
+use std::iter;
+
+use serde_json::Value;
+
+use crate::github::Ruleset;
+
+const CONDITIONS: &str = "conditions";
+const BYPASS_ACTORS: &str = "bypass_actors";
+const REQUIRED_STATUS_CHECKS: &str = "required_status_checks";
+
+/// Every item `ruleset` has, as (name, value): `conditions`, then each rule
+/// in its order, then `bypass_actors`.
+pub fn items(ruleset: &Value) -> Vec<(String, Value)> {
+    let rules = ruleset["rules"].as_array().into_iter().flatten();
+    let rule_types = rules.filter_map(|rule| rule["type"].as_str());
+    iter::once(CONDITIONS)
+        .chain(rule_types)
+        .chain(iter::once(BYPASS_ACTORS))
+        .filter_map(|name| Some((name.to_string(), item(ruleset, name)?)))
+        .collect()
+}
+
+/// The value of the item `name` of `ruleset`, `None` if it has none. A
+/// rule's value is its parameters, or `true` if it takes none. Required
+/// status checks are the list of their names, the value an exception
+/// expects for them.
+pub fn item(ruleset: &Value, name: &str) -> Option<Value> {
+    if name == CONDITIONS || name == BYPASS_ACTORS {
+        return ruleset.get(name).cloned();
+    }
+    let rules = ruleset["rules"].as_array()?;
+    let rule = rules.iter().find(|rule| rule["type"] == name)?;
+    let Some(parameters) = rule.get("parameters").filter(|value| !value.is_null()) else {
+        return Some(Value::Bool(true));
+    };
+    if name == REQUIRED_STATUS_CHECKS {
+        let checks = parameters[REQUIRED_STATUS_CHECKS].as_array()?;
+        return Some(
+            checks
+                .iter()
+                .map(|check| check["context"].clone())
+                .collect(),
+        );
+    }
+    Some(parameters.clone())
+}
+
+/// The ruleset among `rulesets` that has the `standard` ruleset's name.
+pub fn find<'a>(standard: &Value, rulesets: &'a [Ruleset]) -> Option<&'a Ruleset> {
+    rulesets
+        .iter()
+        .find(|ruleset| ruleset.body["name"] == standard["name"])
+}

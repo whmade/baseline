@@ -3,9 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use serde_json::Value;
+
 use crate::check_id::CheckId;
 use crate::definition::{ExpectedFile, FileKind, RetiredFile};
-use crate::github::{Setting, SettingValue};
+use crate::github::{Ruleset, Setting, SettingValue};
+use crate::ruleset;
 
 /// What a repo actually has.
 #[derive(Default)]
@@ -65,6 +68,13 @@ pub enum Drift {
         expected: SettingValue,
         actual: Option<SettingValue>,
     },
+    /// An item of the standard ruleset has another value than the
+    /// baseline's, or the repo lacks it.
+    ChangedRulesetItem {
+        /// The item's name, its check id without `ruleset:`.
+        item: String,
+        actual: Option<Value>,
+    },
 }
 
 impl Drift {
@@ -74,6 +84,7 @@ impl Drift {
             | Drift::ChangedFile { path, .. }
             | Drift::RetiredFile { path, .. } => CheckId::file(path),
             Drift::ChangedSetting { setting, .. } => CheckId::setting(*setting),
+            Drift::ChangedRulesetItem { item, .. } => CheckId::ruleset(item),
         }
     }
 
@@ -85,8 +96,12 @@ impl Drift {
         }
     }
 
+    /// Whether the drift is a setting's; a ruleset item is a setting too.
     pub fn is_setting(&self) -> bool {
-        matches!(self, Drift::ChangedSetting { .. })
+        matches!(
+            self,
+            Drift::ChangedSetting { .. } | Drift::ChangedRulesetItem { .. }
+        )
     }
 }
 
@@ -102,6 +117,8 @@ impl fmt::Display for Drift {
                 Some(actual) => format!("expected {expected}, actual {actual}"),
                 None => format!("expected {expected}, actual none"),
             },
+            Drift::ChangedRulesetItem { actual: None, .. } => "missing".to_string(),
+            Drift::ChangedRulesetItem { .. } => "differs".to_string(),
         };
         write!(f, "{} ({what})", self.check_id())
     }
@@ -154,6 +171,20 @@ pub fn detect_retired(retired: &[RetiredFile], actual: &RepoState) -> Vec<Drift>
         .map(|file| Drift::RetiredFile {
             path: file.path.clone(),
             replaced_by: file.replaced_by.clone(),
+        })
+        .collect()
+}
+
+/// Compares each item of the `standard` ruleset with the repo's ruleset of
+/// the same name among `rulesets`; without one, every item is missing.
+pub fn detect_ruleset(standard: &Value, rulesets: &[Ruleset]) -> Vec<Drift> {
+    let existing = ruleset::find(standard, rulesets);
+    ruleset::items(standard)
+        .into_iter()
+        .filter_map(|(item, expected)| {
+            let actual = existing.and_then(|existing| ruleset::item(&existing.body, &item));
+            let drifted = actual.as_ref() != Some(&expected);
+            drifted.then_some(Drift::ChangedRulesetItem { item, actual })
         })
         .collect()
 }
