@@ -88,6 +88,23 @@ fn a_differing_synced_file_is_drift_but_a_starter_file_with_any_content_is_not()
 }
 
 #[test]
+fn a_synced_file_differing_only_in_line_endings_is_not_drift() {
+    let definition = DefinitionDir::new().file(
+        "layers/base/synced/rust-toolchain.toml",
+        "[toolchain]\nchannel = \"1.100\"\n",
+    );
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("crlf").with_file(
+        "rust-toolchain.toml",
+        "[toolchain]\r\nchannel = \"1.100\"\r\n",
+    ));
+
+    let out = definition.check(&mut org, &["--dry-run"]);
+
+    assert!(!out.contains("Would open"), "{out}");
+    assert_eq!(summary_row(&out, "crlf"), Some(base_row(0)), "{out}");
+}
+
+#[test]
 fn rendered_files_contain_the_repo_name_where_the_template_asks_for_it() {
     let definition = DefinitionDir::new().file(
         "layers/base/synced/docs/agents/issue-tracker.md.jinja",

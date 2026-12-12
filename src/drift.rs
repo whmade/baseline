@@ -46,11 +46,18 @@ pub fn detect(expected: &[ExpectedFile], actual: &RepoState) -> Vec<Drift> {
             let path = file.path.clone();
             match actual.files.get(&file.path) {
                 None => Some(Drift::MissingFile { path }),
-                Some(content) if file.kind == FileKind::Synced && *content != file.content => {
+                Some(content)
+                    if file.kind == FileKind::Synced && !same_text(content, &file.content) =>
+                {
                     Some(Drift::ChangedFile { path })
                 }
                 Some(_) => None,
             }
         })
         .collect()
+}
+
+/// Treats CRLF and LF line endings as equal.
+fn same_text(actual: &str, expected: &str) -> bool {
+    actual.replace("\r\n", "\n") == expected.replace("\r\n", "\n")
 }
