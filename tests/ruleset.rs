@@ -237,3 +237,65 @@ fn a_disabled_ruleset_reports_its_enforcement() {
     );
     assert_eq!(summary_row(&out, "off"), Some(row(1)), "{out}");
 }
+
+/// The `gh api` command in a report: its command line up to the heredoc,
+/// and the JSON it sends.
+fn gh_api_command(body: &str) -> (&str, Value) {
+    let (_, command) = body.split_once("```sh\n").expect("a command");
+    let (line, rest) = command.split_once(" <<'EOF'\n").expect("a heredoc");
+    let (json, _) = rest.split_once("\nEOF\n```\n").expect("the heredoc's end");
+    (line, serde_json::from_str(json).expect("JSON"))
+}
+
+#[test]
+fn the_command_in_the_report_creates_the_standard_ruleset() {
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("fresh"));
+
+    definition().check(&mut org, &[]);
+
+    let body = &org.issues("fresh")[0].body;
+    let comply = "\n### `ruleset:bypass_actors`\n\n\
+                  Expected `[{\"actor_id\":1,\"actor_type\":\"User\",\"bypass_mode\":\"always\"}]`, \
+                  actual `none`.\n\
+                  \n\
+                  ### All ruleset items\n\
+                  \n\
+                  Comply with the ruleset in the GitHub UI under Settings > Rules > \
+                  Rulesets > New ruleset > New branch ruleset, or create the ruleset \
+                  \"baseline\" by running:\n\
+                  \n\
+                  ```sh\n";
+    assert!(body.contains(comply), "{body}");
+    assert_eq!(body.matches("```sh\n").count(), 1, "{body}");
+    let (line, ruleset) = gh_api_command(body);
+    assert_eq!(line, "gh api -X POST repos/whmade/fresh/rulesets --input -");
+    let mut created =
+        FakeOrg::new("whmade").with_repo(FakeRepo::new("fresh").with_ruleset(ruleset));
+    let out = definition().check(&mut created, &["--dry-run"]);
+    assert_eq!(summary_row(&out, "fresh"), Some(row(0)), "{out}");
+}
+
+#[test]
+fn the_command_in_the_report_updates_the_repos_ruleset_of_that_name() {
+    let mut ruleset = standard();
+    ruleset["rules"][0] = json!({"type": "creation"});
+    let mut org = FakeOrg::new("whmade").with_repo(
+        adopted("lax")
+            .with_ruleset(json!({"name": "tags", "target": "tag"}))
+            .with_ruleset(ruleset),
+    );
+
+    definition().check(&mut org, &[]);
+
+    let [issue] = org.issues("lax") else {
+        panic!("{:#?}", org.issues("lax"))
+    };
+    let comply = "\n### `ruleset:deletion`\n\nExpected `true`, actual `none`.\n\n\
+                  Comply with the ruleset in the GitHub UI under Settings > Rules > \
+                  Rulesets > \"baseline\", or run this, which replaces that ruleset \
+                  with the baseline's and drops whatever the repo added to it:\n";
+    assert!(issue.body.contains(comply), "{}", issue.body);
+    let (line, sent) = gh_api_command(&issue.body);
+    assert_eq!(line, "gh api -X PUT repos/whmade/lax/rulesets/2 --input -");
+    assert_eq!(sent, standard());
+}

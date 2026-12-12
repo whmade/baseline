@@ -7,12 +7,34 @@ use std::iter;
 
 use serde_json::Value;
 
-use crate::github::Ruleset;
+use crate::github::{Repo, Ruleset};
 
 const ENFORCEMENT: &str = "enforcement";
 const CONDITIONS: &str = "conditions";
 const BYPASS_ACTORS: &str = "bypass_actors";
 const REQUIRED_STATUS_CHECKS: &str = "required_status_checks";
+
+/// How to give a repo the `standard` ruleset: create it, or replace the
+/// repo's ruleset of the same name, whose id is `existing`.
+#[derive(Clone)]
+pub struct Fix {
+    pub standard: Value,
+    pub existing: Option<u64>,
+}
+
+impl Fix {
+    /// The command that creates or replaces the ruleset of `repo`; it sends
+    /// the standard ruleset as JSON on stdin.
+    pub fn gh_api_command(&self, repo: &Repo) -> String {
+        let path = format!("repos/{}/{}/rulesets", repo.owner, repo.name);
+        let (method, path) = match self.existing {
+            None => ("POST", path),
+            Some(id) => ("PUT", format!("{path}/{id}")),
+        };
+        let json = serde_json::to_string_pretty(&self.standard).expect("JSON values serialize");
+        format!("gh api -X {method} {path} --input - <<'EOF'\n{json}\nEOF")
+    }
+}
 
 /// Every item `ruleset` has, as (name, value): `enforcement`, `conditions`,
 /// then each rule in its order, then `bypass_actors`.

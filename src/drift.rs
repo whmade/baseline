@@ -75,6 +75,8 @@ pub enum Drift {
         item: String,
         expected: Value,
         actual: Option<Value>,
+        /// How to give the repo the whole standard ruleset.
+        fix: ruleset::Fix,
     },
 }
 
@@ -180,6 +182,10 @@ pub fn detect_retired(retired: &[RetiredFile], actual: &RepoState) -> Vec<Drift>
 /// the same name among `rulesets`; without one, every item is missing.
 pub fn detect_ruleset(standard: &Value, rulesets: &[Ruleset]) -> Vec<Drift> {
     let existing = ruleset::find(standard, rulesets);
+    let fix = ruleset::Fix {
+        standard: standard.clone(),
+        existing: existing.map(|existing| existing.id),
+    };
     ruleset::items(standard)
         .into_iter()
         .filter_map(|(item, expected)| {
@@ -187,10 +193,11 @@ pub fn detect_ruleset(standard: &Value, rulesets: &[Ruleset]) -> Vec<Drift> {
             let drifted = !actual
                 .as_ref()
                 .is_some_and(|actual| ruleset::matches(&expected, actual));
-            drifted.then_some(Drift::ChangedRulesetItem {
+            drifted.then(|| Drift::ChangedRulesetItem {
                 item,
                 expected,
                 actual,
+                fix: fix.clone(),
             })
         })
         .collect()
