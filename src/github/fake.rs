@@ -406,11 +406,14 @@ impl FakeRepo {
 
     /// Adds `update.commit` on top of `update.head`, which must still be the
     /// head of its branch: GitHub refuses a move that isn't a fast forward.
+    /// `update.merged` must head a branch, whose commits are its history: the
+    /// branch gains those it lacks, as GitHub then lists them on its PR.
     fn update_branch(&mut self, update: &BranchUpdate) -> anyhow::Result<String> {
         let branch = &update.branch;
-        let Some(head) = self.branches.get(branch).and_then(|commits| commits.last()) else {
+        let Some(mut commits) = self.branches.get(branch).cloned() else {
             bail!("{} has no branch {branch}", self.name);
         };
+        let head = commits.last().expect("a branch has a commit");
         if head.listed.sha != update.head {
             bail!(
                 "{branch} of {} moved since {}: not a fast forward",
@@ -419,9 +422,20 @@ impl FakeRepo {
             );
         }
         let files = self.committed(&head.files, &update.commit, &update.deleted)?;
+        if let Some(merged) = &update.merged {
+            let headed_by_merged = |history: &&Vec<FakeCommit>| {
+                history
+                    .last()
+                    .is_some_and(|head| head.listed.sha == *merged)
+            };
+            let Some(history) = self.branches.values().find(headed_by_merged) else {
+                bail!("{} has no branch at {merged}", self.name);
+            };
+            let missing = history.iter().filter(|commit| !commits.contains(commit));
+            commits.extend(missing.cloned().collect::<Vec<_>>());
+        }
         let commit = self.checks_commit(&update.commit.message, files);
         let sha = commit.listed.sha.clone();
-        let mut commits = self.branches[branch].clone();
         commits.push(commit);
         self.set_branch(branch, commits);
         Ok(sha)

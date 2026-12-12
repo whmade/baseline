@@ -804,6 +804,7 @@ fn branch_update() -> BranchUpdate {
     BranchUpdate {
         branch: "baseline/file-LICENSE".to_string(),
         head: HEAD.to_string(),
+        merged: None,
         commit: Commit {
             message: "Refresh to the current baseline".to_string(),
             files: BTreeMap::from([("LICENSE".to_string(), "Apache License 2.0\n".to_string())]),
@@ -853,6 +854,25 @@ fn updates_a_branch_with_a_commit_on_the_head_it_inspected_without_force() {
             (UPDATE_REF.to_string(), Some(moved)),
         ]
     );
+}
+
+#[test]
+fn a_merged_commit_becomes_the_second_parent() {
+    let replay = branch_writes().answer(UPDATE_REF, 200, r#"{"ref":"refs/heads/x"}"#);
+    let sent = replay.sent();
+    let mut org = replay.org();
+    let update = BranchUpdate {
+        merged: Some("below".to_string()),
+        ..branch_update()
+    };
+
+    org.update_branch(&repo("cssh-rs", Visibility::Public), &update)
+        .unwrap();
+
+    let sent = sent.borrow();
+    let commit = "POST /repos/whmade/cssh-rs/git/commits";
+    let (_, body) = sent.iter().find(|(request, _)| request == commit).unwrap();
+    assert_eq!(body.as_ref().unwrap()["parents"], json!([HEAD, "below"]));
 }
 
 #[test]

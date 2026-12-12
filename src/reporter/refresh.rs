@@ -69,6 +69,7 @@ pub fn refreshes<'a>(
             let update = BranchUpdate {
                 branch: pr.pull_request.head.clone(),
                 head,
+                merged: None,
                 commit: Commit {
                     message: MESSAGE.to_string(),
                     files: files.collect(),

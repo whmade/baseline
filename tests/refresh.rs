@@ -113,6 +113,7 @@ fn a_branch_update_fails_once_someone_pushed_after_the_check_found_the_head() {
     let update = BranchUpdate {
         branch: BRANCH.to_string(),
         head,
+        merged: None,
         commit: Commit {
             message: "Refresh".to_string(),
             files: [("LICENSE".to_string(), "Apache License 2.0\n".to_string())].into(),
