@@ -34,6 +34,8 @@ pub struct BundlePr {
 
 pub struct FilePr {
     drift: Drift,
+    /// The missing replacement of a retired `drift`, fixed by the same PR.
+    replacement: Option<Drift>,
 }
 
 pub struct BundleIssue {
@@ -77,9 +79,9 @@ pub fn plan(status: RepoStatus, drifts: Vec<Drift>, open: &OpenReports) -> Plan 
             }
             None => vec![Action::OpenBundlePr(BundlePr { drifts: unreported })],
         },
-        RepoStatus::Adopted => unreported
+        RepoStatus::Adopted => file_prs(unreported)
             .into_iter()
-            .map(|drift| Action::OpenPr(FilePr { drift }))
+            .map(Action::OpenPr)
             .collect(),
     };
     match (status, open.bundle(Kind::Issue)) {
@@ -105,13 +107,42 @@ pub fn plan(status: RepoStatus, drifts: Vec<Drift>, open: &OpenReports) -> Plan 
     }
 }
 
+/// One PR per drifted file, except that a retired file shares its PR with
+/// its missing replacement.
+fn file_prs(drifts: Vec<Drift>) -> Vec<FilePr> {
+    let replacements: Vec<String> = drifts
+        .iter()
+        .filter_map(|drift| drift.replaced_by().map(String::from))
+        .collect();
+    let mut missing_replacements = BTreeMap::new();
+    let mut others = Vec::new();
+    for drift in drifts {
+        match &drift {
+            Drift::MissingFile { path, .. } if replacements.contains(path) => {
+                missing_replacements.insert(path.clone(), drift);
+            }
+            _ => others.push(drift),
+        }
+    }
+    others
+        .into_iter()
+        .map(|drift| {
+            let replacement = drift
+                .replaced_by()
+                .and_then(|path| missing_replacements.remove(path));
+            FilePr { drift, replacement }
+        })
+        .collect()
+}
+
 impl Action {
     /// How many drift items this action reports.
     pub fn drift_count(&self) -> usize {
         match self {
             Action::OpenBundlePr(bundle) => bundle.drifts.len(),
             Action::OpenBundleIssue(bundle) => bundle.drifts.len(),
-            Action::OpenPr(_) | Action::OpenIssue(_) => 1,
+            Action::OpenPr(pr) => pr.drifts().count(),
+            Action::OpenIssue(_) => 1,
         }
     }
 }
@@ -223,8 +254,13 @@ impl FilePr {
     pub fn commit(&self) -> Commit {
         Commit {
             message: self.title(),
-            files: file_write(&self.drift).into_iter().collect(),
+            files: self.drifts().filter_map(file_write).collect(),
         }
+    }
+
+    /// The drift this PR fixes: the file's, then its replacement's.
+    fn drifts(&self) -> impl Iterator<Item = &Drift> {
+        std::iter::once(&self.drift).chain(&self.replacement)
     }
 
     /// The retired file this PR deletes, if any.
@@ -242,7 +278,7 @@ impl FilePr {
     }
 
     fn body(&self) -> String {
-        let check_id = self.drift.check_id();
+        let check_ids: Vec<CheckId> = self.drifts().map(Drift::check_id).collect();
         let (what, expected, actual, keep) = match &self.drift {
             Drift::MissingFile { path, .. } => (
                 format!("`{path}` is missing."),
@@ -256,7 +292,16 @@ impl FilePr {
                 "another version, as the diff shows",
                 format!("To keep `{path}` as it is, drop this PR's change to it"),
             ),
-            Drift::RetiredFile { path } => (
+            Drift::RetiredFile {
+                path,
+                replaced_by: Some(new),
+            } if self.replacement.is_some() => (
+                format!("`{path}` is retired from the baseline and replaced by `{new}`."),
+                "the replacement this PR adds, and no retired file",
+                "the retired file this PR deletes, and no replacement",
+                format!("To keep `{path}` instead of `{new}`, drop this PR's changes"),
+            ),
+            Drift::RetiredFile { path, .. } => (
                 format!("`{path}` is retired from the baseline and must not exist."),
                 "none",
                 "the file this PR deletes",
@@ -264,14 +309,21 @@ impl FilePr {
             ),
             Drift::ChangedSetting { .. } => unreachable!("a file PR holds only file drift"),
         };
+        let ids_label = match check_ids.len() {
+            1 => "Check id",
+            _ => "Check ids",
+        };
+        let ids: Vec<String> = check_ids.iter().map(|id| format!("`{id}`")).collect();
+        // An exception for the replacement keeps the retired file too.
+        let excepted = self.replacement.as_ref().unwrap_or(&self.drift).check_id();
         let marker = Marker {
             scope: Scope::Item,
-            check_ids: vec![check_id.clone()],
+            check_ids,
         };
         format!(
             "{what}\n\
              \n\
-             - Check id: `{check_id}`\n\
+             - {ids_label}: {ids}\n\
              - Expected: {expected}\n\
              - Actual: {actual}\n\
              \n\
@@ -290,8 +342,9 @@ impl FilePr {
              ```\n\
              \n\
              {marker}",
+            ids = ids.join(", "),
             baseline_file = repo_file::PATH,
-            snippet = repo_file::exceptions_snippet(&[(check_id.clone(), None)]),
+            snippet = repo_file::exceptions_snippet(&[(excepted, None)]),
         )
     }
 
@@ -300,7 +353,13 @@ impl FilePr {
         match &self.drift {
             Drift::MissingFile { path, .. } => format!("Add {path} from the baseline"),
             Drift::ChangedFile { path, .. } => format!("Update {path} to the baseline"),
-            Drift::RetiredFile { path } => format!("Delete {path}, retired from the baseline"),
+            Drift::RetiredFile {
+                path,
+                replaced_by: Some(new),
+            } if self.replacement.is_some() => {
+                format!("Replace {path} with {new} from the baseline")
+            }
+            Drift::RetiredFile { path, .. } => format!("Delete {path}, retired from the baseline"),
             Drift::ChangedSetting { .. } => unreachable!("a file PR holds only file drift"),
         }
     }
@@ -320,7 +379,7 @@ fn file_write(drift: &Drift) -> Option<(String, String)> {
 /// The path to delete to resolve a file drift, if it deletes.
 fn file_deletion(drift: &Drift) -> Option<String> {
     match drift {
-        Drift::RetiredFile { path } => Some(path.clone()),
+        Drift::RetiredFile { path, .. } => Some(path.clone()),
         Drift::MissingFile { .. } | Drift::ChangedFile { .. } => None,
         Drift::ChangedSetting { .. } => unreachable!("only file drift has a file fix"),
     }
@@ -339,7 +398,10 @@ impl fmt::Display for Action {
                 }
                 Ok(())
             }
-            Action::OpenPr(pr) => write!(f, "PR for {}", pr.drift),
+            Action::OpenPr(pr) => {
+                let drifts: Vec<String> = pr.drifts().map(ToString::to_string).collect();
+                write!(f, "PR for {}", drifts.join(" and "))
+            }
             Action::OpenBundleIssue(bundle) => {
                 let count = bundle.drifts.len();
                 let settings = if count == 1 { "setting" } else { "settings" };

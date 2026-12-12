@@ -146,3 +146,133 @@ fn a_repo_without_retired_files_gets_nothing_for_them() {
     assert_eq!(org, before, "{out}");
     assert_eq!(summary_row(&out, "clean"), Some(row(0, 0)), "{out}");
 }
+
+/// Retires `LICENSE.txt` in favour of the synced `LICENSE`.
+fn license_renamed() -> DefinitionDir {
+    DefinitionDir::new()
+        .file("layers/base/synced/LICENSE", "Apache License\n")
+        .file(
+            "layers/base/retired.yml",
+            "- path: LICENSE.txt\n  replaced_by: LICENSE\n",
+        )
+}
+
+#[test]
+fn a_retired_file_whose_replacement_is_missing_gets_one_pr_adding_it_and_deleting_the_old() {
+    let definition = license_renamed();
+    let mut org = FakeOrg::new("whmade")
+        .with_repo(adopted("old").with_file("LICENSE.txt", " Apache License"));
+
+    let out = definition.check(&mut org, &[]);
+
+    let [pr] = org.pull_requests("old")[..] else {
+        panic!("{out}")
+    };
+    assert_eq!(
+        pr.title,
+        "Replace LICENSE.txt with LICENSE from the baseline"
+    );
+    assert_eq!(pr.head, "baseline/file-LICENSE-txt");
+    assert_eq!(
+        org.pull_request_files("old", pr.number),
+        files(&[("LICENSE", "Apache License\n")])
+    );
+    assert_eq!(
+        org.pull_request_deletions("old", pr.number),
+        ["LICENSE.txt"]
+    );
+    assert_eq!(
+        pr.body,
+        "`LICENSE.txt` is retired from the baseline and replaced by `LICENSE`.\n\
+         \n\
+         - Check ids: `file:LICENSE.txt`, `file:LICENSE`\n\
+         - Expected: the replacement this PR adds, and no retired file\n\
+         - Actual: the retired file this PR deletes, and no replacement\n\
+         \n\
+         ## Comply\n\
+         \n\
+         Merge this PR.\n\
+         \n\
+         ## Diverge\n\
+         \n\
+         To keep `LICENSE.txt` instead of `LICENSE`, drop this PR's changes, \
+         then add this exception with your reason to `.github/baseline.yml` \
+         in this PR before merging, under its `exceptions:` key if it already \
+         has one:\n\
+         \n\
+         ```yaml\n\
+         exceptions:\n\
+         \x20 - check: file:LICENSE\n\
+         \x20   reason: <why this repo differs>\n\
+         ```\n\
+         \n\
+         <!-- baseline-report item\n\
+         file:LICENSE.txt\n\
+         file:LICENSE\n\
+         -->\n"
+    );
+    assert!(
+        out.contains("Opened #1: PR for file:LICENSE.txt (retired) and file:LICENSE (missing)\n"),
+        "{out}"
+    );
+    assert_eq!(summary_row(&out, "old"), Some(row(2, 2)), "{out}");
+}
+
+#[test]
+fn an_open_rename_pr_covers_both_files() {
+    let definition = license_renamed();
+    let mut org = FakeOrg::new("whmade")
+        .with_repo(adopted("old").with_file("LICENSE.txt", " Apache License"));
+    definition.check(&mut org, &[]);
+    let after_first_run = org.clone();
+
+    let out = definition.check(&mut org, &[]);
+
+    assert_eq!(org, after_first_run, "{out}");
+}
+
+#[test]
+fn an_exception_for_the_replacement_keeps_the_retired_file() {
+    let definition = license_renamed();
+    let file = "layers: [base]\n\
+                exceptions:\n\
+                \x20 - check: file:LICENSE\n\
+                \x20   reason: MIT, matching the Claude plugin ecosystem\n";
+    let mut org = FakeOrg::new("whmade").with_repo(
+        adopted("mit")
+            .with_file(".github/baseline.yml", file)
+            .with_file("LICENSE.txt", "MIT License\n"),
+    );
+    let before = org.clone();
+
+    let out = definition.check(&mut org, &[]);
+
+    assert_eq!(org, before, "{out}");
+    assert!(out.contains("- file:LICENSE.txt (retired)\n"), "{out}");
+}
+
+#[test]
+fn a_retired_file_whose_replacement_exists_gets_deleted_on_its_own() {
+    let definition = license_renamed();
+    let mut org = FakeOrg::new("whmade").with_repo(
+        adopted("both")
+            .with_file("LICENSE", "MIT License\n")
+            .with_file("LICENSE.txt", " Apache License"),
+    );
+
+    let out = definition.check(&mut org, &[]);
+
+    let [update, delete] = org.pull_requests("both")[..] else {
+        panic!("{out}")
+    };
+    assert_eq!(update.title, "Update LICENSE to the baseline");
+    assert_eq!(
+        delete.title,
+        "Delete LICENSE.txt, retired from the baseline"
+    );
+    assert!(org.pull_request_files("both", delete.number).is_empty());
+    assert_eq!(
+        org.pull_request_deletions("both", delete.number),
+        ["LICENSE.txt"]
+    );
+}
