@@ -105,9 +105,7 @@ pub fn detect(
             let expected = file.content.clone();
             match actual.files.get(&file.path) {
                 None => Some(Drift::MissingFile { path, expected }),
-                Some(content)
-                    if file.kind == FileKind::Synced && !same_text(content, &file.content) =>
-                {
+                Some(content) if differs(file, content) => {
                     Some(Drift::ChangedFile { path, expected })
                 }
                 Some(_) => None,
@@ -134,7 +132,53 @@ pub fn detect(
     (drifts, warnings)
 }
 
+/// Whether `actual`, the content of an existing file, differs from the
+/// rendered `file`. A caller pinned to another release doesn't: Dependabot
+/// owns the pin.
+fn differs(file: &ExpectedFile, actual: &str) -> bool {
+    match file.kind {
+        FileKind::Starter => false,
+        FileKind::Synced => !same_text(actual, &file.content),
+        FileKind::Caller => !same_text(&without_pins(actual), &without_pins(&file.content)),
+    }
+}
+
 /// Treats CRLF and LF line endings as equal.
 fn same_text(actual: &str, expected: &str) -> bool {
     actual.replace("\r\n", "\n") == expected.replace("\r\n", "\n")
+}
+
+/// `workflow` without the release of each call of a `baseline` workflow
+/// (`uses: whmade/baseline/.github/workflows/<file>@<release>`): the line
+/// ends at the `@`, so a version comment next to the pin goes too. A call
+/// pinned to anything but a release, like `@main`, keeps its ref.
+fn without_pins(workflow: &str) -> String {
+    let lines: Vec<&str> = workflow.split('\n').map(without_pin).collect();
+    lines.join("\n")
+}
+
+fn without_pin(line: &str) -> &str {
+    const CALL: &str = "/baseline/.github/workflows/";
+    let pin = line
+        .find(CALL)
+        .and_then(|call| line[call..].find('@').map(|at| call + at + 1))
+        .filter(|&pin| {
+            line[pin..]
+                .split_whitespace()
+                .next()
+                .is_some_and(is_release)
+        });
+    pin.map_or(line, |pin| &line[..pin])
+}
+
+/// Whether `reference` is a release tag like `v1.2.3`.
+fn is_release(reference: &str) -> bool {
+    let Some(version) = reference.strip_prefix('v') else {
+        return false;
+    };
+    let numbers: Vec<&str> = version.split('.').collect();
+    numbers.len() == 3
+        && numbers
+            .iter()
+            .all(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
 }

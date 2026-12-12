@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde_norway::Value;
 
-use super::{Definition, ExpectedFile};
+use super::{Definition, ExpectedFile, FileKind};
 use crate::github::{Repo, Visibility};
 
 fn render(repo: &str, layers: &[&str]) -> Vec<ExpectedFile> {
@@ -140,6 +140,19 @@ fn callers_pin_baseline_workflows_to_the_release_from_the_template_context() {
             reusable_workflow(file)["on"].get("workflow_call").is_some(),
             "{file} is a reusable workflow"
         );
+    }
+}
+
+#[test]
+fn exactly_the_files_calling_baseline_workflows_are_callers() {
+    let files = render("rusty", &["base", "rust"]);
+
+    for file in &files {
+        let calls_baseline = file
+            .content
+            .contains("uses: whmade/baseline/.github/workflows/");
+        let is_caller = file.kind == FileKind::Caller;
+        assert_eq!(calls_baseline, is_caller, "{} is a caller", file.path);
     }
 }
 

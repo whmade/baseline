@@ -1,12 +1,14 @@
 //! Baseline definition: loads the layers and renders their files for a repo.
 //!
-//! The definition is a directory: `layers/<layer>/{synced,starter}/<path>`.
+//! The definition is a directory:
+//! `layers/<layer>/{synced,starter,caller}/<path>`.
 //! A file whose name ends in `.jinja` is a template, rendered for each repo
 //! and placed at its path without the suffix; any other file is used as is.
 //! `layers/<layer>/settings.yml` maps setting names to the values a repo
 //! with that layer must have.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -45,12 +47,26 @@ enum Content {
     Template(String),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FileKind {
     /// Must match the baseline's version, rendered for the repo.
     Synced,
     /// Must exist; its content is never compared.
     Starter,
+    /// A synced workflow calling a reusable workflow of `baseline`: must
+    /// match the baseline's version except for the release it pins.
+    Caller,
+}
+
+/// The kind's directory in a layer.
+impl fmt::Display for FileKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            FileKind::Synced => "synced",
+            FileKind::Starter => "starter",
+            FileKind::Caller => "caller",
+        })
+    }
 }
 
 /// A file a repo must have, rendered for that repo.
@@ -128,6 +144,7 @@ impl Definition {
             let kind = match kind_dir.as_str() {
                 "synced" => FileKind::Synced,
                 "starter" => FileKind::Starter,
+                "caller" => FileKind::Caller,
                 SETTINGS_FILE => {
                     let text = fs::read_to_string(&path)
                         .with_context(|| format!("reading {}", path.display()))?;
@@ -159,12 +176,13 @@ impl Definition {
                         content: Content::Verbatim(source),
                     },
                 };
-                if files
+                if let Some(other) = files
                     .iter()
-                    .any(|other: &DefinedFile| other.path == file.path)
+                    .find(|other: &&DefinedFile| other.path == file.path)
                 {
+                    let (first, second) = (other.kind.min(kind), other.kind.max(kind));
                     bail!(
-                        "{} is both synced and starter in {}",
+                        "{} is both {first} and {second} in {}",
                         file.path,
                         dir.display()
                     );
