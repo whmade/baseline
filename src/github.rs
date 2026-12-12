@@ -31,6 +31,17 @@ pub struct PullRequest {
     pub base: String,
     pub title: String,
     pub body: String,
+    /// The commit its head branch points at (`.head.sha`).
+    pub head_sha: String,
+}
+
+/// A check run on a commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckRun {
+    pub name: String,
+    /// How it ended (`success`, `failure`, `skipped`, `neutral`,
+    /// `cancelled`, ...); `None` while it is queued or running.
+    pub conclusion: Option<String>,
 }
 
 /// A PR to open: into a repo's default branch, or in a stack into the
@@ -148,6 +159,11 @@ pub trait GitHub {
 
     /// The open issues of `repo`, without PRs.
     fn list_open_issues(&self, repo: &Repo) -> anyhow::Result<Vec<Issue>>;
+
+    /// The check runs on commit `sha` of `repo`: `GET
+    /// commits/{sha}/check-runs`, whose default `filter=latest` leaves out
+    /// the runs a rerun replaced.
+    fn list_check_runs(&self, repo: &Repo, sha: &str) -> anyhow::Result<Vec<CheckRun>>;
 
     /// Whether `repo` has a branch called `name`.
     fn branch_exists(&self, repo: &Repo, name: &str) -> anyhow::Result<bool>;

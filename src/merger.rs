@@ -1,5 +1,5 @@
 //! Merger: selects green Dependabot PRs and decides which to merge. So far
-//! it shows the checks each repo requires.
+//! it only says which PRs it would merge.
 
 use std::io::Write;
 
@@ -7,9 +7,12 @@ use anyhow::Context;
 
 use crate::check_id::CheckId;
 use crate::definition::Definition;
-use crate::github::{GitHub, Repo};
+use crate::github::{CheckRun, GitHub, PullRequest, Repo};
 use crate::repo_file::{self, RepoBaselineFile};
 use crate::ruleset::{self, REQUIRED_STATUS_CHECKS};
+
+/// The conclusions that pass a required check, as GitHub counts them.
+const PASSING: [&str; 3] = ["success", "skipped", "neutral"];
 
 #[derive(Debug, clap::Args)]
 pub struct Options {}
@@ -27,7 +30,7 @@ pub fn run(
     Ok(())
 }
 
-/// Shows the checks `repo` requires.
+/// Says which open PRs of `repo` may be merged and why it skips the others.
 fn merge_repo(
     definition: &Definition,
     github: &impl GitHub,
@@ -35,12 +38,26 @@ fn merge_repo(
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     writeln!(out, "## {}/{}\n", repo.owner, repo.name)?;
-    let required = match required_checks(definition, github, repo)? {
+    let required = required_checks(definition, github, repo)?;
+    let shown = match &required {
         None => "unknown, the baseline file is invalid".to_string(),
         Some(checks) if checks.is_empty() => "none".to_string(),
         Some(checks) => checks.join(", "),
     };
-    writeln!(out, "Required checks: {required}\n")?;
+    writeln!(out, "Required checks: {shown}\n")?;
+    let prs = github.list_open_pull_requests(repo)?;
+    if prs.is_empty() {
+        writeln!(out, "No open PRs.\n")?;
+        return Ok(());
+    }
+    for pr in &prs {
+        let (number, title, sha) = (pr.number, &pr.title, &pr.head_sha);
+        match objection(github, repo, pr, required.as_deref())? {
+            Some(reason) => writeln!(out, "- Skipped #{number} \"{title}\": {reason}")?,
+            None => writeln!(out, "- Would merge #{number} \"{title}\" at {sha}")?,
+        }
+    }
+    writeln!(out)?;
     Ok(())
 }
 
@@ -89,4 +106,42 @@ fn required_checks(
         return Ok(None);
     }
     Ok(serde_json::from_value(checks).ok())
+}
+
+/// Why `pr` mustn't be merged, `None` if it may. `required` are the checks
+/// of its repo, `None` if unknown.
+fn objection(
+    github: &impl GitHub,
+    repo: &Repo,
+    pr: &PullRequest,
+    required: Option<&[String]>,
+) -> anyhow::Result<Option<String>> {
+    let required = match required {
+        None => return Ok(Some("the required checks are unknown".to_string())),
+        Some([]) => return Ok(Some("no checks are required".to_string())),
+        Some(required) => required,
+    };
+    let runs = github.list_check_runs(repo, &pr.head_sha)?;
+    Ok(unpassed(&runs, required))
+}
+
+/// Why the `required` checks haven't all passed in `runs`, `None` if they
+/// have. A check that failed in one run fails, even if it passed in
+/// another; one without a finished run is pending.
+fn unpassed(runs: &[CheckRun], required: &[String]) -> Option<String> {
+    let mut failed = Vec::new();
+    let mut pending = Vec::new();
+    for name in required {
+        let runs = runs.iter().filter(|run| run.name == *name);
+        let ends: Vec<Option<&str>> = runs.map(|run| run.conclusion.as_deref()).collect();
+        if ends.iter().flatten().any(|end| !PASSING.contains(end)) {
+            failed.push(name.as_str());
+        } else if ends.is_empty() || ends.contains(&None) {
+            pending.push(name.as_str());
+        }
+    }
+    [("failed", failed), ("pending", pending)]
+        .into_iter()
+        .find(|(_, names)| !names.is_empty())
+        .map(|(state, names)| format!("required checks {state}: {}", names.join(", ")))
 }

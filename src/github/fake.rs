@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context, bail};
 
 use super::{
-    Commit, GitHub, Issue, NewPullRequest, PullRequest, RefusedByPlan, Repo, Ruleset, Setting,
-    SettingValue, StackedPullRequest, Visibility,
+    CheckRun, Commit, GitHub, Issue, NewPullRequest, PullRequest, RefusedByPlan, Repo, Ruleset,
+    Setting, SettingValue, StackedPullRequest, Visibility,
 };
 
 /// The default branch of every fake repo.
@@ -41,6 +41,15 @@ pub struct FakeRepo {
     issues: Vec<Issue>,
     /// The latest issue or PR number: GitHub numbers both in one sequence.
     last_number: u64,
+    /// The check runs on each commit, by its SHA.
+    check_runs: BTreeMap<String, Vec<CheckRun>>,
+}
+
+/// A PR as Dependabot opens one, for `FakeRepo::with_dependabot_pull_request`.
+#[derive(Clone, Debug)]
+pub struct DependabotPr {
+    title: String,
+    head_sha: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -200,6 +209,7 @@ impl FakeRepo {
             stacks: Vec::new(),
             issues: Vec::new(),
             last_number: 0,
+            check_runs: BTreeMap::new(),
         }
     }
 
@@ -289,22 +299,56 @@ impl FakeRepo {
         Ok(())
     }
 
+    /// Adds `pr`, open, from a branch of its own into the default branch.
+    pub fn with_dependabot_pull_request(mut self, pr: DependabotPr) -> Self {
+        let head = format!("dependabot/{}", pr.head_sha);
+        self.branches.insert(head.clone(), self.files.clone());
+        self.add_pull_request(PullRequest {
+            number: 0,
+            head,
+            base: DEFAULT_BRANCH.to_string(),
+            title: pr.title,
+            body: String::new(),
+            head_sha: pr.head_sha,
+        });
+        self
+    }
+
+    /// Adds a check run on commit `sha`, its `conclusion` `None` while it runs.
+    pub fn with_check_run(mut self, sha: &str, name: &str, conclusion: Option<&str>) -> Self {
+        let runs = self.check_runs.entry(sha.to_string()).or_default();
+        runs.push(CheckRun {
+            name: name.to_string(),
+            conclusion: conclusion.map(str::to_string),
+        });
+        self
+    }
+
+    /// Opens `pr`. The fake has no commits; a branch's head commit is
+    /// named after the branch.
     fn open_pull_request(&mut self, pr: &NewPullRequest, base: &str) -> anyhow::Result<u64> {
         if !self.branches.contains_key(&pr.head) {
             bail!("{} has no branch {}", self.name, pr.head);
         }
+        Ok(self.add_pull_request(PullRequest {
+            number: 0,
+            head: pr.head.clone(),
+            base: base.to_string(),
+            title: pr.title.clone(),
+            body: pr.body.clone(),
+            head_sha: format!("{}-head", pr.head),
+        }))
+    }
+
+    /// Adds `pr`, open, with the next number, and returns the number.
+    fn add_pull_request(&mut self, mut pr: PullRequest) -> u64 {
         self.last_number += 1;
+        pr.number = self.last_number;
         self.pull_requests.push(FakePullRequest {
-            pull_request: PullRequest {
-                number: self.last_number,
-                head: pr.head.clone(),
-                base: base.to_string(),
-                title: pr.title.clone(),
-                body: pr.body.clone(),
-            },
+            pull_request: pr,
             open: true,
         });
-        Ok(self.last_number)
+        self.last_number
     }
 
     fn open_issue(&mut self, title: &str, body: &str) -> u64 {
@@ -333,6 +377,16 @@ impl FakeRepo {
             Some(&self.files)
         } else {
             self.branches.get(name)
+        }
+    }
+}
+
+impl DependabotPr {
+    /// Titled `title`, its head the commit `head_sha`.
+    pub fn new(title: &str, head_sha: &str) -> Self {
+        Self {
+            title: title.to_string(),
+            head_sha: head_sha.to_string(),
         }
     }
 }
@@ -463,5 +517,10 @@ impl GitHub for FakeOrg {
 
     fn create_issue(&mut self, repo: &Repo, title: &str, body: &str) -> anyhow::Result<u64> {
         Ok(self.repo_mut(repo)?.open_issue(title, body))
+    }
+
+    fn list_check_runs(&self, repo: &Repo, sha: &str) -> anyhow::Result<Vec<CheckRun>> {
+        let runs = self.repo(repo)?.check_runs.get(sha);
+        Ok(runs.cloned().unwrap_or_default())
     }
 }
