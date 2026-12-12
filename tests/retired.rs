@@ -5,9 +5,10 @@
 mod common;
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use baseline::github::fake::{FakeOrg, FakeRepo};
-use common::{DefinitionDir, SummaryRow, summary_row};
+use common::{DefinitionDir, SummaryRow, run_check, summary_row};
 
 fn files(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
     entries
@@ -145,6 +146,38 @@ fn a_repo_without_retired_files_gets_nothing_for_them() {
 
     assert_eq!(org, before, "{out}");
     assert_eq!(summary_row(&out, "clean"), Some(row(0, 0)), "{out}");
+}
+
+#[test]
+fn the_base_layer_retires_the_leftovers_the_spec_names() {
+    let mut org = FakeOrg::new("whmade")
+        .with_release("baseline", "v1.0.0")
+        .with_repo(
+            adopted("leftovers")
+                .with_file(
+                    ".github/workflows/delete-merged-branches.yml",
+                    "on: delete\n",
+                )
+                .with_file(
+                    ".github/workflows/dependabot-auto-merge.yml",
+                    "on: pull_request\n",
+                )
+                .with_file("renovate.json", "{}\n")
+                .with_file("LICENSE.txt", " Apache License"),
+        );
+    let definition = Path::new(env!("CARGO_MANIFEST_DIR"));
+
+    let (result, out) = run_check(definition, &mut org, &["--dry-run"]);
+
+    result.expect("check succeeds");
+    for expected in [
+        "Would open PR for file:.github/workflows/delete-merged-branches.yml (retired)\n",
+        "Would open PR for file:.github/workflows/dependabot-auto-merge.yml (retired)\n",
+        "Would open PR for file:LICENSE.txt (retired) and file:LICENSE (missing)\n",
+        "Would open PR for file:renovate.json (retired)\n",
+    ] {
+        assert!(out.contains(expected), "{expected}\n{out}");
+    }
 }
 
 /// Retires `LICENSE.txt` in favour of the synced `LICENSE`.
