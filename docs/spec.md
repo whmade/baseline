@@ -1,0 +1,319 @@
+# whmade baseline: one standard for every repo, kept in place by a drift check
+
+## Problem Statement
+
+Every time I create a repo in the whmade org I redo the same setup by hand: squash only merges, a ruleset that is ready the moment the repo goes public, a license, CI workflows, agent configuration, labels, templates, Dependabot, security toggles. GitHub offers nothing on the Free plan that applies all of this to a new repo, and nothing at all that keeps it applied afterwards.
+
+The result is visible in the four existing repos (cssh-rs, gerrit-pr, git-foo, claude-marketplace). The shared files have drifted apart: fixes to the Dependabot auto merge workflow in cssh-rs never reached gerrit-pr, only git-foo is squash only, the agent skills config differs between repos, and licenses and required checks vary for no documented reason. When I fix something once, I have to remember to fix it in every other repo, and I usually don't.
+
+## Solution
+
+A new public repo, `whmade/baseline`, defines the org standard (the baseline) and holds everything needed to apply it:
+
+- The baseline itself: which files every repo must have, which settings and ruleset every repo must use, split into a language neutral `base` layer and a `rust` layer.
+- Reusable workflows that repos call instead of carrying their own copies of shared CI logic.
+- A Rust CLI, `baseline`, with two jobs:
+  - `baseline check` compares every repo against the baseline and reports each drift as a GitHub PR (for files) or a GitHub issue (for settings). It never changes anything by itself. Every report offers two ways out: comply with the baseline, or diverge and document why in the repo's own baseline file.
+  - `baseline automerge` merges green Dependabot PRs across all repos, replacing today's per repo workflow and its personal access token.
+- Scheduled workflows that run both: the check daily, the merger hourly, both also on demand.
+
+A new repo needs nothing but a README. On the next run (or right away, if I trigger the check by hand) it gets one PR with every missing file and one issue listing every setting to change. After that PR merges, every later drift is reported one item at a time, and each repo records its intentional differences next to its own code.
+
+## User Stories
+
+### Starting a new repo
+
+1. As the maintainer, I want to create a repo in the GitHub UI with only a README and have the full setup proposed to me, so that starting a repo needs no local tooling.
+2. As the maintainer, I want to trigger the check by hand for one repo right after creating it, so that I don't wait for the daily run.
+3. As the maintainer, I want a new repo to get one bundled PR containing every missing starter file and synced file, so that the first setup is a single review.
+4. As the maintainer, I want a new repo to get one bundled issue listing every setting that differs from the baseline, so that I can work through the settings in one sitting.
+5. As the maintainer, I want an empty new repo to get only the `base` layer, so that a repo that won't be Rust doesn't receive Rust files I'd have to delete.
+6. As the maintainer, I want a repo that already has a `Cargo.toml` to be detected as a Rust repo, so that its first PR includes the `rust` layer without me declaring it.
+7. As the maintainer, I want the bundled PR to add the repo's baseline file with the detected layers, so that every later run knows which layers apply.
+8. As the maintainer, I want to diverge inside the bundled PR by removing files and adding exceptions before I merge it, so that the repo starts out documented rather than drifted.
+9. As the maintainer, I want starter files to come with the repo name already filled in, so that I don't edit placeholders by hand.
+
+### Drift reporting
+
+10. As the maintainer, I want each drifted file reported as its own PR once a repo has adopted the baseline, so that I can comply or diverge file by file.
+11. As the maintainer, I want files that only work together to arrive as one PR each, linked into a GitHub stack in the order they depend on each other, so that each PR stays small and merging the stack in order never breaks CI.
+12. As the maintainer, I want each drifted setting reported as its own issue, so that I can comply or diverge setting by setting.
+13. As the maintainer, I want every drift PR and issue to describe both options, comply and diverge, so that closing it always leaves the repo either fixed or documented.
+14. As the maintainer, I want the diverge option to include a ready to paste exception entry with a placeholder for the reason, so that documenting a divergence takes seconds.
+15. As the maintainer, I want a settings issue to tell me where to click in the GitHub UI and also give me a `gh api` command that makes the same change, so that I can comply either way.
+16. As the maintainer, I want the check to never change a repo, its settings, its branches or its issues by itself, so that nothing in my repos changes without me deciding it.
+17. As the maintainer, I want a drift that already has an open issue or PR not to be reported again, so that I don't get duplicates every day.
+18. As the maintainer, I want a drift to be reported again when its issue or PR was closed but the drift is still there, so that a sloppy close doesn't silently hide it.
+19. As the maintainer, I want an open drift PR that I haven't touched to be refreshed when the baseline changes, so that I never merge an outdated version.
+20. As the maintainer, I want the check to leave a drift PR alone once I've pushed to it, so that my own edits (for example a divergence) are never overwritten.
+21. As the maintainer, I want every report to show the check id of each item, so that I can copy it straight into an exception.
+22. As the maintainer, I want drift PRs and issues authored by a bot, so that I can tell them apart from my own work at a glance.
+
+### Exceptions
+
+23. As the maintainer, I want each repo to keep its exceptions in its own baseline file, so that divergences are reviewed in PRs and live next to the code they explain.
+24. As the maintainer, I want every exception to require a reason, so that a divergence is never undocumented.
+25. As the maintainer, I want an exception without an expected value to make the check ignore that item, so that a repo can opt out of a file or setting completely.
+26. As the maintainer, I want an exception with an expected value to make the check compare against that value, so that a repo that diverged is still caught if it drifts away from its own declared choice.
+27. As the maintainer, I want a repo to opt out of the baseline entirely by declaring no layers, so that repos like `.github` that hold only brand assets stay untouched.
+28. As the maintainer, I want an invalid baseline file (unreadable, unknown check id, exception without reason) to be reported as its own issue, so that a typo doesn't silently disable the check for that repo.
+
+### Retired files
+
+29. As the maintainer, I want files the baseline no longer contains to be listed as retired, so that the check proposes deleting them from every repo instead of leaving them behind.
+30. As the maintainer, I want a retired file that was renamed to be handled in one PR that adds the new file and deletes the old one, so that a rename is one review.
+31. As the maintainer, I want the leftover branch cleanup workflow, the Dependabot auto merge workflow, `renovate.json` and `LICENSE.txt` retired from the start, so that the first runs already clean up known leftovers.
+
+### Merge settings and ruleset
+
+32. As the maintainer, I want every repo to allow squash merges only, with the PR title as commit title and the PR body as commit message, so that the history has one clean commit per PR.
+33. As the maintainer, I want delete branch on merge, auto merge allowed and the update branch button on in every repo, so that PR housekeeping works the same everywhere.
+34. As the maintainer, I want wiki and projects off in every repo, so that unused features don't collect content.
+35. As the maintainer, I want one standard ruleset on the default branch and on every `*-maintenance` branch, so that every repo is protected the same way the moment it goes public.
+36. As the maintainer, I want that ruleset to block deletion and force pushes, require linear history, require a PR with zero approvals and resolved conversations, require the `ci-summary` and news fragment checks, and allow only squash merges, so that nothing lands on a protected branch without passing CI.
+37. As the maintainer, I want to be able to bypass the ruleset, so that I can still fix things in an emergency.
+38. As the maintainer, I want a repo with extra required checks to declare them as an exception with the expected list, so that the standard ruleset stays identical everywhere else.
+
+### Security and Actions settings
+
+39. As the maintainer, I want secret scanning, push protection, Dependabot alerts and Dependabot security updates on in every repo, so that every repo gets the free security features.
+40. As the maintainer, I want the default `GITHUB_TOKEN` permissions to be read only in every repo, so that workflows only get write access where they ask for it.
+
+### Files every repo gets
+
+41. As the maintainer, I want an Apache 2.0 `LICENSE` in every repo by default, so that licensing is consistent unless a repo documents otherwise.
+42. As the maintainer of claude-marketplace, I want to keep MIT by declaring an exception, so that the plugin ecosystem's license convention still holds there.
+43. As an outside contributor, I want a SECURITY.md, bug and feature issue templates and a PR template in every repo, so that I know how to report problems and propose changes anywhere in the org.
+44. As the maintainer, I want those community files to be real files in each repo, kept in sync by the check, so that they show up in clones and agents can read them.
+45. As the maintainer, I want labels defined in a synced labels file and applied by a synced workflow, so that every repo has the same labels, including the ones issue templates use.
+46. As the maintainer, I want the news fragment setup (fragment check, sticky PR comment, changelog config, fragments directory) in every repo, so that every change gets a changelog entry.
+47. As the maintainer, I want the Dependabot config rendered from the repo's layers, so that every repo updates its Actions and a Rust repo also updates its crates.
+48. As the maintainer, I want Dependabot to keep every caller's pinned `baseline` release up to date, with all `baseline` updates of a repo grouped into one PR, so that the check doesn't have to track versions and a release opens one PR per repo, not one per caller.
+49. As the maintainer, I want a `.gitattributes` in every repo, so that line endings behave the same across platforms.
+50. As the maintainer, I want every repo to have a CI workflow ending in a `ci-summary` job, so that the ruleset can require the same check name everywhere.
+
+### Agent configuration
+
+51. As a coding agent working in a whmade repo, I want CLAUDE.md, the Claude settings and the agent skills config files to be present and identical in shape across repos, so that skills behave the same in every repo.
+52. As a coding agent, I want the agent skills config (issue tracker, triage labels, domain docs) to name the repo I'm working in, so that I file issues in the right place.
+53. As an outside contributor using an agent, I want the committed agent config to contain nothing about the maintainer's personal workflow, so that my agent isn't steered into a setup I don't have.
+54. As the maintainer, I want AGENTS.md to be a starter file, so that each repo's own instructions and repo overrides are never overwritten by the check.
+55. As the maintainer, I want an empty GLOSSARY.md in every new repo, so that domain modeling has a place to start.
+
+### Rust layer
+
+56. As the maintainer of a Rust repo, I want formatting, clippy with warnings as errors, and locked tests on Linux, macOS and Windows from one shared workflow, so that every Rust repo is checked across platforms the same way.
+57. As the maintainer of a Rust repo, I want a shared release workflow that builds Linux (musl), macOS and Windows binaries for x86_64 and aarch64 and publishes a GitHub release for every `v*` tag, so that releasing is the same in every Rust repo.
+58. As the maintainer of a Rust repo, I want starter files for the toolchain, rustfmt, clippy and `.gitignore`, so that a new Rust repo builds from day one.
+59. As the maintainer of cssh-rs, I want my own larger CI to call the shared Rust checks and keep its extra jobs, so that I share what is common without giving up coverage, e2e tests, demos or Windows packaging.
+
+### Shared workflows and versions
+
+60. As the maintainer, I want repos to call shared workflows from `baseline` through small synced caller files, so that shared CI logic lives in one place.
+61. As the maintainer, I want every caller pinned to an exact `baseline` release, so that a workflow change never reaches a repo without a PR tested by that repo's own CI.
+62. As the maintainer, I want the check to ignore which release a caller is pinned to, so that version bumps are Dependabot's job and the check only reports callers whose content differs.
+63. As the maintainer, I want the check's PR for a caller whose content changed to also pin the latest release, so that a caller never ends up with new content on an old release.
+64. As the maintainer, I want `baseline` to run its own shared workflows on its own PRs before a release, so that a broken workflow is caught before any repo is asked to adopt it.
+
+### Private repos
+
+65. As the maintainer, I want the check to try every item on every repo, including private ones, so that nothing is skipped by assumption.
+66. As the maintainer, I want API calls that the Free plan refuses on private repos to show up as warnings in the run summary instead of failures or issues, so that private repos don't produce noise I can't act on.
+67. As the maintainer, I want the next run after a repo goes public (or a manual run) to report the ruleset and security items that were only warnings before, so that a repo isn't public without protection for long.
+
+### Dependabot merging
+
+68. As the maintainer, I want Dependabot PRs merged automatically once their required checks pass, so that dependency updates don't pile up.
+69. As the maintainer, I want that merging done centrally by the baseline App, so that no repo needs a personal access token or any secret for it.
+70. As the maintainer, I want the merger to keep today's guards (author is Dependabot, base is the default branch, the `dependencies` label is set, not a draft), so that it only ever merges Dependabot's own updates.
+71. As the maintainer, I want the merger to refuse a Dependabot PR that contains any commit not made by Dependabot, so that a forged or tampered PR is never merged, just as today's `github.actor` guard prevents.
+72. As the maintainer, I want the merger to work on private repos by checking the required checks itself, so that private repos get the same treatment even though Free doesn't enforce rulesets there.
+73. As the maintainer, I want the merger to never merge a PR with failing or pending required checks, so that it can't land a broken update.
+
+### Operation
+
+74. As the maintainer, I want the check to run daily and the merger hourly in the public `baseline` repo, so that they don't consume the org's exhausted private Actions minutes.
+75. As the maintainer, I want both to authenticate as a GitHub App owned by whmade whose key lives only in `baseline`, so that no credential expires and nothing personal is involved.
+76. As the maintainer, I want to run the check locally as a dry run that prints all drift without opening anything, so that I can preview the effect of a baseline change.
+77. As the maintainer, I want each run to end with a summary per repo (drift found, reported, already reported, warnings), so that I can see the state of the org at a glance.
+78. As the maintainer, I want archived repos skipped, so that the check doesn't report drift nobody will fix.
+79. As the maintainer, I want `baseline` itself to follow the baseline, so that it is held to the same standard as everything else.
+
+## Implementation Decisions
+
+### Vocabulary
+
+- **Baseline:** the org standard. Also the name of the repo that defines it.
+- **Layer:** a named part of the baseline. `base` applies to every repo; `rust` adds Rust specifics. When two layers define a file at the same path, the later layer wins (the `rust` CI starter replaces the `base` one).
+- **Synced file:** must match the baseline's version, rendered for the repo.
+- **Starter file:** must exist; its content is never compared after that.
+- **Retired file:** must not exist. It may name the file that replaces it.
+- **File group:** synced files that only work together, with a declared order.
+- **Setting:** one prescribed value among repo settings, ruleset rules, security toggles and Actions settings.
+- **Check id:** stable identifier of one file or setting, such as `file:LICENSE`, `setting:allow_rebase_merge` or `ruleset:required_status_checks`.
+- **Drift:** a difference between a repo and the baseline that no exception covers.
+- **Exception:** an entry in a repo's baseline file that documents a divergence.
+- **Comply / diverge:** the two ways to resolve a drift: match the baseline, or add an exception.
+- **New repo:** a repo whose default branch has no baseline file. There is no age limit, so the existing repos are new on their first run.
+- **Bundle:** the single PR and single issue a new repo gets.
+- **Caller:** a synced workflow file that calls a reusable workflow in `baseline`, pinned to an exact release.
+- **Merger:** the hourly job that merges green Dependabot PRs.
+
+### Repos and plan
+
+- `whmade/baseline` is a new **public** repo. It holds the baseline definition, the reusable workflows, the CLI and the scheduled workflows. It must be public for two reasons: the org has used up its private Actions minutes, and public repos (cssh-rs, claude-marketplace) can only call reusable workflows that live in public repos.
+- `whmade/.github` stays private and keeps only profile and brand assets. It opts out through a baseline file with no layers.
+- No GitHub template repos, no org default community health files, no org workflow templates. The check is the only mechanism.
+- The org stays on GitHub Free. Team is only reconsidered if something important proves impossible without it.
+
+### Per repo baseline file
+
+Each repo has one baseline file (in the repo's `.github` directory) declaring its layers and exceptions. The shape agreed during design:
+
+```yaml
+layers: [base, rust]
+exceptions:
+  - check: file:LICENSE
+    reason: MIT, matching the Claude plugin ecosystem
+  - check: ruleset:required_status_checks
+    expected: [ci-summary, news-fragment-check / check, e2e]
+    reason: e2e must gate merges here
+```
+
+- `reason` is mandatory.
+- Without `expected`, the item is ignored.
+- With `expected`, the item is compared against that value instead of the baseline's. `expected` applies to settings; files take ignore exceptions only.
+- The baseline file is itself a starter file. When it is missing, the layers are detected: a `Cargo.toml` at the repo root means `[base, rust]`, anything else (including an empty repo) means `[base]`.
+- An invalid baseline file is reported as an issue of its own, and the repo's other items are skipped until it is fixed.
+
+### Base layer
+
+- **Settings:** squash merge only; squash commit title from the PR title and message from the PR body; delete branch on merge on; auto merge allowed; update branch button on; wiki off; projects off; secret scanning on; push protection on; Dependabot alerts on; Dependabot security updates on; default `GITHUB_TOKEN` permissions read only. Each is its own check id.
+- **Ruleset**, one per repo, identical everywhere, each rule its own check id:
+  - targets the default branch and `*-maintenance` branches;
+  - blocks deletion and force pushes; requires linear history;
+  - requires a PR with zero approvals and resolved conversations; allows only squash merges;
+  - requires the status checks `ci-summary` and the news fragment check under the name GitHub reports for it (a job in a called workflow reports as `<caller job> / <called job>`);
+  - the maintainer (`whme`) can bypass.
+- **Synced files:**
+  - Apache 2.0 `LICENSE`;
+  - SECURITY.md, bug and feature issue templates, PR template;
+  - labels file, plus a caller for the label sync workflow;
+  - callers for the news fragment check and the sticky PR comment, plus the news fragment config (one file group);
+  - `.gitattributes`;
+  - Dependabot config rendered from the layers (Actions for every repo, crates for `rust`), with all `whmade/baseline` updates grouped into one PR;
+  - CLAUDE.md that only points at AGENTS.md;
+  - Claude settings enabling the whmade marketplace and mattpocock-skills;
+  - agent skills config files for issue tracker, triage labels and domain docs, with the repo name filled in.
+- **Starter files:** README; AGENTS.md with a short agent skills section pointing at the config files (repo overrides stay here); empty GLOSSARY.md; news fragments directory placeholder; a CI workflow whose `ci-summary` job passes; the baseline file.
+- **Retired files:** the delete merged branches workflow, the Dependabot auto merge workflow, `renovate.json`, and `LICENSE.txt` (replaced by `LICENSE`).
+- The maintainer's personal Paseo workflow is not part of the baseline. It belongs in the maintainer's user level agent config.
+
+### Rust layer
+
+- **Synced callers:** Rust checks (`cargo fmt --check`, clippy with `-D warnings`, `cargo test --locked` on ubuntu, macos and windows); release (six targets: Linux musl, macOS and Windows, each on x86_64 and aarch64; triggered by `v*` tags; publishes a GitHub release).
+- **Starter files:** a CI workflow that calls the Rust checks and ends in `ci-summary` (replaces the `base` CI starter); toolchain, rustfmt and clippy config; `.gitignore`.
+- No cargo-deny and no coverage in the shared layer.
+
+### The check
+
+- **Scope:** every repo in the org that isn't archived, or a single repo when given one.
+- **Per repo:** read the baseline file (or detect layers), render the expected files and settings, compare against the repo's default branch and settings, remove items covered by exceptions, then report.
+- **New repos** get one bundle PR (every missing or differing file, plus the baseline file) and one bundle issue (every differing setting). Divergence at this stage happens by editing the bundle PR.
+- **Adopted repos** get one PR per drifted file and one issue per drifted setting. Each file group becomes one PR per file, linked as a GitHub stack in the group's order. A retired file with a replacement becomes one PR.
+- **Deduplication:** every PR and issue carries a hidden marker with its check id. If an open PR or issue with that marker exists, the drift is not reported again. If none is open and the drift persists, it is reported again.
+- **Refresh:** an open drift PR whose branch contains only the check's own commits is updated when the rendered content changes. Once any other commit is on the branch, the check never touches it again.
+- **Content of reports:** what drifted (expected and actual), how to comply (merge the PR; for settings, the UI location plus a `gh api` command), how to diverge (an exception entry ready to paste, with a reason placeholder), and the check id.
+- **The check never** pushes to a default branch, changes settings, closes or edits issues it didn't open, or deletes branches.
+- **Private repos:** every item is attempted. API refusals caused by the Free plan become warnings in the run summary and produce no issue.
+- **Run summary:** per repo, the drifts found, newly reported, already reported, ignored by exception, and warnings. The run fails only on real errors (an unreadable baseline definition, API failures on public repos), never because drift exists.
+- **Dry run:** prints the same summary and the PRs and issues it would open, without writing anything.
+
+### Callers and versions
+
+- `baseline` publishes semver release tags.
+- Every caller in a repo is pinned to an exact release.
+- Dependabot owns the pinned release: it opens one grouped PR per repo when `baseline` publishes a release, and that PR carries the release notes. The merger treats it like any other Dependabot PR.
+- The check compares a caller's content with the pinned release masked out, so a caller on an older release is not drift.
+- When a caller's content itself changes (for example a new input), the check's drift PR updates the content and pins the latest release in the same change.
+- `baseline` calls its own workflows by local path (declared as an exception in its own baseline file), so its PRs exercise workflow changes before they are released.
+
+### The merger
+
+- Runs hourly and on demand, as the baseline App.
+- Candidates: PRs authored by Dependabot, based on the repo's default branch, labeled `dependencies`, not drafts.
+- Tamper guard, replacing today's `github.actor` check (which needs a triggering event the central merger doesn't have). A candidate qualifies only if:
+  - its head branch lives in the same repo, not a fork;
+  - every commit on it is authored by Dependabot and carries a signature GitHub marks as verified (an email can be forged locally; a verified signature for Dependabot's identity can't);
+  - the merge is requested for the exact head commit the merger checked, so a push between check and merge makes GitHub reject the merge.
+- Merges a candidate with squash once every required check has passed. The required checks are the ruleset's, adjusted by the repo's `expected` exception if it has one.
+- On public repos GitHub enforces the ruleset on the App like on anyone else; the App has no bypass. On private repos, where Free enforces no ruleset, the merger verifies the required checks itself.
+- Never merges with failing or pending required checks. Up to an hour of delay is accepted.
+
+### GitHub App
+
+- Owned by whmade, installed on all repos.
+- Permissions: Administration read, Contents write, Pull requests write, Issues write, Workflows write, Checks read, Commit statuses read, Metadata read.
+- Its private key is an Actions secret of `baseline` only.
+
+### CLI structure
+
+- One Rust binary, `baseline`, with subcommands `check` (optional repo filter, dry run flag) and `automerge`. Locally it uses the maintainer's `gh` login; in CI it uses an App installation token.
+- Modules:
+  - **Baseline definition:** loads layers, file kinds, file groups, retired files, settings and the ruleset, and renders files for a given repo.
+  - **Repo baseline file:** parses and validates layers and exceptions.
+  - **Drift engine:** a pure function from the rendered baseline, the repo's actual state and its exceptions to a list of drift items with check ids.
+  - **Reporter:** turns drift items plus the existing marked PRs and issues into actions (open PR, open stack, open issue, refresh PR, open bundle) and renders their text.
+  - **Merger:** selects candidates and decides which to merge.
+  - **GitHub port:** the only interface to GitHub. The production implementation uses the REST API and `gh stack link` for stacks. Tests use an in memory fake.
+
+### Workflows in `baseline`
+
+- Check: daily schedule, plus a manual trigger with an optional repo input.
+- Merger: hourly schedule, plus a manual trigger.
+- CI for `baseline` itself: the Rust layer's checks, its own shared workflows by local path, and actionlint.
+- Release of `baseline`: semver tags.
+
+## Testing Decisions
+
+- **One seam, the GitHub port.** Tests run `check` and `automerge` end to end against a stateful in memory fake of the whmade org (repos, visibility, settings, rulesets, files on default branches, branches, PRs, stacks, issues, check results). The baseline definition and each repo's baseline file come from fixture data.
+- **What a good test asserts:** externally visible behaviour only. That means the org state after the run (which PRs and issues exist, their comply and diverge content, check ids, stacks, merges, untouched branches) and the run summary (warnings, counts). Tests don't assert on the drift engine's internal data structures.
+- **Behaviours to cover:**
+  - new repo: one bundle PR and one bundle issue; layer detection for empty, Rust and non Rust repos;
+  - adopted repo: one PR per file, one issue per setting; file groups as stacks in order; rename as one PR;
+  - exceptions: ignore, `expected` matching, `expected` mismatch reported, invalid baseline file reported;
+  - deduplication: open report suppresses a new one; closed report with persisting drift is reported again;
+  - refresh: untouched drift PR refreshed; touched drift PR left alone;
+  - callers: an older pinned release alone is not drift; changed caller content is drift and its PR pins the latest release;
+  - private repos: refused calls become warnings and open nothing;
+  - opt out with no layers; archived repos skipped; dry run writes nothing;
+  - merger: guards respected; refuses PRs with any commit not made by Dependabot or not verified, and PRs from forks; merges only the head commit it checked; merges only with all required checks passed; verifies checks itself on private repos; never merges failing or pending PRs.
+- **Workflow YAML** has no unit tests. It is covered by `baseline` running its own workflows in its CI, plus actionlint.
+- **Prior art:** cssh-rs `xtask`, which keeps side effects behind traits and tests them against one mock "plus fakes that give it state". This spec leans fully on the stateful fake.
+
+## Out of Scope
+
+- GitHub Team or Enterprise features: org rulesets, required workflows, rulesets enforced on private repos.
+- Org level settings (default branch name, org Actions policy, default code security configuration). These are set by hand once.
+- Any change applied by the check itself.
+- Layers for languages other than Rust. A TypeScript layer comes when a second TypeScript repo exists.
+- cargo-deny and coverage in the shared Rust layer; cssh-rs's coverage, e2e, demo and Windows packaging stay in cssh-rs.
+- CODEOWNERS.
+- A workflow that deletes merged branches.
+- A public org profile README (it would need a public `.github`).
+- Template sync tools (Copier, cruft, repo file sync action), the Settings app, safe-settings and Terraform.
+- Reacting to repo creation through webhooks (it needs a server).
+- One time cleanups done by hand: removing the old `AUTOMERGE_TOKEN` secrets, deleting gerrit-pr's leftover branches, moving the Paseo section out of git-foo's AGENTS.md.
+
+## Further Notes
+
+- **Unverified, to settle early in implementation:**
+  - whether `gh stack link` works with an App installation token (fallback: chained PRs without the native stack);
+  - whether an App installed on "All repositories" also covers repos created later;
+  - whether a ruleset added in the UI to a private Free repo is enforced once the repo goes public (the check can't see it either way).
+- **Scheduled workflows in public repos are disabled after 60 days without activity.** Only commits count, not workflow runs. Merged Dependabot PRs in `baseline` help but aren't guaranteed. A reliable mitigation must be chosen during implementation.
+- **Private Actions minutes:** called workflows run and bill in the calling repo, so making `baseline` public doesn't restore CI on git-foo and gerrit-pr.
+- **Auto merge on private repos:** Free doesn't offer it, so `setting:allow_auto_merge` on private repos ends up as a warning.
+- **Rollout:** on the first run every existing repo is new and gets a bundle. Expected exceptions: claude-marketplace keeps MIT; cssh-rs keeps its own larger CI and release; gerrit-pr is `base` only and keeps its own release; `.github` opts out with no layers.
+- **Before relying on the tamper guard,** confirm on a real Dependabot PR which author, committer and verification fields its commits carry.
+- **Decision trail:** grilling session of 2026-12-12, questions Q1 to Q35, plus the spec review (Dependabot owns caller versions and the merger merges them; the tamper guard stays).
