@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::fmt;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, de};
 
 use crate::check_id::CheckId;
@@ -77,6 +78,40 @@ impl RepoBaselineFile {
         self.exceptions
             .iter()
             .any(|exception| exception.check == *check_id && exception.expected.is_none())
+    }
+
+    /// Whether an exception declares the value to compare the item `check_id` with.
+    pub fn expects(&self, check_id: &CheckId) -> bool {
+        self.exceptions
+            .iter()
+            .any(|exception| exception.check == *check_id && exception.expected.is_some())
+    }
+
+    /// Replaces the baseline's value of each of `items`, all of one kind of
+    /// item, with the `expected` value an exception declares for it. Returns
+    /// what makes a declared value invalid.
+    pub fn apply_expected<'a, V: DeserializeOwned + 'a>(
+        &self,
+        items: impl IntoIterator<Item = (CheckId, &'a mut V)>,
+    ) -> Vec<String> {
+        let mut problems = Vec::new();
+        for (check_id, value) in items {
+            let Some(declared) = self
+                .exceptions
+                .iter()
+                .filter(|exception| exception.check == check_id)
+                .find_map(|exception| exception.expected.clone())
+            else {
+                continue;
+            };
+            match serde_norway::from_value(declared) {
+                Ok(declared) => *value = declared,
+                Err(error) => problems.push(format!(
+                    "the exception for `{check_id}` expects a value this item can't have: {error}"
+                )),
+            }
+        }
+        problems
     }
 }
 

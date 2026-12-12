@@ -94,6 +94,21 @@ fn a_baseline_file_listing_a_layer_twice_gets_an_issue() {
 }
 
 #[test]
+fn an_exception_expecting_a_value_the_setting_cannot_have_gets_an_issue() {
+    let body = invalid_file_issue(
+        "layers: [base]\n\
+         exceptions:\n  - check: setting:has_wiki\n    expected: [on]\n    reason: why\n",
+    );
+
+    assert!(
+        body.contains(
+            ":\n\n- the exception for `setting:has_wiki` expects a value this item can't have: "
+        ),
+        "{body}"
+    );
+}
+
+#[test]
 fn a_repo_with_an_invalid_baseline_file_does_not_stop_the_other_repos() {
     let mut org = FakeOrg::new("whmade")
         .with_repo(adopted("broken", "layers: base\n"))

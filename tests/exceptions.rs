@@ -85,3 +85,79 @@ fn an_ignored_setting_gives_no_warning_on_a_private_repo() {
     assert!(!out.contains("Warning"), "{out}");
     assert_eq!(summary_row(&out, "hidden"), Some(row(0, 0, 0)), "{out}");
 }
+
+#[test]
+fn an_exception_expecting_the_repos_value_reports_nothing() {
+    let definition = DefinitionDir::new().file("layers/base/settings.yml", "has_wiki: false\n");
+    let exceptions =
+        "  - check: setting:has_wiki\n    expected: true\n    reason: docs live there\n";
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("wiki", exceptions));
+
+    let out = definition.check(&mut org, &[]);
+
+    assert!(org.issues("wiki").is_empty(), "{out}");
+    assert_eq!(summary_row(&out, "wiki"), Some(row(0, 0, 0)), "{out}");
+}
+
+#[test]
+fn a_setting_differing_from_its_expected_value_is_reported_with_that_value() {
+    let definition = DefinitionDir::new().file(
+        "layers/base/settings.yml",
+        "default_workflow_permissions: read\n",
+    );
+    let exceptions = "  - check: setting:default_workflow_permissions\n    \
+                      expected: write\n    reason: releases push tags\n";
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("tags", exceptions));
+
+    let out = definition.check(&mut org, &[]);
+
+    let [issue] = org.issues("tags") else {
+        panic!("{out}")
+    };
+    assert_eq!(issue.title, "Set default_workflow_permissions to write");
+    assert!(
+        issue.body.contains("Expected `write`, actual `read`."),
+        "{}",
+        issue.body
+    );
+    assert!(
+        issue.body.starts_with(
+            "This setting of whmade/tags differs from the value `.github/baseline.yml` expects."
+        ),
+        "{}",
+        issue.body
+    );
+    assert!(
+        issue.body.contains(
+            "Diverge by replacing this setting's exception in `.github/baseline.yml` with this \
+             one and your reason:\n"
+        ),
+        "{}",
+        issue.body
+    );
+}
+
+#[test]
+fn the_message_command_sends_the_squash_commit_title_the_repo_expects() {
+    let definition = DefinitionDir::new().file(
+        "layers/base/settings.yml",
+        "squash_merge_commit_title: PR_TITLE\nsquash_merge_commit_message: PR_BODY\n",
+    );
+    let exceptions = "  - check: setting:squash_merge_commit_title\n    \
+                      expected: COMMIT_OR_PR_TITLE\n    reason: commit titles\n";
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("titles", exceptions));
+
+    let out = definition.check(&mut org, &[]);
+
+    let [issue] = org.issues("titles") else {
+        panic!("{out}")
+    };
+    assert!(
+        issue.body.contains(
+            "gh api -X PATCH repos/whmade/titles -f squash_merge_commit_title=COMMIT_OR_PR_TITLE \
+             -f squash_merge_commit_message=PR_BODY\n"
+        ),
+        "{}",
+        issue.body
+    );
+}
