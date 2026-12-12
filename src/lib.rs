@@ -9,6 +9,7 @@ mod marker;
 mod merger;
 mod repo_file;
 mod reporter;
+mod setting;
 mod summary;
 
 use std::io::Write;

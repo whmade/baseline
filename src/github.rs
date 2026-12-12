@@ -70,6 +70,15 @@ pub enum SettingValue {
     Bool(bool),
 }
 
+/// An issue of a repo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Issue {
+    pub number: u64,
+    pub title: String,
+    pub body: String,
+    pub open: bool,
+}
+
 pub trait GitHub {
     /// Every repo of the org, archived ones included.
     fn list_repos(&self) -> anyhow::Result<Vec<Repo>>;
@@ -94,6 +103,9 @@ pub trait GitHub {
 
     /// Opens `pr` into `repo`'s default branch and returns its number.
     fn open_pull_request(&mut self, repo: &Repo, pr: &NewPullRequest) -> anyhow::Result<u64>;
+
+    /// Opens an issue on `repo` and returns its number.
+    fn create_issue(&mut self, repo: &Repo, title: &str, body: &str) -> anyhow::Result<u64>;
 }
 
 impl Setting {

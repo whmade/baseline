@@ -116,7 +116,7 @@ fn check_repo(
     Ok(summary)
 }
 
-/// Opens the PR `action` asks for and returns its number.
+/// Opens the PR or issue `action` asks for and returns its number.
 fn execute(github: &mut impl GitHub, repo: &Repo, action: &Action) -> anyhow::Result<u64> {
     match action {
         Action::OpenBundlePr(bundle) => {
@@ -125,7 +125,9 @@ fn execute(github: &mut impl GitHub, repo: &Repo, action: &Action) -> anyhow::Re
             github.open_pull_request(repo, &bundle.pull_request(branch))
         }
         Action::OpenPr { .. } => bail!("opening a PR per drifted file is not implemented yet"),
-        Action::OpenBundleIssue(_) => bail!("opening the bundle issue is not implemented yet"),
+        Action::OpenBundleIssue(bundle) => {
+            github.create_issue(repo, reporter::BUNDLE_ISSUE_TITLE, &bundle.body(repo))
+        }
         Action::OpenIssue { .. } => {
             bail!("opening an issue per drifted setting is not implemented yet")
         }
