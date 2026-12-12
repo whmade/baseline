@@ -2,12 +2,18 @@
 
 use std::fmt;
 
+use crate::github::Setting;
+
 #[derive(Clone, PartialEq)]
 pub struct CheckId(String);
 
 impl CheckId {
     pub fn file(path: &str) -> Self {
         Self(format!("file:{path}"))
+    }
+
+    pub fn setting(setting: Setting) -> Self {
+        Self(format!("setting:{}", setting.name()))
     }
 
     /// A check id read back from text the check wrote, such as a report

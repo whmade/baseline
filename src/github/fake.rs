@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{Context, bail};
 
-use super::{Commit, GitHub, NewPullRequest, PullRequest, Repo, Visibility};
+use super::{Commit, GitHub, NewPullRequest, PullRequest, Repo, Setting, SettingValue, Visibility};
 
 /// The default branch of every fake repo.
 pub const DEFAULT_BRANCH: &str = "main";
@@ -22,6 +22,7 @@ pub struct FakeRepo {
     archived: bool,
     /// Files on the default branch, by path.
     files: BTreeMap<String, String>,
+    settings: BTreeMap<Setting, SettingValue>,
     /// Every other branch: its name to its files.
     branches: BTreeMap<String, BTreeMap<String, String>>,
     pull_requests: Vec<FakePullRequest>,
@@ -111,13 +112,15 @@ impl FakeOrg {
 }
 
 impl FakeRepo {
-    /// A public, not archived repo with no files.
+    /// A public, not archived repo with no files and the settings GitHub
+    /// gives a new repo.
     pub fn new(name: &str) -> Self {
         Self {
             name: name.to_string(),
             visibility: Visibility::Public,
             archived: false,
             files: BTreeMap::new(),
+            settings: new_repo_settings(),
             branches: BTreeMap::new(),
             pull_requests: Vec::new(),
         }
@@ -135,6 +138,11 @@ impl FakeRepo {
             branch.insert(path.to_string(), content.to_string());
         }
         self.branches.insert(name.to_string(), branch);
+        self
+    }
+
+    pub fn with_setting(mut self, setting: Setting, value: impl Into<SettingValue>) -> Self {
+        self.settings.insert(setting, value.into());
         self
     }
 
@@ -157,6 +165,20 @@ impl FakeRepo {
     }
 }
 
+/// What GitHub set on the new `whmade/baseline` (probe of 2026-12-12).
+fn new_repo_settings() -> BTreeMap<Setting, SettingValue> {
+    BTreeMap::from([
+        (Setting::HasWiki, true.into()),
+        (Setting::HasProjects, true.into()),
+        (Setting::AllowMergeCommit, true.into()),
+        (Setting::AllowSquashMerge, true.into()),
+        (Setting::AllowRebaseMerge, true.into()),
+        (Setting::AllowUpdateBranch, false.into()),
+        (Setting::AllowAutoMerge, false.into()),
+        (Setting::DeleteBranchOnMerge, false.into()),
+    ])
+}
+
 impl GitHub for FakeOrg {
     fn list_repos(&self) -> anyhow::Result<Vec<Repo>> {
         Ok(self
@@ -173,6 +195,10 @@ impl GitHub for FakeOrg {
 
     fn read_file(&self, repo: &Repo, path: &str) -> anyhow::Result<Option<String>> {
         Ok(self.repo(repo)?.files.get(path).cloned())
+    }
+
+    fn read_setting(&self, repo: &Repo, setting: Setting) -> anyhow::Result<Option<SettingValue>> {
+        Ok(self.repo(repo)?.settings.get(&setting).cloned())
     }
 
     fn list_open_pull_requests(&self, repo: &Repo) -> anyhow::Result<Vec<PullRequest>> {

@@ -71,7 +71,12 @@ fn check_repo(
             actual.files.insert(file.path.clone(), content);
         }
     }
-    let drifts = drift::detect(&expected, &actual);
+    let expected_settings = definition.settings(&layers);
+    for &setting in expected_settings.keys() {
+        let value = github.read_setting(repo, setting)?;
+        actual.settings.insert(setting, value);
+    }
+    let drifts = drift::detect(&expected, &expected_settings, &actual);
     let open_prs = github.list_open_pull_requests(repo)?;
     let open = OpenReports::new(open_prs.iter().map(|pr| (pr.number, pr.body.as_str())));
 
@@ -120,6 +125,7 @@ fn execute(github: &mut impl GitHub, repo: &Repo, action: &Action) -> anyhow::Re
             github.open_pull_request(repo, &bundle.pull_request(branch))
         }
         Action::OpenPr { .. } => bail!("opening a PR per drifted file is not implemented yet"),
+        Action::OpenBundleIssue(_) => bail!("opening the bundle issue is not implemented yet"),
     }
 }
 
