@@ -590,9 +590,12 @@ fn ruleset_comply(drifts: &[Drift], repo: &Repo) -> Option<String> {
         ),
         Some(_) => (
             name.to_string(),
-            "run this, which replaces that ruleset with the baseline's and drops \
-             whatever the repo added to it"
-                .to_string(),
+            format!(
+                "run this, which replaces that ruleset with the baseline's, keeps \
+                 the items `{}` ignores as they are, and drops whatever else the \
+                 repo added to it",
+                repo_file::PATH
+            ),
         ),
     };
     Some(format!(

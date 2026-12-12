@@ -293,11 +293,106 @@ fn the_command_in_the_report_updates_the_repos_ruleset_of_that_name() {
     let comply = "\n### `ruleset:deletion`\n\nExpected `true`, actual `none`.\n\n\
                   Comply with the ruleset in the GitHub UI under Settings > Rules > \
                   Rulesets > \"baseline\", or run this, which replaces that ruleset \
-                  with the baseline's and drops whatever the repo added to it:\n";
+                  with the baseline's, keeps the items `.github/baseline.yml` \
+                  ignores as they are, and drops whatever else the repo added to it:\n";
     assert!(issue.body.contains(comply), "{}", issue.body);
     let (line, sent) = gh_api_command(&issue.body);
     assert_eq!(line, "gh api -X PUT repos/whmade/lax/rulesets/2 --input -");
     assert_eq!(sent, standard());
+}
+
+/// A repo whose baseline file declares the base layer and ignores the
+/// ruleset items `ignored` by exception.
+fn ignoring(name: &str, ignored: &[&str]) -> FakeRepo {
+    let entries: String = ignored
+        .iter()
+        .map(|item| format!("  - check: ruleset:{item}\n    reason: this repo differs\n"))
+        .collect();
+    let file = format!("layers: [base]\nexceptions:\n{entries}");
+    FakeRepo::new(name).with_file(".github/baseline.yml", &file)
+}
+
+#[test]
+fn an_exception_without_expected_value_ignores_the_ruleset_item() {
+    let mut org = FakeOrg::new("whmade").with_repo(ignoring("loose", &["deletion"]));
+
+    let out = definition().check(&mut org, &[]);
+
+    assert_eq!(org.issues("loose").len(), 5, "{out}");
+    assert!(
+        out.contains("Ignored by exception:\n- ruleset:deletion (missing)\n\n"),
+        "{out}"
+    );
+    let ignored = SummaryRow {
+        ignored_by_exception: 1,
+        ..row(5)
+    };
+    assert_eq!(summary_row(&out, "loose"), Some(ignored), "{out}");
+}
+
+#[test]
+fn an_ignored_ruleset_item_gives_no_warning_on_a_private_repo() {
+    let mut org = FakeOrg::new("whmade").with_repo(ignoring("hidden", &["deletion"]).private());
+
+    let out = definition().check(&mut org, &[]);
+
+    assert!(!out.contains("Warning: ruleset:deletion"), "{out}");
+    assert!(out.contains("Warning: ruleset:pull_request"), "{out}");
+    let warned = SummaryRow {
+        warnings: 5,
+        ..row(0)
+    };
+    assert_eq!(summary_row(&out, "hidden"), Some(warned), "{out}");
+}
+
+#[test]
+fn the_command_keeps_each_ignored_item_as_the_repo_has_it() {
+    let mut ruleset = standard();
+    ruleset["enforcement"] = json!("disabled");
+    ruleset["conditions"]["ref_name"]["include"] = json!(["main"]);
+    ruleset["rules"][1]["parameters"]["required_approving_review_count"] = json!(2);
+    ruleset["rules"].as_array_mut().expect("a list").remove(0);
+    ruleset
+        .as_object_mut()
+        .expect("an object")
+        .remove("bypass_actors");
+    let ignored = ["enforcement", "conditions", "deletion", "pull_request"];
+    let strict = ignoring("strict", &ignored).with_ruleset(ruleset.clone());
+    let mut org = FakeOrg::new("whmade").with_repo(strict);
+
+    definition().check(&mut org, &[]);
+
+    let [issue] = org.issues("strict") else {
+        panic!("{:#?}", org.issues("strict"))
+    };
+    assert_eq!(issue.title, "Add bypass_actors to the ruleset");
+    let (line, sent) = gh_api_command(&issue.body);
+    assert_eq!(
+        line,
+        "gh api -X PUT repos/whmade/strict/rulesets/1 --input -"
+    );
+    let mut complied = ruleset;
+    complied["bypass_actors"] = standard()["bypass_actors"].clone();
+    assert_eq!(sent, complied);
+}
+
+#[test]
+fn the_command_creates_the_ruleset_without_an_ignored_item_but_with_its_targets() {
+    let ignored = ["enforcement", "conditions", "bypass_actors"];
+    let mut org = FakeOrg::new("whmade").with_repo(ignoring("fresh", &ignored));
+
+    definition().check(&mut org, &[]);
+
+    let issues = org.issues("fresh");
+    assert_eq!(issues.len(), 3, "{issues:#?}");
+    let (line, sent) = gh_api_command(&issues[0].body);
+    assert_eq!(line, "gh api -X POST repos/whmade/fresh/rulesets --input -");
+    let mut created = standard();
+    created
+        .as_object_mut()
+        .expect("an object")
+        .remove("bypass_actors");
+    assert_eq!(sent, created);
 }
 
 #[test]

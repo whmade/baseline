@@ -13,7 +13,7 @@ use crate::marker::{Kind, Marker, OpenReports};
 use crate::repo_file::{RepoBaselineFile, RepoStatus};
 use crate::reporter::Action;
 use crate::summary::{RepoSummary, RunSummary};
-use crate::{repo_file, reporter};
+use crate::{repo_file, reporter, ruleset};
 
 /// The org's repo holding the reusable workflows; callers pin one of its
 /// releases.
@@ -114,7 +114,14 @@ fn check_repo(
     let setting_ids = expected_settings.keys().copied().map(CheckId::setting);
     let retired = definition.retired(layers);
     let retired_ids = retired.iter().map(|item| CheckId::file(&item.path));
-    let known: Vec<CheckId> = file_ids.chain(setting_ids).chain(retired_ids).collect();
+    let standard = definition.ruleset(layers);
+    let ruleset_items = standard.into_iter().flat_map(ruleset::items);
+    let ruleset_ids = ruleset_items.map(|(item, _)| CheckId::ruleset(&item));
+    let known: Vec<CheckId> = file_ids
+        .chain(setting_ids)
+        .chain(retired_ids)
+        .chain(ruleset_ids)
+        .collect();
     let mut problems = file.exception_problems(&known);
     let settings = expected_settings.iter_mut();
     problems.extend(file.apply_expected(settings.map(|(&s, value)| (CheckId::setting(s), value))));
@@ -148,9 +155,12 @@ fn check_repo(
     }
     let (mut drifts, mut warnings) = drift::detect(&expected, &expected_settings, &actual);
     drifts.extend(drift::detect_retired(&retired, &actual));
-    if let Some(standard) = definition.ruleset(layers) {
+    if let Some(standard) = standard {
         match github.read_rulesets(repo) {
-            Ok(rulesets) => drifts.extend(drift::detect_ruleset(standard, &rulesets)),
+            Ok(rulesets) => {
+                let ignored = |check_id: &CheckId| file.ignores(check_id);
+                drifts.extend(drift::detect_ruleset(standard, &rulesets, ignored));
+            }
             Err(error) if actual.private && error.is::<RefusedByPlan>() => {
                 warnings.extend(drift::refused_ruleset(standard));
             }

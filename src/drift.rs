@@ -187,11 +187,22 @@ pub fn refused_ruleset(standard: &Value) -> Vec<Warning> {
 }
 
 /// Compares each item of the `standard` ruleset with the repo's ruleset of
-/// the same name among `rulesets`; without one, every item is missing.
-pub fn detect_ruleset(standard: &Value, rulesets: &[Ruleset]) -> Vec<Drift> {
+/// the same name among `rulesets`; without one, every item is missing. The
+/// fix keeps the `ignored` items as the repo has them.
+pub fn detect_ruleset(
+    standard: &Value,
+    rulesets: &[Ruleset],
+    ignored: impl Fn(&CheckId) -> bool,
+) -> Vec<Drift> {
     let existing = ruleset::find(standard, rulesets);
+    let mut sent = standard.clone();
+    for (item, _) in ruleset::items(standard) {
+        if ignored(&CheckId::ruleset(&item)) {
+            ruleset::keep_item(&mut sent, &item, existing.map(|existing| &existing.body));
+        }
+    }
     let fix = ruleset::Fix {
-        standard: standard.clone(),
+        standard: sent,
         existing: existing.map(|existing| existing.id),
     };
     ruleset::items(standard)

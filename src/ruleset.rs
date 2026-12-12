@@ -15,7 +15,8 @@ const BYPASS_ACTORS: &str = "bypass_actors";
 const REQUIRED_STATUS_CHECKS: &str = "required_status_checks";
 
 /// How to give a repo the `standard` ruleset: create it, or replace the
-/// repo's ruleset of the same name, whose id is `existing`.
+/// repo's ruleset of the same name, whose id is `existing`. `standard`
+/// keeps the items the repo ignores as the repo has them.
 #[derive(Clone)]
 pub struct Fix {
     pub standard: Value,
@@ -24,7 +25,7 @@ pub struct Fix {
 
 impl Fix {
     /// The command that creates or replaces the ruleset of `repo`; it sends
-    /// the standard ruleset as JSON on stdin.
+    /// `standard` as JSON on stdin.
     pub fn gh_api_command(&self, repo: &Repo) -> String {
         let path = format!("repos/{}/{}/rulesets", repo.owner, repo.name);
         let (method, path) = match self.existing {
@@ -92,6 +93,42 @@ pub fn matches(expected: &Value, actual: &Value) -> bool {
             expected.iter().all(present) && actual.iter().all(prescribed)
         }
         _ => expected == actual,
+    }
+}
+
+/// Makes the item `name` of `ruleset` what `actual`, the repo's ruleset,
+/// has, or drops it if the repo lacks it. Without a repo ruleset,
+/// `conditions` and `enforcement` stay: a ruleset created without
+/// conditions targets no branch, and GitHub creates none without
+/// enforcement.
+pub fn keep_item(ruleset: &mut Value, name: &str, actual: Option<&Value>) {
+    if (name == CONDITIONS || name == ENFORCEMENT) && actual.is_none() {
+        return;
+    }
+    if name == ENFORCEMENT || name == CONDITIONS || name == BYPASS_ACTORS {
+        let kept = actual.and_then(|actual| actual.get(name)).cloned();
+        let Some(ruleset) = ruleset.as_object_mut() else {
+            return;
+        };
+        match kept {
+            Some(kept) => ruleset.insert(name.to_string(), kept),
+            None => ruleset.remove(name),
+        };
+        return;
+    }
+    let actual_rules = actual.and_then(|actual| actual["rules"].as_array());
+    let kept = actual_rules.and_then(|rules| rules.iter().find(|rule| rule["type"] == name));
+    let Some(rules) = ruleset.get_mut("rules").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let Some(index) = rules.iter().position(|rule| rule["type"] == name) else {
+        return;
+    };
+    match kept {
+        Some(kept) => rules[index] = kept.clone(),
+        None => {
+            rules.remove(index);
+        }
     }
 }
 
