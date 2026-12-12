@@ -126,6 +126,9 @@ fn execute(github: &mut impl GitHub, repo: &Repo, action: &Action) -> anyhow::Re
         }
         Action::OpenPr { .. } => bail!("opening a PR per drifted file is not implemented yet"),
         Action::OpenBundleIssue(_) => bail!("opening the bundle issue is not implemented yet"),
+        Action::OpenIssue { .. } => {
+            bail!("opening an issue per drifted setting is not implemented yet")
+        }
     }
 }
 
