@@ -30,6 +30,8 @@ pub struct FakeRepo {
     settings: BTreeMap<Setting, SettingValue>,
     /// Settings whose read fails with `RefusedByPlan`.
     refused: BTreeSet<Setting>,
+    /// Whether ruleset reads fail with `RefusedByPlan` even when public.
+    refuses_rulesets: bool,
     rulesets: Vec<Ruleset>,
     /// Every other branch: its name to its files.
     branches: BTreeMap<String, BTreeMap<String, String>>,
@@ -139,6 +141,12 @@ impl FakeOrg {
         &self.named(repo).settings
     }
 
+    /// Makes the repo named `repo` public, as the maintainer would.
+    pub fn make_public(&mut self, repo: &str) {
+        let repo = self.repos.get_mut(repo).expect("a repo of the fake org");
+        repo.visibility = Visibility::Public;
+    }
+
     /// Closes issue `number` of the repo named `repo`, as the maintainer
     /// would.
     pub fn close_issue(&mut self, repo: &str, number: u64) {
@@ -177,6 +185,7 @@ impl FakeRepo {
             files: BTreeMap::new(),
             settings: new_repo_settings(),
             refused: BTreeSet::new(),
+            refuses_rulesets: false,
             rulesets: Vec::new(),
             branches: BTreeMap::new(),
             pull_requests: Vec::new(),
@@ -209,6 +218,13 @@ impl FakeRepo {
     /// refuses rulesets on private repos.
     pub fn refusing(mut self, setting: Setting) -> Self {
         self.refused.insert(setting);
+        self
+    }
+
+    /// Makes GitHub refuse to read the rulesets because of the plan, even
+    /// on a public repo.
+    pub fn refusing_rulesets(mut self) -> Self {
+        self.refuses_rulesets = true;
         self
     }
 
@@ -351,7 +367,12 @@ impl GitHub for FakeOrg {
     }
 
     fn read_rulesets(&self, repo: &Repo) -> anyhow::Result<Vec<Ruleset>> {
-        Ok(self.repo(repo)?.rulesets.clone())
+        let repo = self.repo(repo)?;
+        // GitHub Free refuses rulesets on a private repo (probe of git-foo).
+        if repo.refuses_rulesets || repo.visibility == Visibility::Private {
+            return Err(RefusedByPlan.into());
+        }
+        Ok(repo.rulesets.clone())
     }
 
     fn list_open_pull_requests(&self, repo: &Repo) -> anyhow::Result<Vec<PullRequest>> {

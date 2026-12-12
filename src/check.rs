@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 
-use anyhow::{Context, bail};
+use anyhow::bail;
 
 use crate::check_id::CheckId;
 use crate::definition::Definition;
@@ -149,8 +149,13 @@ fn check_repo(
     let (mut drifts, mut warnings) = drift::detect(&expected, &expected_settings, &actual);
     drifts.extend(drift::detect_retired(&retired, &actual));
     if let Some(standard) = definition.ruleset(layers) {
-        let rulesets = github.read_rulesets(repo).context("reading the rulesets")?;
-        drifts.extend(drift::detect_ruleset(standard, &rulesets));
+        match github.read_rulesets(repo) {
+            Ok(rulesets) => drifts.extend(drift::detect_ruleset(standard, &rulesets)),
+            Err(error) if actual.private && error.is::<RefusedByPlan>() => {
+                warnings.extend(drift::refused_ruleset(standard));
+            }
+            Err(error) => return Err(error.context("reading the rulesets")),
+        }
     }
     let (ignored, drifts): (Vec<Drift>, Vec<Drift>) = drifts.into_iter().partition(|drift| {
         // Deleting the old name of an ignored file would leave the repo with neither.

@@ -299,3 +299,59 @@ fn the_command_in_the_report_updates_the_repos_ruleset_of_that_name() {
     assert_eq!(line, "gh api -X PUT repos/whmade/lax/rulesets/2 --input -");
     assert_eq!(sent, standard());
 }
+
+#[test]
+fn a_private_repo_whose_rulesets_the_plan_refuses_gets_warnings_not_issue_entries() {
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("hidden").private());
+
+    let out = definition().check(&mut org, &[]);
+
+    assert!(org.issues("hidden").is_empty(), "{out}");
+    for item in [
+        "enforcement",
+        "conditions",
+        "deletion",
+        "pull_request",
+        "required_status_checks",
+        "bypass_actors",
+    ] {
+        let warning = format!(
+            "Warning: ruleset:{item} not checked: \
+             GitHub Free doesn't offer it on private repos\n"
+        );
+        assert!(out.contains(&warning), "{out}");
+    }
+    let warned = SummaryRow {
+        warnings: 6,
+        ..row(0)
+    };
+    assert_eq!(summary_row(&out, "hidden"), Some(warned), "{out}");
+}
+
+#[test]
+fn rulesets_the_plan_refuses_on_a_public_repo_fail_the_run() {
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("open").refusing_rulesets());
+
+    let error = definition().check_error(&mut org, &[]);
+
+    assert!(
+        error.starts_with("checking whmade/open: reading the rulesets: GitHub refused"),
+        "{error}"
+    );
+    assert!(org.issues("open").is_empty(), "{:#?}", org.issues("open"));
+}
+
+#[test]
+fn once_a_private_repo_goes_public_its_ruleset_items_are_reported() {
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("hidden").private());
+    definition().check(&mut org, &[]);
+    org.make_public("hidden");
+
+    let out = definition().check(&mut org, &[]);
+
+    assert!(
+        out.contains("Opened #1: bundle issue \"Adopt the baseline settings\" with 6 settings:\n"),
+        "{out}"
+    );
+    assert_eq!(summary_row(&out, "hidden"), Some(row(6)), "{out}");
+}

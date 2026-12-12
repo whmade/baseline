@@ -129,7 +129,8 @@ pub trait GitHub {
 
     /// Every ruleset of `repo`, with its rules. GitHub's list holds only
     /// summaries, so this is `GET rulesets/{id}` for each; GitHub returns
-    /// `bypass_actors` only to callers that may change the ruleset.
+    /// `bypass_actors` only to callers that may change the ruleset. Fails
+    /// with [`RefusedByPlan`] when the org's plan refuses the read.
     fn read_rulesets(&self, repo: &Repo) -> anyhow::Result<Vec<Ruleset>>;
 
     /// Every open PR of `repo`.

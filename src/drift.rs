@@ -178,6 +178,14 @@ pub fn detect_retired(retired: &[RetiredFile], actual: &RepoState) -> Vec<Drift>
         .collect()
 }
 
+/// A warning for each item of the `standard` ruleset, when GitHub refused
+/// to read the repo's rulesets because of the org's plan.
+pub fn refused_ruleset(standard: &Value) -> Vec<Warning> {
+    let items = ruleset::items(standard).into_iter();
+    let check_ids = items.map(|(item, _)| CheckId::ruleset(&item));
+    check_ids.map(|check_id| Warning { check_id }).collect()
+}
+
 /// Compares each item of the `standard` ruleset with the repo's ruleset of
 /// the same name among `rulesets`; without one, every item is missing.
 pub fn detect_ruleset(standard: &Value, rulesets: &[Ruleset]) -> Vec<Drift> {
