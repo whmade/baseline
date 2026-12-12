@@ -215,15 +215,59 @@ impl FilePr {
 
     /// The PR to open from `head`, a branch holding `commit()`.
     pub fn pull_request(&self, head: String) -> NewPullRequest {
-        let marker = Marker {
-            scope: Scope::Item,
-            check_ids: vec![self.drift.check_id()],
-        };
         NewPullRequest {
             head,
             title: self.title(),
-            body: marker.to_string(),
+            body: self.body(),
         }
+    }
+
+    fn body(&self) -> String {
+        let check_id = self.drift.check_id();
+        let (what, expected, actual, keep) = match &self.drift {
+            Drift::MissingFile { path, .. } => (
+                format!("`{path}` is missing."),
+                "the file this PR adds",
+                "none",
+                format!("To go without `{path}`, drop it from this PR"),
+            ),
+            Drift::ChangedFile { path, .. } => (
+                format!("`{path}` differs from the baseline."),
+                "the baseline's version, which this PR writes",
+                "another version, as the diff shows",
+                format!("To keep `{path}` as it is, drop this PR's change to it"),
+            ),
+            Drift::ChangedSetting { .. } => unreachable!("a file PR holds only file drift"),
+        };
+        let marker = Marker {
+            scope: Scope::Item,
+            check_ids: vec![check_id.clone()],
+        };
+        format!(
+            "{what}\n\
+             \n\
+             - Check id: `{check_id}`\n\
+             - Expected: {expected}\n\
+             - Actual: {actual}\n\
+             \n\
+             ## Comply\n\
+             \n\
+             Merge this PR.\n\
+             \n\
+             ## Diverge\n\
+             \n\
+             {keep}, then add this exception with your reason to \
+             `{baseline_file}` in this PR before merging, under its \
+             `exceptions:` key if it already has one:\n\
+             \n\
+             ```yaml\n\
+             {snippet}\
+             ```\n\
+             \n\
+             {marker}",
+            baseline_file = repo_file::PATH,
+            snippet = repo_file::exceptions_snippet(&[(check_id.clone(), None)]),
+        )
     }
 
     /// Also the subject of the squash commit, so imperative.

@@ -80,6 +80,60 @@ fn an_adopted_repo_gets_one_pr_per_drifted_file() {
 }
 
 #[test]
+fn a_file_pr_states_the_drift_and_check_id_and_explains_comply_and_diverge() {
+    let (definition, mut org) = two_drifted_files();
+
+    let out = definition.check(&mut org, &[]);
+
+    let [license, security] = org.pull_requests("drifted")[..] else {
+        panic!("{out}")
+    };
+    assert_eq!(
+        license.body,
+        "`LICENSE` differs from the baseline.\n\
+         \n\
+         - Check id: `file:LICENSE`\n\
+         - Expected: the baseline's version, which this PR writes\n\
+         - Actual: another version, as the diff shows\n\
+         \n\
+         ## Comply\n\
+         \n\
+         Merge this PR.\n\
+         \n\
+         ## Diverge\n\
+         \n\
+         To keep `LICENSE` as it is, drop this PR's change to it, then add \
+         this exception with your reason to `.github/baseline.yml` in this PR \
+         before merging, under its `exceptions:` key if it already has one:\n\
+         \n\
+         ```yaml\n\
+         exceptions:\n\
+         \x20 - check: file:LICENSE\n\
+         \x20   reason: <why this repo differs>\n\
+         ```\n\
+         \n\
+         <!-- baseline-report item\n\
+         file:LICENSE\n\
+         -->\n"
+    );
+    for expected in [
+        "`SECURITY.md` is missing.\n",
+        "- Check id: `file:SECURITY.md`\n\
+         - Expected: the file this PR adds\n\
+         - Actual: none\n",
+        "To go without `SECURITY.md`, drop it from this PR, then add",
+        "  - check: file:SECURITY.md\n    reason: <why this repo differs>\n",
+        "<!-- baseline-report item\nfile:SECURITY.md\n-->\n",
+    ] {
+        assert!(
+            security.body.contains(expected),
+            "{expected}\n{}",
+            security.body
+        );
+    }
+}
+
+#[test]
 fn an_open_file_pr_suppresses_a_new_one_for_its_check_id() {
     let (definition, mut org) = two_drifted_files();
     definition.check(&mut org, &[]);
