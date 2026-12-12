@@ -5,7 +5,7 @@
 mod common;
 
 use baseline::github::fake::{FakeOrg, FakeRepo};
-use baseline::github::{GitHub, PullRequestCommit};
+use baseline::github::{BranchUpdate, Commit, GitHub, PullRequestCommit};
 use common::DefinitionDir;
 
 const BRANCH: &str = "baseline/file-LICENSE";
@@ -85,4 +85,33 @@ fn the_checks_commit_amended_by_someone_else_is_not_the_checks_though_it_keeps_t
     };
     assert!(amended.message.contains("\n\nBaseline-Tree: "));
     assert!(!amended.is_the_checks());
+}
+
+#[test]
+fn a_branch_update_fails_once_someone_pushed_after_the_check_found_the_head() {
+    let mut org = reported();
+    let repo = org.list_repos().expect("repos").remove(0);
+    let head = commits(&org, 1)[0].sha.clone();
+    org.push(
+        "drifted",
+        BRANCH,
+        &[("LICENSE", "Apache License, edited\n")],
+    );
+    let before = org.clone();
+    let update = BranchUpdate {
+        branch: BRANCH.to_string(),
+        head,
+        commit: Commit {
+            message: "Refresh".to_string(),
+            files: [("LICENSE".to_string(), "Apache License 2.0\n".to_string())].into(),
+        },
+        deleted: Vec::new(),
+    };
+
+    let error = org
+        .update_branch(&repo, &update)
+        .expect_err("no fast forward");
+
+    assert!(error.to_string().contains("not a fast forward"), "{error}");
+    assert_eq!(org, before);
 }

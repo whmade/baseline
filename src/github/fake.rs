@@ -6,9 +6,9 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use anyhow::{Context, bail};
 
 use super::{
-    CheckRun, Commit, CommitStatus, GitHub, HeadMoved, Issue, MOST_LISTED_COMMITS, MergeRefused,
-    NewPullRequest, PullRequest, PullRequestCommit, RefusedByPlan, Repo, Ruleset, Setting,
-    SettingValue, StackedPullRequest, Visibility, marked_message,
+    BranchUpdate, CheckRun, Commit, CommitStatus, GitHub, HeadMoved, Issue, MOST_LISTED_COMMITS,
+    MergeRefused, NewPullRequest, PullRequest, PullRequestCommit, RefusedByPlan, Repo, Ruleset,
+    Setting, SettingValue, StackedPullRequest, Visibility, marked_message,
 };
 
 /// The default branch of every fake repo.
@@ -404,6 +404,29 @@ impl FakeRepo {
         Ok(files)
     }
 
+    /// Adds `update.commit` on top of `update.head`, which must still be the
+    /// head of its branch: GitHub refuses a move that isn't a fast forward.
+    fn update_branch(&mut self, update: &BranchUpdate) -> anyhow::Result<String> {
+        let branch = &update.branch;
+        let Some(head) = self.branches.get(branch).and_then(|commits| commits.last()) else {
+            bail!("{} has no branch {branch}", self.name);
+        };
+        if head.listed.sha != update.head {
+            bail!(
+                "{branch} of {} moved since {}: not a fast forward",
+                self.name,
+                update.head
+            );
+        }
+        let files = self.committed(&head.files, &update.commit, &update.deleted)?;
+        let commit = self.checks_commit(&update.commit.message, files);
+        let sha = commit.listed.sha.clone();
+        let mut commits = self.branches[branch].clone();
+        commits.push(commit);
+        self.set_branch(branch, commits);
+        Ok(sha)
+    }
+
     /// A new commit the check writes: its message is marked as the check's.
     fn checks_commit(&mut self, message: &str, files: BTreeMap<String, String>) -> FakeCommit {
         let message = marked_message(message, &tree(&files));
@@ -725,6 +748,24 @@ impl GitHub for FakeOrg {
         Ok(self.repo(repo)?.files.get(path).cloned())
     }
 
+    fn read_file_at(
+        &self,
+        repo: &Repo,
+        git_ref: &str,
+        path: &str,
+    ) -> anyhow::Result<Option<String>> {
+        let fake = self.repo(repo)?;
+        let mut commits = fake.branches.values().flatten();
+        let files = match fake.branch(git_ref) {
+            Some(files) => files,
+            None => match commits.find(|commit| commit.listed.sha == git_ref) {
+                Some(commit) => &commit.files,
+                None => bail!("{} has no branch or commit {git_ref}", fake.name),
+            },
+        };
+        Ok(files.get(path).cloned())
+    }
+
     fn latest_release(&self, repo: &str) -> anyhow::Result<Option<String>> {
         Ok(self.latest_releases.get(repo).cloned())
     }
@@ -786,6 +827,10 @@ impl GitHub for FakeOrg {
     ) -> anyhow::Result<()> {
         self.repo_mut(repo)?
             .create_branch(name, DEFAULT_BRANCH, commit, deleted)
+    }
+
+    fn update_branch(&mut self, repo: &Repo, update: &BranchUpdate) -> anyhow::Result<String> {
+        self.repo_mut(repo)?.update_branch(update)
     }
 
     fn open_pull_request(&mut self, repo: &Repo, pr: &NewPullRequest) -> anyhow::Result<u64> {
