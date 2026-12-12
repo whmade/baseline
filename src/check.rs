@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 
-use anyhow::{Context, bail};
+use anyhow::bail;
 
 use crate::check_id::CheckId;
 use crate::definition::Definition;
@@ -52,19 +52,18 @@ pub fn run(
     if baseline_release.is_none() && definition.has_callers() {
         bail!("the org's repo {BASELINE_REPO} has no release for the callers to pin");
     }
+    let baseline_release = baseline_release.as_deref();
     let mut rows = Vec::new();
     for repo in selected {
-        rows.push(
-            check_repo(
-                definition,
-                baseline_release.as_deref(),
-                options,
-                github,
-                repo,
-                out,
-            )
-            .with_context(|| format!("checking {}/{}", repo.owner, repo.name))?,
-        );
+        match check_repo(definition, baseline_release, options, github, repo, out) {
+            Ok(row) => rows.push(row),
+            Err(error) => {
+                let error = error.context(format!("checking {}/{}", repo.owner, repo.name));
+                // Best effort: a failed write mustn't replace the error naming the repo.
+                let _ = write!(out, "{}", RunSummary(rows));
+                return Err(error);
+            }
+        }
     }
     write!(out, "{}", RunSummary(rows))?;
     Ok(())

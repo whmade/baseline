@@ -354,11 +354,17 @@ fn a_repo_with_a_baseline_file_uses_its_layers_and_gets_one_pr_per_drifted_file(
 }
 
 #[test]
-#[should_panic(expected = "checking whmade/rusty")]
-fn an_error_while_checking_a_repo_names_the_repo() {
+fn an_error_while_checking_a_repo_names_the_repo_and_prints_the_summary_of_the_repos_before() {
     // A `Cargo.toml` asks for a `rust` layer this definition lacks.
     let definition = DefinitionDir::new().file("layers/base/synced/LICENSE", "Apache License\n");
     let mut org = FakeOrg::new("whmade")
+        .with_repo(FakeRepo::new("plain"))
         .with_repo(FakeRepo::new("rusty").with_file("Cargo.toml", "[package]\n"));
-    definition.check(&mut org, &["--dry-run"]);
+
+    let (result, out) = definition.run_check(&mut org, &["--dry-run"]);
+
+    let error = format!("{:#}", result.expect_err("check fails"));
+    assert!(error.starts_with("checking whmade/rusty: "), "{error}");
+    assert_eq!(summary_row(&out, "plain"), Some(base_row(1)), "{out}");
+    assert_eq!(summary_row(&out, "rusty"), None, "{out}");
 }
