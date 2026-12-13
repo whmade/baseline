@@ -1,0 +1,4 @@
+{"total_count":2,"check_runs":[
+  {"name":"ci / tests","conclusion":"success","app":{"id":15368}},
+  {"name":"build / build-stable","conclusion":"success","app":{"id":15368}}
+]}

@@ -159,11 +159,21 @@ impl RestOrg {
 
     /// Every item of the list at `path`, page by page.
     fn get_list<T: DeserializeOwned>(&self, path: &str) -> anyhow::Result<Vec<T>> {
+        self.get_pages(path, |page: Vec<T>| page)
+    }
+
+    /// Every item of the list at `path`, page by page, with `items_of`
+    /// taking them out of each page.
+    fn get_pages<P: DeserializeOwned, T>(
+        &self,
+        path: &str,
+        items_of: impl Fn(P) -> Vec<T>,
+    ) -> anyhow::Result<Vec<T>> {
         let mut items = Vec::new();
         let mut page = Some(path.to_string());
         while let Some(path) = page {
             let response = self.request(Method::GET, &path, JSON, None, success)?;
-            items.extend(json::<Vec<T>>(&response)?);
+            items.extend(items_of(json(&response)?));
             page = response.next;
         }
         Ok(items)
@@ -362,6 +372,27 @@ struct VerificationJson {
     verified: bool,
 }
 
+/// A page of `GET commits/{sha}/check-runs`, which wraps the runs.
+#[derive(Deserialize)]
+struct CheckRunsJson {
+    check_runs: Vec<CheckRunJson>,
+}
+
+/// A check run as `GET commits/{sha}/check-runs` lists it.
+#[derive(Deserialize)]
+struct CheckRunJson {
+    name: String,
+    /// GitHub's schema allows null, but only a GitHub App can create a run.
+    app: AppJson,
+    conclusion: Option<String>,
+}
+
+/// The GitHub App that reported a check run, by its id.
+#[derive(Deserialize)]
+struct AppJson {
+    id: u64,
+}
+
 /// A commit status as `GET commits/{sha}/statuses` lists it.
 #[derive(Deserialize)]
 struct StatusJson {
@@ -528,8 +559,16 @@ impl GitHub for RestOrg {
         Ok(commits.collect())
     }
 
-    fn list_check_runs(&self, _: &Repo, _: &str) -> anyhow::Result<Vec<CheckRun>> {
-        bail!("the REST port can't read check runs yet")
+    fn list_check_runs(&self, repo: &Repo, sha: &str) -> anyhow::Result<Vec<CheckRun>> {
+        let repo_path = self.repo_path(&repo.name);
+        let path = format!("{repo_path}/commits/{sha}/check-runs?per_page=100");
+        let runs = self.get_pages(&path, |page: CheckRunsJson| page.check_runs)?;
+        let runs = runs.into_iter().map(|run| CheckRun {
+            name: run.name,
+            app_id: run.app.id,
+            conclusion: run.conclusion,
+        });
+        Ok(runs.collect())
     }
 
     fn list_statuses(&self, repo: &Repo, sha: &str) -> anyhow::Result<Vec<CommitStatus>> {

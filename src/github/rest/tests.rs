@@ -1,8 +1,10 @@
 //! The REST port against answers recorded from the whmade org
 //! (`fixtures/`, trimmed to what the port reads; `release.json` is
 //! cli/cli's, since no whmade repo has a release yet; `statuses.json` is
-//! kubernetes/kubernetes', since no whmade commit has a status; the bodies of
-//! PR 445 and issue 373 are set to `null`, GitHub's value for an empty one).
+//! kubernetes/kubernetes', since no whmade commit has a status;
+//! `check-runs.json` keeps 2 of the commit's 20 runs, its `total_count` cut
+//! to match; the bodies of PR 445 and issue 373 are set to `null`, GitHub's
+//! value for an empty one).
 //! Answers to writes are shaped after GitHub's REST docs: a dry run can't
 //! record them.
 
@@ -15,8 +17,9 @@ use ureq::http::Method;
 
 use super::{JSON, RAW, Response, RestOrg, Transport, next_page};
 use crate::github::{
-    BranchUpdate, Commit, CommitStatus, GitHub, HeadMoved, Issue, MergeRefused, NewPullRequest,
-    PullRequest, PullRequestCommit, RefusedByPlan, Repo, Setting, SettingValue, Visibility,
+    BranchUpdate, CheckRun, Commit, CommitStatus, GitHub, HeadMoved, Issue, MergeRefused,
+    NewPullRequest, PullRequest, PullRequestCommit, RefusedByPlan, Repo, Setting, SettingValue,
+    Visibility,
 };
 use Setting::*;
 
@@ -32,6 +35,7 @@ const PULL_COMMITS: &str = include_str!("fixtures/pull-commits.json");
 const ISSUES: &str = include_str!("fixtures/issues.json");
 const REF: &str = include_str!("fixtures/ref.json");
 const COMMIT: &str = include_str!("fixtures/commit.json");
+const CHECK_RUNS: &str = include_str!("fixtures/check-runs.json");
 const STATUSES: &str = include_str!("fixtures/statuses.json");
 const NOT_FOUND: &str = include_str!("fixtures/not-found.json");
 
@@ -641,6 +645,35 @@ fn a_branch_exists_if_its_ref_does() {
 
     assert!(org.branch_exists(&cssh_rs, "main").unwrap());
     assert!(!org.branch_exists(&cssh_rs, "baseline/adopt").unwrap());
+}
+
+#[test]
+fn lists_the_check_runs_of_a_commit_page_by_page() {
+    let first = format!("/repos/whmade/cssh-rs/commits/{HEAD}/check-runs?per_page=100");
+    let next = format!("/repositories/1/commits/{HEAD}/check-runs?per_page=100&page=2");
+    // A run still queued has no conclusion yet (REST docs).
+    let queued = json!({
+        "total_count": 3,
+        "check_runs": [{"name": "Analyze", "conclusion": null, "app": {"id": 57789}}],
+    });
+    let org = Replay::default()
+        .answer_page(&format!("GET {first}"), 200, CHECK_RUNS, Some(&next))
+        .answer(&format!("GET {next}"), 200, &queued.to_string())
+        .org();
+
+    let runs = org.list_check_runs(&repo("cssh-rs", Visibility::Public), HEAD);
+
+    let run = |name: &str, app_id, conclusion: Option<&str>| CheckRun {
+        name: name.to_string(),
+        app_id,
+        conclusion: conclusion.map(str::to_string),
+    };
+    let expected = vec![
+        run("ci / tests", 15368, Some("success")),
+        run("build / build-stable", 15368, Some("success")),
+        run("Analyze", 57789, None),
+    ];
+    assert_eq!(runs.unwrap(), expected);
 }
 
 #[test]
