@@ -11,9 +11,9 @@ use serde_json::{Value, json};
 use ureq::http::{self, Method};
 
 use super::{
-    BranchUpdate, CheckRun, Commit, CommitStatus, GitHub, Issue, NewPullRequest, PullRequest,
-    PullRequestCommit, RefusedByPlan, Repo, Ruleset, Setting, SettingValue, StackedPullRequest,
-    Visibility, marked_message,
+    BranchUpdate, CheckRun, Commit, CommitStatus, GitHub, HeadMoved, Issue, MergeRefused,
+    NewPullRequest, PullRequest, PullRequestCommit, RefusedByPlan, Repo, Ruleset, Setting,
+    SettingValue, StackedPullRequest, Visibility, marked_message,
 };
 
 #[cfg(test)]
@@ -596,8 +596,25 @@ impl GitHub for RestOrg {
         Ok(created.number)
     }
 
-    fn squash_merge(&mut self, _: &Repo, _: u64, _: &str) -> anyhow::Result<()> {
-        bail!("the REST port can't merge PRs yet")
+    /// Tells the answers apart by status alone: GitHub's REST docs give 409
+    /// only for a head that isn't `sha`.
+    fn squash_merge(&mut self, repo: &Repo, number: u64, sha: &str) -> anyhow::Result<()> {
+        let path = format!("{}/pulls/{number}/merge", self.repo_path(&repo.name));
+        let body = json!({"merge_method": "squash", "sha": sha});
+        self.request(
+            Method::PUT,
+            &path,
+            JSON,
+            Some(&body),
+            |response| match response.status {
+                409 => Err(HeadMoved.into()),
+                405 => Err(MergeRefused {
+                    reason: message(&response),
+                }
+                .into()),
+                _ => success(response).map(drop),
+            },
+        )
     }
 }
 

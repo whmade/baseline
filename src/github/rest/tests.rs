@@ -14,8 +14,8 @@ use ureq::http::Method;
 
 use super::{JSON, RAW, Response, RestOrg, Transport, next_page};
 use crate::github::{
-    BranchUpdate, Commit, GitHub, Issue, NewPullRequest, PullRequest, PullRequestCommit,
-    RefusedByPlan, Repo, Setting, SettingValue, Visibility,
+    BranchUpdate, Commit, GitHub, HeadMoved, Issue, MergeRefused, NewPullRequest, PullRequest,
+    PullRequestCommit, RefusedByPlan, Repo, Setting, SettingValue, Visibility,
 };
 use Setting::*;
 
@@ -923,6 +923,7 @@ fn a_dry_run_refuses_every_write_without_sending_it() {
     let pr = org.open_pull_request(&cssh_rs, &new_pull_request());
     let issue = org.create_issue(&cssh_rs, "Set has_wiki to false", "Body");
     let labels = org.add_labels(&cssh_rs, 451, &["no-news-fragment-needed"]);
+    let merge = org.squash_merge(&cssh_rs, 451, HEAD);
 
     assert_eq!(
         format!("{:#}", branch.unwrap_err()),
@@ -944,10 +945,75 @@ fn a_dry_run_refuses_every_write_without_sending_it() {
         format!("{:#}", labels.unwrap_err()),
         "POST /repos/whmade/cssh-rs/issues/451/labels: refused: a dry run changes nothing on GitHub"
     );
+    assert_eq!(
+        format!("{:#}", merge.unwrap_err()),
+        "PUT /repos/whmade/cssh-rs/pulls/451/merge: refused: a dry run changes nothing on GitHub"
+    );
     let reads = [
         "GET /repos/whmade/cssh-rs/git/ref/heads/main".to_string(),
         format!("GET /repos/whmade/cssh-rs/git/commits/{HEAD}"),
         format!("GET /repos/whmade/cssh-rs/git/commits/{HEAD}"),
     ];
     assert_eq!(*sent.borrow(), reads.map(|read| (read, None)));
+}
+
+const MERGE: &str = "PUT /repos/whmade/cssh-rs/pulls/451/merge";
+
+#[test]
+fn squash_merges_a_pr_at_the_head_it_was_asked_for() {
+    let merged = r#"{"sha":"6dcb09b5b57875f334f61aebed695e2e4193db5e","merged":true,"message":"Pull Request successfully merged"}"#;
+    let replay = Replay::default().answer(MERGE, 200, merged);
+    let sent = replay.sent();
+    let mut org = replay.org();
+
+    let merge = org.squash_merge(&repo("cssh-rs", Visibility::Public), 451, HEAD);
+
+    merge.unwrap();
+    let body = json!({"merge_method": "squash", "sha": HEAD});
+    assert_eq!(*sent.borrow(), [(MERGE.to_string(), Some(body))]);
+}
+
+#[test]
+fn a_merge_github_refuses_for_a_moved_head_is_head_moved() {
+    let moved = r#"{"message":"Head branch was modified. Review and try the merge again.","documentation_url":"https://docs.github.com/rest/pulls/pulls#merge-a-pull-request","status":"409"}"#;
+    let mut org = Replay::default().answer(MERGE, 409, moved).org();
+
+    let merge = org.squash_merge(&repo("cssh-rs", Visibility::Public), 451, HEAD);
+
+    let error = merge.unwrap_err();
+    assert!(error.is::<HeadMoved>(), "{error:#}");
+    assert!(format!("{error:#}").starts_with(&format!("{MERGE}: ")));
+}
+
+#[test]
+fn a_merge_github_wont_do_is_refused_with_its_message() {
+    // GitHub's words for a ruleset's missing checks, not recorded from a merge.
+    let rules = r#"{"message":"Repository rule violations found\n\n3 of 3 required status checks are expected.\n\n","documentation_url":"https://docs.github.com/rest/pulls/pulls#merge-a-pull-request","status":"405"}"#;
+    let mut org = Replay::default().answer(MERGE, 405, rules).org();
+
+    let merge = org.squash_merge(&repo("cssh-rs", Visibility::Public), 451, HEAD);
+
+    let error = merge.unwrap_err();
+    assert!(format!("{error:#}").starts_with(&format!("{MERGE}: ")));
+    let refused = error.downcast_ref::<MergeRefused>();
+    let refused = refused.unwrap_or_else(|| panic!("{error:#}"));
+    assert_eq!(
+        refused.reason,
+        "Repository rule violations found\n\n3 of 3 required status checks are expected.\n\n"
+    );
+}
+
+#[test]
+fn any_other_answer_to_a_merge_is_an_error() {
+    // Made up: any status but 405 and 409.
+    let invalid = r#"{"message":"Validation Failed","status":"422"}"#;
+    let mut org = Replay::default().answer(MERGE, 422, invalid).org();
+
+    let merge = org.squash_merge(&repo("cssh-rs", Visibility::Public), 451, HEAD);
+
+    let error = merge.unwrap_err();
+    assert_eq!(
+        format!("{error:#}"),
+        format!("{MERGE}: GitHub answered 422: Validation Failed")
+    );
 }
