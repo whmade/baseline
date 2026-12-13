@@ -5,6 +5,8 @@ on:
     branches: ["*-maintenance"]
   pull_request:
     paths:
+      - .github/actions/rust-targets/action.yml
+      - .github/baseline.yml
       - .github/workflows/release.yml
       - .github/workflows/reusable-rust-release.yml
   workflow_dispatch:

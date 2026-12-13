@@ -102,8 +102,8 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 
 ### Rust layer
 
-56. As the maintainer of a Rust repo, I want formatting, clippy with warnings as errors, and locked tests on Linux, macOS and Windows from one shared workflow, so that every Rust repo is checked across platforms the same way.
-57. As the maintainer of a Rust repo, I want shared workflows that prepare a release from `baseline`'s Actions tab and, once I merge the version's PR, draft the release with Linux (musl), macOS and Windows binaries for x86_64 and aarch64 for me to publish, so that releasing is the same in every Rust repo and needs no local tooling.
+56. As the maintainer of a Rust repo, I want formatting, clippy with warnings as errors, and locked tests from one shared workflow, on the operating systems my repo builds for, so that every Rust repo is checked the same way without running on systems it doesn't support.
+57. As the maintainer of a Rust repo, I want shared workflows that prepare a release from `baseline`'s Actions tab and, once I merge the version's PR, draft the release with a binary for each target my repo lists, for me to publish, so that releasing is the same in every Rust repo and needs no local tooling.
 58. As the maintainer of a Rust repo, I want starter files for the toolchain, rustfmt, clippy and `.gitignore`, so that a new Rust repo builds from day one.
 59. As the maintainer of cssh-rs, I want my own larger CI to call the shared Rust checks and keep its extra jobs, so that I share what is common without giving up coverage, e2e tests, demos or Windows packaging.
 
@@ -168,10 +168,11 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 
 ### Per repo baseline file
 
-Each repo has one baseline file (in the repo's `.github` directory) declaring its layers and exceptions. The shape agreed during design:
+Each repo has one baseline file (in the repo's `.github` directory) declaring its layers, the Rust targets it builds for and its exceptions. The shape agreed during design:
 
 ```yaml
 layers: [base, rust]
+targets: [x86_64-unknown-linux-musl, aarch64-apple-darwin]
 exceptions:
   - check: file:LICENSE
     reason: MIT, matching the Claude plugin ecosystem
@@ -180,6 +181,7 @@ exceptions:
     reason: e2e must gate merges here
 ```
 
+- `targets` lists the Rust targets the repo builds for: x86_64 and aarch64, each for Linux (musl), macOS and Windows. Without it, a repo builds for `x86_64-unknown-linux-musl` only. The reusable Rust workflows read it from the commit they run on, so a change takes effect in the PR that makes it, and the callers stay the same in every repo. The check only validates it.
 - `reason` is mandatory.
 - Without `expected`, the item is ignored.
 - With `expected`, the item is compared against that value instead of the baseline's. `expected` applies to settings; files take ignore exceptions only.
@@ -211,7 +213,7 @@ exceptions:
 
 ### Rust layer
 
-- **Synced callers:** Rust checks (`cargo fmt --check`, clippy with `-D warnings`, `cargo test --locked` on ubuntu, macos and windows); release (six targets: Linux musl, macOS and Windows, each on x86_64 and aarch64; drafts a GitHub release when a new version lands on an `X.Y-maintenance` branch, see Releases of Rust repos).
+- **Synced callers:** Rust checks (`cargo fmt --check`, clippy with `-D warnings`, `cargo test --locked`, clippy and tests on the operating systems of the repo's `targets`); release (the repo's `targets`; drafts a GitHub release when a new version lands on an `X.Y-maintenance` branch, see Releases of Rust repos).
 - **Starter files:** a CI workflow that calls the Rust checks and ends in `ci-summary` (replaces the `base` CI starter); toolchain, rustfmt and clippy config; `.gitignore`.
 - No cargo-deny and no coverage in the shared layer.
 
@@ -225,7 +227,7 @@ exceptions:
 - A minor or major version always starts from `main`, also when its `X.Y-maintenance` exists: preparing it again after `main` moved on would otherwise release the old state, since the ruleset keeps the branch from being deleted. The PR then also brings the branch up to `main`.
 - Prepare release passes changelogging the version in a temporary copy of `changelogging.toml`, so the synced file keeps `version = "unreleased"` and a release leaves no drift.
 - It pushes and opens the PRs as the baseline App, because a PR opened with `GITHUB_TOKEN` starts no CI.
-- **Release** builds the six targets on every push to a `*-maintenance` branch, except the one that creates it: that commit is `main`'s, without the "Version X.Y.Z" PR. If the version in `Cargo.toml` has no release yet (drafts included), it then drafts the release `vX.Y.Z` with an archive and a `.sha256` per target, and the version's changelog section as notes. PRs that change the caller and manual runs only build.
+- **Release** builds the repo's `targets` on every push to a `*-maintenance` branch, except the one that creates it: that commit is `main`'s, without the "Version X.Y.Z" PR. If the version in `Cargo.toml` has no release yet (drafts included), it then drafts the release `vX.Y.Z` with an archive and a `.sha256` per target, and the version's changelog section as notes. PRs that change the caller or the baseline file, and manual runs, only build.
 - Each archive gets a build provenance attestation, in public repos only (Free has none for private repos) and not in builds of PRs from forks or by Dependabot, which get no OIDC token.
 - The maintainer publishes the draft. Only then does GitHub create the tag `vX.Y.Z`, and since Dependabot reads tags ([dependabot-core#2303](https://github.com/dependabot/dependabot-core/issues/2303)), only then does it see the release.
 
@@ -283,7 +285,7 @@ exceptions:
 - One Rust binary, `baseline`, with subcommands `check` (optional repo filter, dry run flag) and `automerge`. Locally it uses the maintainer's `gh` login; in CI it uses an App installation token, given as `GH_TOKEN`, which wins whenever it is set and not empty.
 - Modules:
   - **Baseline definition:** loads layers, file kinds, file groups, retired files, settings and the ruleset, and renders files for a given repo.
-  - **Repo baseline file:** parses and validates layers and exceptions.
+  - **Repo baseline file:** parses and validates layers, targets and exceptions.
   - **Drift engine:** a pure function from the rendered baseline, the repo's actual state and its exceptions to a list of drift items with check ids.
   - **Reporter:** turns drift items plus the existing marked PRs and issues into actions (open PR, open stack, open issue, refresh PR, open bundle) and renders their text.
   - **Merger:** selects candidates and decides which to merge.
@@ -312,7 +314,7 @@ exceptions:
   - private repos: refused calls become warnings and open nothing;
   - opt out with no layers; archived repos skipped; dry run writes nothing;
   - merger: guards respected; refuses PRs with any commit not made by Dependabot or not verified, and PRs from forks; merges only the head commit it checked; merges only with all required checks passed; verifies checks itself on private repos; never merges failing or pending PRs.
-- **Workflow YAML** has no unit tests. It is covered by `baseline` running its own workflows in its CI, plus actionlint. No PR exercises a change to the sticky PR comment and label sync, which run only once it is on `main`, or to prepare release and the release's draft step, which only a real release runs.
+- **Workflow YAML** has no unit tests. It is covered by `baseline` running its own workflows in its CI, plus actionlint. No PR exercises a change to the sticky PR comment and label sync, which run only once it is on `main`, or to prepare release and the release's draft step, which only a real release runs. `baseline` builds for x86_64 Linux only, so none exercises the builds for macOS, Windows and aarch64 or the Rust checks on macOS and Windows either.
 - **Prior art:** cssh-rs `xtask`, which keeps side effects behind traits and tests them against one mock "plus fakes that give it state". This spec leans fully on the stateful fake.
 
 ## Out of Scope

@@ -17,12 +17,25 @@ jobs:
           cache: false
       - run: cargo fmt --all --check
 
+  targets:
+    runs-on: ubuntu-latest
+    outputs:
+      runners: ${{ steps.targets.outputs.runners }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          sparse-checkout: .github/baseline.yml
+          sparse-checkout-cone-mode: false
+      - uses: $/.github/actions/rust-targets
+        id: targets
+
   clippy-and-test:
+    needs: targets
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(needs.targets.outputs.runners) }}
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@v2.0.1

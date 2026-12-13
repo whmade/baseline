@@ -94,6 +94,45 @@ fn a_baseline_file_listing_a_layer_twice_gets_an_issue() {
 }
 
 #[test]
+fn a_baseline_file_listing_a_target_the_workflows_do_not_build_gets_an_issue() {
+    let body = invalid_file_issue("layers: [base, rust]\ntargets: [x86_64-unknown-linux-gnu]\n");
+
+    assert!(
+        body.contains(
+            ":\n\n- unreadable: targets[0]: unknown variant `x86_64-unknown-linux-gnu`, \
+             expected one of `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, \
+             `x86_64-apple-darwin`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`, \
+             `aarch64-pc-windows-msvc` at line 2 column 11\n\n"
+        ),
+        "{body}"
+    );
+}
+
+#[test]
+fn a_baseline_file_listing_no_target_gets_an_issue() {
+    let body = invalid_file_issue("layers: [base, rust]\ntargets: []\n");
+
+    assert!(
+        body.contains("- unreadable: `targets` is empty; "),
+        "{body}"
+    );
+}
+
+#[test]
+fn a_repo_may_list_the_targets_it_builds_for() {
+    let text = "layers: [base, rust]\ntargets: [x86_64-unknown-linux-musl, aarch64-apple-darwin]\n";
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("app", text));
+
+    let out = license_and_wiki().check(&mut org, &["--dry-run"]);
+
+    assert_eq!(
+        summary_row(&out, "app"),
+        Some(row("base, rust", 3, 3, 0)),
+        "{out}"
+    );
+}
+
+#[test]
 fn an_exception_expecting_a_value_the_setting_cannot_have_gets_an_issue() {
     let body = invalid_file_issue(
         "layers: [base]\n\

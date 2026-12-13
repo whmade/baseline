@@ -151,7 +151,7 @@ under [Releases of Rust repos](docs/spec.md#releases-of-rust-repos).
      used-up news fragments and adds the changelog section. Merge it before preparing the next
      release from `main`. It carries no fixes: a fix made on a maintenance branch needs its own
      PR into `main`.
-3. **Publish the draft.** `release.yml` builds six targets and drafts the release `vX.Y.Z`
+3. **Publish the draft.** `release.yml` builds the repo's targets and drafts the release `vX.Y.Z`
    with an archive and its `.sha256` per target, and the changelog section as notes. Review it
    on the Releases page and publish it. For a patch of an older minor version, untick "Set as
    the latest release"; in baseline the check would otherwise pin callers to that patch.
@@ -165,7 +165,29 @@ branches `release-X.Y.Z` and `release-X.Y.Z-main` first. If one is merged, merge
 A minor or major version starts from `main` again, so its new PR also updates the
 `X.Y-maintenance` of the first attempt to `main`.
 
-A PR that changes `release.yml`, or a manual run of it, builds without releasing.
+A PR that changes `release.yml` or `.github/baseline.yml`, or a manual run of `release.yml`,
+builds without releasing.
+
+### Targets
+
+A Rust repo builds for `x86_64-unknown-linux-musl` unless its `.github/baseline.yml` lists other
+targets. The release builds an archive for each, and the Rust checks run clippy and the tests on
+their operating systems:
+
+```yaml
+layers: [base, rust]
+targets:
+  - x86_64-unknown-linux-musl
+  - aarch64-unknown-linux-musl
+  - x86_64-apple-darwin
+  - aarch64-apple-darwin
+  - x86_64-pc-windows-msvc
+  - aarch64-pc-windows-msvc
+```
+
+These six are the ones the workflows support.
+
+### Verify an archive
 
 To verify a downloaded archive (only public repos have the attestation):
 
@@ -200,7 +222,9 @@ PRs don't cover these; a change to them is first tried after it is merged:
 - preparing and drafting a release, by the next release: a PR that changes the release
   workflow only builds the archives;
 - the sticky PR comment, by the next PR: `post-pr-comment.yml` always runs as it is on `main`;
-- the label sync, by the next change to `.github/labels.yml` on `main` or a manual run.
+- the label sync, by the next change to `.github/labels.yml` on `main` or a manual run;
+- building for macOS, Windows and aarch64, and the Rust checks on macOS and Windows, by the
+  repos that list such [targets](#targets): this repo builds for x86_64 Linux only.
 
 Pre-submit CI runs the Rust checks and actionlint. The actionlint version in
 `.github/workflows/pre-submit.yml` is pinned by hand: Dependabot can't bump it, so update it
@@ -225,6 +249,9 @@ exceptions:
   - check: file:LICENSE
     reason: MIT, matching the Claude plugin ecosystem
 ```
+
+A Rust repo that builds for more than x86_64 Linux also lists its [targets](#targets) there.
+git-foo releases all six today, and the bundle PR replaces its `release.yml`.
 
 Every report names the check id to use and carries an exception entry ready to paste.
 Expected exceptions:

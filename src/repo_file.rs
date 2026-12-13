@@ -1,5 +1,5 @@
-//! Repo baseline file: the `.github/baseline.yml` declaring a repo's layers
-//! and exceptions.
+//! Repo baseline file: the `.github/baseline.yml` declaring a repo's layers,
+//! Rust targets and exceptions.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -29,8 +29,34 @@ pub enum RepoStatus {
 pub struct RepoBaselineFile {
     #[serde(deserialize_with = "explicit_layers")]
     pub layers: Vec<String>,
+    /// What the repo builds for; the reusable Rust workflows have the
+    /// default for a repo without it.
+    #[expect(
+        dead_code,
+        reason = "parsed only to validate it; the workflows read the file themselves"
+    )]
+    #[serde(default, deserialize_with = "some_targets")]
+    pub targets: Option<Vec<Target>>,
     #[serde(default)]
     pub exceptions: Vec<Exception>,
+}
+
+/// A Rust target the reusable workflows support;
+/// `.github/actions/rust-targets` has the same list.
+#[derive(Deserialize)]
+pub enum Target {
+    #[serde(rename = "x86_64-unknown-linux-musl")]
+    LinuxX86_64,
+    #[serde(rename = "aarch64-unknown-linux-musl")]
+    LinuxAarch64,
+    #[serde(rename = "x86_64-apple-darwin")]
+    MacosX86_64,
+    #[serde(rename = "aarch64-apple-darwin")]
+    MacosAarch64,
+    #[serde(rename = "x86_64-pc-windows-msvc")]
+    WindowsX86_64,
+    #[serde(rename = "aarch64-pc-windows-msvc")]
+    WindowsAarch64,
 }
 
 /// An entry of `exceptions:`: the repo diverges from the baseline on the
@@ -70,6 +96,19 @@ pub fn parse(text: &str) -> Result<RepoBaselineFile, String> {
 fn explicit_layers<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
     Option::deserialize(deserializer)?
         .ok_or_else(|| de::Error::custom("`layers` has no value; write `layers: []` to opt out"))
+}
+
+/// Rejects `targets: []`, which would leave a release nothing to build.
+fn some_targets<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<Target>>, D::Error> {
+    let targets: Option<Vec<Target>> = Option::deserialize(deserializer)?;
+    if targets.as_ref().is_some_and(Vec::is_empty) {
+        return Err(de::Error::custom(
+            "`targets` is empty; list a target or remove the key for the default",
+        ));
+    }
+    Ok(targets)
 }
 
 impl RepoBaselineFile {
