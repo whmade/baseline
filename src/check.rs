@@ -10,7 +10,7 @@ use crate::definition::Definition;
 use crate::drift::{self, Drift, RepoState};
 use crate::github::{
     GitHub, PullRequest, PullRequestCommit, RefusedByPlan, Repo, Setting, SettingValue,
-    StackedPullRequest, Visibility,
+    StackedPullRequest, Visibility, numbered,
 };
 use crate::marker::{Kind, Marker, OpenReports, Scope};
 use crate::repo_file::{RepoBaselineFile, RepoStatus};
@@ -417,12 +417,6 @@ fn execute(
         })?;
     }
     Ok(prs)
-}
-
-/// `numbers` as `#1, #2`.
-fn numbered(numbers: &[u64]) -> String {
-    let numbers: Vec<String> = numbers.iter().map(|number| format!("#{number}")).collect();
-    numbers.join(", ")
 }
 
 /// `name`, or `name-2`, `name-3`, ... if taken: the branch of an earlier,
