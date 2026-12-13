@@ -98,6 +98,17 @@ pub fn parse(text: &str) -> Result<RepoBaselineFile, String> {
     serde_norway::from_str(text).map_err(|error| format!("unreadable: {error}"))
 }
 
+/// The baseline file `text`, which names the release `from`, with `to`
+/// instead and nothing else changed. `None` if it doesn't spell out `from`.
+pub fn with_release(text: &str, from: &str, to: &str) -> Option<String> {
+    let replaced = |(at, _): (usize, &str)| {
+        let (before, after) = (&text[..at], &text[at + from.len()..]);
+        format!("{before}{to}{after}")
+    };
+    let follows = |text: &String| parse(text).is_ok_and(|it| it.release.as_deref() == Some(to));
+    text.match_indices(from).map(replaced).find(follows)
+}
+
 /// Rejects anything but a release tag, such as a branch.
 fn release_tag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     let tag = String::deserialize(deserializer)?;
