@@ -191,6 +191,11 @@ fn refresh<'a>(
     }
     let mut changes = pr.lacked.clone().unwrap_or_default();
     changes.extend(below.map(changes_of).unwrap_or_default());
+    if let Some(lacked) = &pr.lacked {
+        // A file `pr` never got from the PR below can't be deleted from it.
+        let absent = |path: &String| lacked.contains_key(path) && !pr.files.contains_key(path);
+        changes.retain(|path, content| content.is_some() || !absent(path));
+    }
     changes.extend(drifts.iter().filter_map(|drift| fix(drift)));
     let emptied = pr.nothing_left && !restored.is_empty();
     let stays = "It stays open because other PRs are stacked on it: merge it together with them.";

@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use baseline::github::fake::{FakeOrg, FakeRepo};
 use baseline::github::{GitHub, PullRequestCommit};
-use common::DefinitionDir;
+use common::{DefinitionDir, refresh_only};
 
 fn files(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
     let entries = entries.iter();
@@ -262,4 +262,19 @@ fn a_pr_for_a_dropped_file_with_someone_elses_commit_stays_as_it_is_and_so_does_
     let out = group(&["a"]).check(&mut org, &[]);
 
     assert_eq!(org, before, "{out}");
+}
+
+#[test]
+fn a_file_only_a_failed_run_brought_back_below_a_pr_is_dropped_again_without_an_error() {
+    let mut org = stacked();
+    let definition = group(&["a", "c"]);
+    definition.check(&mut org, &[]);
+    // `b` was back in the baseline for a run that failed before it wrote #3.
+    refresh_only(&mut org, 2, &[("b", "b")]);
+
+    let out = definition.check(&mut org, &[]);
+
+    assert_eq!(org.pull_request_files("drifted", 2), files(&[]), "{out}");
+    let top = org.pull_request_files("drifted", 3);
+    assert_eq!(top, files(&[("c", "c")]), "{out}");
 }

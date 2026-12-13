@@ -6,7 +6,7 @@ mod common;
 
 use baseline::github::fake::{FakeOrg, FakeRepo};
 use baseline::github::{BranchUpdate, Commit, GitHub, PullRequestCommit};
-use common::{DefinitionDir, SummaryRow, summary_row};
+use common::{DefinitionDir, SummaryRow, refresh_only, summary_row};
 
 const BRANCH: &str = "baseline/file-LICENSE";
 
@@ -351,28 +351,6 @@ fn a_pr_of_a_stack_stays_as_it_is_while_a_pr_above_it_has_someone_elses_commit()
 
     assert_eq!(org, before, "{out}");
     assert_eq!(summary_row(&out, "drifted"), Some(row(3, 0, 3)), "{out}");
-}
-
-/// Refreshes only PR `number` of `drifted` with `files`, merging the head of
-/// the PR below if it is stacked: what a run leaves that fails before it
-/// writes the PRs above.
-fn refresh_only(org: &mut FakeOrg, number: u64, files: &[(&str, &str)]) {
-    let repo = org.list_repos().expect("repos").remove(0);
-    let prs = org.pull_requests("drifted");
-    let pr = prs.iter().find(|pr| pr.number == number).expect("the PR");
-    let below = prs.iter().find(|below| below.head == pr.base);
-    let files = files.iter().map(|(p, c)| (p.to_string(), c.to_string()));
-    let update = BranchUpdate {
-        branch: pr.head.clone(),
-        head: pr.head_sha.clone(),
-        merged: below.map(|below| below.head_sha.clone()),
-        commit: Commit {
-            message: "Refresh to the current baseline".to_string(),
-            files: files.collect(),
-        },
-        deleted: Vec::new(),
-    };
-    org.update_branch(&repo, &update).expect("a refresh");
 }
 
 #[test]
