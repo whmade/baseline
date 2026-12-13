@@ -465,6 +465,66 @@ fn required_checks_drifting_from_the_expected_ones_are_reported_with_them() {
 }
 
 #[test]
+fn required_checks_differing_in_another_parameter_than_their_names_are_drift() {
+    let parameters = json!({
+        "strict_required_status_checks_policy": false,
+        "do_not_enforce_on_create": true,
+        "required_status_checks": [
+            {"context": "ci-summary", "integration_id": 15368},
+            {"context": "news / check"},
+        ],
+    });
+    let with = |parameters: &Value| {
+        let mut ruleset = standard();
+        ruleset["rules"][2]["parameters"] = parameters.clone();
+        ruleset
+    };
+    let definition =
+        DefinitionDir::new().file("layers/base/ruleset.json", &with(&parameters).to_string());
+    let pin = "/required_status_checks/0";
+    for (object, key, value) in [
+        ("", "do_not_enforce_on_create", Some(json!(false))),
+        ("", "do_not_enforce_on_create", None),
+        (
+            "",
+            "strict_required_status_checks_policy",
+            Some(json!(true)),
+        ),
+        (pin, "integration_id", Some(json!(57789))),
+        (pin, "integration_id", None),
+    ] {
+        let mut drifted = parameters.clone();
+        let edited = drifted.pointer_mut(object).and_then(Value::as_object_mut);
+        let edited = edited.expect("an object");
+        match value {
+            Some(value) => edited.insert(key.to_string(), value),
+            None => edited.remove(key),
+        };
+        let repo = adopted("ui").with_ruleset(with(&drifted));
+        let mut org = FakeOrg::new("whmade").with_repo(repo);
+
+        let out = definition.check(&mut org, &[]);
+
+        let [issue] = org.issues("ui") else {
+            panic!("{out}")
+        };
+        assert_eq!(issue.title, "Update required_status_checks in the ruleset");
+        let entry = format!(
+            "\n### `ruleset:required_status_checks`\n\n\
+             Expected `{parameters}`, actual `{drifted}`.\n"
+        );
+        assert!(issue.body.contains(&entry), "{entry}\n{}", issue.body);
+        // An exception's check names can't allow it, so only ignoring the rule diverges.
+        let exception = "  - check: ruleset:required_status_checks\n    \
+                         reason: <why this repo differs>\n";
+        assert!(issue.body.contains(exception), "{}", issue.body);
+        let (_, sent) = gh_api_command(&issue.body);
+        assert_eq!(sent, with(&parameters));
+        assert_eq!(summary_row(&out, "ui"), Some(row(1)), "{out}");
+    }
+}
+
+#[test]
 fn the_command_sends_the_required_checks_the_repo_expects() {
     let mut pinned = standard();
     pinned["rules"][2]["parameters"]["required_status_checks"][0]["integration_id"] = json!(15368);

@@ -73,8 +73,7 @@ pub enum Drift {
     ChangedRulesetItem {
         /// The item's name, its check id without `ruleset:`.
         item: String,
-        expected: Value,
-        actual: Option<Value>,
+        difference: ruleset::Difference,
         /// How to give the repo the whole standard ruleset.
         fix: ruleset::Fix,
     },
@@ -125,8 +124,10 @@ impl fmt::Display for Drift {
                 Some(actual) => format!("expected {expected}, actual {actual}"),
                 None => format!("expected {expected}, actual none"),
             },
-            Drift::ChangedRulesetItem { actual: None, .. } => "missing".to_string(),
-            Drift::ChangedRulesetItem { .. } => "differs".to_string(),
+            Drift::ChangedRulesetItem { difference, .. } => match difference.actual {
+                Some(_) => "differs".to_string(),
+                None => "missing".to_string(),
+            },
             Drift::ExtraRuleset { .. } => "exists".to_string(),
         };
         write!(f, "{} ({what})", self.check_id())
@@ -229,15 +230,12 @@ pub fn detect_ruleset(
     };
     ruleset::items(standard)
         .into_iter()
-        .filter_map(|(item, expected)| {
-            let actual = existing.and_then(|existing| ruleset::item(&existing.body, &item));
-            let drifted = !actual
-                .as_ref()
-                .is_some_and(|actual| ruleset::matches(&expected, actual));
-            drifted.then(|| Drift::ChangedRulesetItem {
+        .filter_map(|(item, _)| {
+            let actual = existing.map(|existing| &existing.body);
+            let difference = ruleset::difference(standard, actual, &item)?;
+            Some(Drift::ChangedRulesetItem {
                 item,
-                expected,
-                actual,
+                difference,
                 fix: fix.clone(),
             })
         })

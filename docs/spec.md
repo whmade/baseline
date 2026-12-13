@@ -185,6 +185,7 @@ exceptions:
 - `reason` is mandatory.
 - Without `expected`, the item is ignored.
 - With `expected`, the item is compared against that value instead of the baseline's. `expected` applies to settings; files take ignore exceptions only.
+- For `ruleset:required_status_checks`, `expected` is the list of the checks' names. The rule's other parameters, such as the app a check of the baseline is pinned to, stay the baseline's, so a repo that differs in one of them complies or ignores the item.
 - The baseline file is itself a starter file. When it is missing, the layers are detected: a `Cargo.toml` at the repo root means `[base, rust]`, anything else (including an empty repo) means `[base]`.
 - An invalid baseline file is reported as an issue of its own, and the repo's other items are skipped until it is fixed.
 

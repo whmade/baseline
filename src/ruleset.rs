@@ -68,9 +68,10 @@ pub fn item(ruleset: &Value, name: &str) -> Option<Value> {
     if name == ENFORCEMENT || name == CONDITIONS || name == BYPASS_ACTORS {
         return ruleset.get(name).cloned();
     }
-    let rules = ruleset["rules"].as_array()?;
-    let rule = rules.iter().find(|rule| rule["type"] == name)?;
-    let Some(parameters) = rule.get("parameters").filter(|value| !value.is_null()) else {
+    let Some(parameters) = rule(ruleset, name)?
+        .get("parameters")
+        .filter(|value| !value.is_null())
+    else {
         return Some(Value::Bool(true));
     };
     if name == REQUIRED_STATUS_CHECKS {
@@ -85,21 +86,65 @@ pub fn item(ruleset: &Value, name: &str) -> Option<Value> {
     Some(parameters.clone())
 }
 
+/// The rule of `ruleset` whose type is `name`.
+fn rule<'a>(ruleset: &'a Value, name: &str) -> Option<&'a Value> {
+    let mut rules = ruleset["rules"].as_array()?.iter();
+    rules.find(|rule| rule["type"] == name)
+}
+
+/// What an item of a repo's ruleset has instead of what it must.
+pub struct Difference {
+    pub expected: Value,
+    /// `None` if the repo lacks the item.
+    pub actual: Option<Value>,
+    /// The value an exception expects to keep the item as the repo has it;
+    /// `None` if only ignoring the item keeps it.
+    pub excepted: Option<Value>,
+}
+
+/// How the item `name` of `actual`, the repo's ruleset if it has one, differs
+/// from the one of `standard`, if it does. Required status checks differ by
+/// the whole rule's parameters if more than the names does, which no
+/// exception's `expected`, a list of names, allows; otherwise by their names.
+pub fn difference(standard: &Value, actual: Option<&Value>, name: &str) -> Option<Difference> {
+    let expected = item(standard, name)?;
+    let value = actual.and_then(|actual| item(actual, name));
+    if name == REQUIRED_STATUS_CHECKS
+        && let (Some(actual), Some(names)) = (actual, &value)
+    {
+        // The standard, had the repo an exception expecting its own checks.
+        let mut excepting = standard.clone();
+        set_item(&mut excepting, name, names);
+        let actual_rule = rule(actual, name)?;
+        if !matches(rule(&excepting, name)?, actual_rule) {
+            return Some(Difference {
+                expected: rule(standard, name)?["parameters"].clone(),
+                actual: Some(actual_rule["parameters"].clone()),
+                excepted: None,
+            });
+        }
+    }
+    let same = value
+        .as_ref()
+        .is_some_and(|value| matches(&expected, value));
+    (!same).then(|| Difference {
+        expected,
+        actual: value.clone(),
+        excepted: value,
+    })
+}
+
 /// The required status checks of `ruleset`, as GitHub's REST API has
 /// them: each `{"context": <name>}`, plus the `integration_id` of the app
 /// that must report it, if any. `None` if it has no such rule.
 pub fn required_status_checks(ruleset: &Value) -> Option<&Value> {
-    let rules = ruleset["rules"].as_array()?;
-    let rule = rules
-        .iter()
-        .find(|rule| rule["type"] == REQUIRED_STATUS_CHECKS)?;
-    rule["parameters"].get(REQUIRED_STATUS_CHECKS)
+    rule(ruleset, REQUIRED_STATUS_CHECKS)?["parameters"].get(REQUIRED_STATUS_CHECKS)
 }
 
 /// Whether an item's `actual` value has what `expected` prescribes: each
 /// key of an object, since GitHub returns more than it is given, and
 /// exactly the entries of a list, in any order.
-pub fn matches(expected: &Value, actual: &Value) -> bool {
+fn matches(expected: &Value, actual: &Value) -> bool {
     match (expected, actual) {
         (Value::Object(expected), Value::Object(actual)) => {
             expected.iter().all(|(key, expected)| {
@@ -196,8 +241,7 @@ pub fn keep_item(ruleset: &mut Value, name: &str, actual: Option<&Value>) {
         };
         return;
     }
-    let actual_rules = actual.and_then(|actual| actual["rules"].as_array());
-    let kept = actual_rules.and_then(|rules| rules.iter().find(|rule| rule["type"] == name));
+    let kept = actual.and_then(|actual| rule(actual, name));
     let Some(rules) = ruleset.get_mut("rules").and_then(Value::as_array_mut) else {
         return;
     };

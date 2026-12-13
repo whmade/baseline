@@ -532,9 +532,11 @@ impl SettingIssue {
                 setting, expected, ..
             } => format!("Set {} to {expected}", setting.name()),
             Drift::ChangedRulesetItem {
-                item, actual: None, ..
-            } => format!("Add {item} to the ruleset"),
-            Drift::ChangedRulesetItem { item, .. } => format!("Update {item} in the ruleset"),
+                item, difference, ..
+            } => match difference.actual {
+                Some(_) => format!("Update {item} in the ruleset"),
+                None => format!("Add {item} to the ruleset"),
+            },
             Drift::ExtraRuleset { name, .. } => format!("Delete the ruleset \"{name}\""),
             Drift::MissingFile { .. } | Drift::ChangedFile { .. } | Drift::RetiredFile { .. } => {
                 unreachable!("a setting issue holds only setting drift")
@@ -663,15 +665,17 @@ fn ruleset_comply(drifts: &[Drift], repo: &Repo) -> Option<String> {
 }
 
 /// The exception that keeps a drifted setting as it is: it expects the
-/// actual value, where GitHub returned one.
+/// actual value, where GitHub returned one and an exception can expect it.
 fn setting_exception(drift: &Drift) -> (CheckId, Option<String>) {
-    let actual = match drift {
+    let expected = match drift {
         Drift::ChangedSetting { actual, .. } => actual.as_ref().map(ToString::to_string),
-        Drift::ChangedRulesetItem { actual, .. } => actual.as_ref().map(ToString::to_string),
+        Drift::ChangedRulesetItem { difference, .. } => {
+            difference.excepted.as_ref().map(ToString::to_string)
+        }
         Drift::ExtraRuleset { .. } => None,
         _ => unreachable!("a settings issue holds only setting drift"),
     };
-    (drift.check_id(), actual)
+    (drift.check_id(), expected)
 }
 
 /// The part of a settings issue about one drifted setting of `repo`: what
@@ -688,16 +692,10 @@ fn setting_entry(drift: &Drift, repo: &Repo, expected: &BTreeMap<Setting, Settin
             ruleset::delete_command(repo, *id),
         );
     }
-    if let Drift::ChangedRulesetItem {
-        expected: value,
-        actual,
-        ..
-    } = drift
-    {
-        let shown = actual
-            .as_ref()
-            .map_or("none".to_string(), ToString::to_string);
-        let id = drift.check_id();
+    if let Drift::ChangedRulesetItem { difference, .. } = drift {
+        let actual = difference.actual.as_ref();
+        let shown = actual.map_or("none".to_string(), ToString::to_string);
+        let (id, value) = (drift.check_id(), &difference.expected);
         return format!("### `{id}`\n\nExpected `{value}`, actual `{shown}`.\n");
     }
     let Drift::ChangedSetting {
