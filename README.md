@@ -225,17 +225,16 @@ gh attestation verify <archive> --repo whmade/<repo> --signer-repo whmade/baseli
 
 ### What a release of baseline changes in the other repos
 
-Callers pin an exact release. An older pin alone isn't drift: on its next weekly run after
-a release, Dependabot opens one grouped PR per repo that moves the pins, and the merger
-merges it the next morning once its checks pass. When a caller's content changes, the
-check's PR pins the latest release with it.
+Each repo follows the release that `release` names in its `.github/baseline.yml`. Its callers
+pin that release; the check renders the pins, and a caller calling any other release is drift.
+To move a repo, raise `release`: the check then offers the callers with the new pin.
 
 If a release's workflow needs a new permission, a repo's caller must grant it before or
 together with the new pin (the spec says why, under [Callers and
-versions](docs/spec.md#callers-and-versions)). The check's PR does that; Dependabot's PR
-moves only the pin. The synced `release.yml` grants `contents: write`, `id-token: write` and
-`attestations: write` from `v0.1.0` on; a repo with its own `release.yml` that calls the
-reusable workflow must grant them too.
+versions](docs/spec.md#callers-and-versions)). The check's PR does both. The synced
+`release.yml` grants `contents: write`, `id-token: write` and `attestations: write` from
+`v0.1.0` on; a repo with its own `release.yml` that calls the reusable workflow must grant
+them too.
 
 ## This repo's CI
 

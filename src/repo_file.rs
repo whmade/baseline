@@ -8,7 +8,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, de};
 
 use crate::check_id::CheckId;
-use crate::release;
+use crate::github::Repo;
+use crate::release::{self, BASELINE_REPO};
 
 pub const PATH: &str = ".github/baseline.yml";
 
@@ -128,6 +129,15 @@ fn some_targets<'de, D: Deserializer<'de>>(
 }
 
 impl RepoBaselineFile {
+    /// What is wrong with the release `repo` follows. Only baseline names
+    /// none: its own files change together with its workflows.
+    pub fn release_problem(&self, repo: &Repo) -> Option<String> {
+        (self.release.is_none() && repo.name != BASELINE_REPO).then(|| {
+            "no `release`: name the release of baseline to follow, such as `release: v1.2.3`"
+                .to_string()
+        })
+    }
+
     /// What makes the declared layers invalid; `has_layer` tells whether the
     /// baseline defines a layer.
     pub fn layer_problems(&self, has_layer: impl Fn(&str) -> bool) -> Vec<String> {

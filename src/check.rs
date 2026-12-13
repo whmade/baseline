@@ -101,7 +101,8 @@ fn check_repo(
                     ..RepoSummary::default()
                 });
             }
-            let problems = file.layer_problems(|layer| definition.has_layer(layer));
+            let mut problems: Vec<String> = file.release_problem(repo).into_iter().collect();
+            problems.extend(file.layer_problems(|layer| definition.has_layer(layer)));
             if !problems.is_empty() {
                 return report_invalid_file(options, github, repo, &problems, out);
             }

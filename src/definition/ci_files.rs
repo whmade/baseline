@@ -109,19 +109,6 @@ fn update<'a>(dependabot: &'a Value, ecosystem: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no {ecosystem} updates"))
 }
 
-/// The group names of `ecosystem`'s update block, in file order.
-fn groups<'a>(dependabot: &'a Value, ecosystem: &str) -> Vec<&'a str> {
-    update(dependabot, ecosystem)["groups"]
-        .as_mapping()
-        .map(|groups| {
-            groups
-                .keys()
-                .map(|key| key.as_str().expect("a name"))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 #[test]
 fn callers_pin_baseline_workflows_to_the_release_from_the_template_context() {
     let files = render("rusty", &["base", "rust"]);
@@ -184,26 +171,19 @@ fn the_news_fragment_config_names_the_repo_and_leaves_the_version_to_releases() 
 }
 
 #[test]
-fn a_base_repo_gets_action_updates_with_every_baseline_update_in_one_group() {
+fn a_base_repo_gets_updates_of_every_action_but_baselines_own_workflows() {
     let files = render("plain", &["base"]);
 
     let dependabot = yaml(content(&files, ".github/dependabot.yml"));
 
     assert_eq!(ecosystems(&dependabot), ["github-actions"]);
+    let ignored = &update(&dependabot, "github-actions")["ignore"][0];
     assert_eq!(
-        groups(&dependabot, "github-actions").first(),
-        Some(&"baseline"),
-        "Dependabot puts an update into the first group that matches"
+        ignored["dependency-name"].as_str(),
+        Some("whmade/baseline*"),
+        "the baseline file decides the release the callers pin"
     );
-    assert_eq!(
-        strings(&update(&dependabot, "github-actions")["groups"]["baseline"]["patterns"]),
-        ["whmade/baseline*"]
-    );
-    assert_eq!(
-        strings(&update(&dependabot, "github-actions")["cooldown"]["exclude"]),
-        ["whmade/baseline*"],
-        "our own releases need no cooldown"
-    );
+    assert_eq!(ignored.as_mapping().map(|rule| rule.len()), Some(1));
 }
 
 #[test]
@@ -267,9 +247,5 @@ fn a_rust_repo_also_gets_crate_and_toolchain_updates() {
     assert_eq!(
         ecosystems(&dependabot),
         ["cargo", "github-actions", "rust-toolchain"]
-    );
-    assert_eq!(
-        groups(&dependabot, "github-actions").first(),
-        Some(&"baseline")
     );
 }
