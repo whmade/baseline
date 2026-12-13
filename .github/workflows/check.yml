@@ -41,3 +41,53 @@ jobs:
             args+=(--repo "$REPO")
           fi
           target/release/baseline "${args[@]}" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+  remind-before-schedules-stop:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REMIND_AFTER_DAYS: 45
+      DISABLED_AFTER_DAYS: 60
+      MARKER: "<!-- baseline:schedules-reminder -->"
+    steps:
+      - name: Open a reminder when the default branch is quiet
+        run: |
+          set -o pipefail
+          branch=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)
+          last_commit_date=$(gh api "repos/$GITHUB_REPOSITORY/commits/$branch" --jq .commit.committer.date)
+          last_commit_epoch=$(date -d "$last_commit_date" +%s)
+          age=$(( ($(date +%s) - last_commit_epoch) / 86400 ))
+          echo "The last commit on $branch is $age days old ($last_commit_date)." | tee -a "$GITHUB_STEP_SUMMARY"
+          if (( age < REMIND_AFTER_DAYS )); then
+            exit 0
+          fi
+          reminder_open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 1000 \
+            --json body --jq 'any(.[]; .body | contains(env.MARKER))')
+          if [ "$reminder_open" = true ]; then
+            echo "A reminder is open already." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          disabled_on=$(date -u -d "@$(( last_commit_epoch + DISABLED_AFTER_DAYS * 86400 ))" +%F)
+          gh issue create --repo "$GITHUB_REPOSITORY" --body-file - \
+            --title "Merge a commit before GitHub disables the check and the merger" <<BODY | tee -a "$GITHUB_STEP_SUMMARY"
+          The last commit on \`$branch\` is $age days old ($last_commit_date). GitHub disables
+          the scheduled workflows of a public repo after $DISABLED_AFTER_DAYS days without a commit,
+          so the weekly check and merger stop around $disabled_on.
+          Workflow runs don't count, only commits.
+
+          To keep them running, merge any PR to \`$branch\` before then, for
+          example a Dependabot update or a news fragment.
+
+          If they were disabled already, merge a PR and re-enable both workflows,
+          in the Actions tab (select the workflow, then "Enable workflow") or with:
+
+              gh workflow enable check.yml --repo $GITHUB_REPOSITORY
+              gh workflow enable automerge.yml --repo $GITHUB_REPOSITORY
+
+          Close this issue once \`$branch\` has a new commit.
+
+          $MARKER
+          BODY
