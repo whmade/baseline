@@ -1,40 +1,49 @@
-name: Rust Prepare Release
+name: Prepare Release
 
-# Opens the PR "Version X.Y.Z" into the X.Y-maintenance branch: minor and
-# major releases from main, patch releases from X.Y-maintenance. A second PR
-# "Version X.Y.Z" ports the release into main, so main's next release neither
-# starts from the old version nor lists the used-up news fragments again.
-# Preparing a minor or major version again also brings the X.Y-maintenance
-# branch of the earlier attempt up to main.
+# Prepares a release of any Rust repo of whmade, so that the App's private key
+# stays in this repo. Opens the PR "Version X.Y.Z" into the repo's
+# X.Y-maintenance branch: minor and major releases from main, patch releases
+# from X.Y-maintenance. A second PR "Version X.Y.Z" ports the release into main,
+# so main's next release neither starts from the old version nor lists the
+# used-up news fragments again. Preparing a minor or major version again also
+# brings the X.Y-maintenance branch of the earlier attempt up to main.
 # Pushes and opens the PRs as the baseline App, so they run CI; a GITHUB_TOKEN
-# PR starts no workflows. The App's client id comes from the caller's variables:
-# https://docs.github.com/en/actions/reference/workflows-and-actions/variables#configuration-variable-precedence
+# PR starts no workflows.
 
 on:
-  workflow_call:
+  workflow_dispatch:
     inputs:
-      release-type:
-        description: Patch, minor or major.
+      repo:
+        description: The repo of whmade to release.
         type: string
         required: true
-    secrets:
-      BASELINE_APP_PRIVATE_KEY:
+      branch:
+        description: main for a minor or major version, X.Y-maintenance for a patch.
+        type: string
+        default: main
+      release-type:
+        description: Minor or major from main, patch from an X.Y-maintenance branch.
+        type: choice
+        options: [patch, minor, major]
         required: true
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.repo }}
+
 jobs:
   prepare-release:
     runs-on: ubuntu-latest
-    concurrency:
-      group: rust-prepare-release
     defaults:
       run:
         shell: bash
     env:
-      # Inline, since a called workflow's checkout has the caller's files only.
-      # Run as `python3 -c "$RELEASE_PY" <command>`, in the repo's root.
+      REPO: ${{ inputs.repo }}
+      BRANCH: ${{ inputs.branch }}
+      # Inline, since the checkout has the released repo's files only.
+      # Run as `python3 -I -c "$RELEASE_PY" <command>`, in the repo's root.
       RELEASE_PY: |
         import os, re, sys, tomllib
 
@@ -98,15 +107,36 @@ jobs:
             case ["port-changelog", version]: port_changelog(version)
             case args: sys.exit(f"::error::Unknown command: {args}")
     steps:
+      # An empty list of repos would mint a token for every repo of whmade.
+      - name: Check the repo's name
+        run: |
+          if [[ ! $REPO =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::\"$REPO\" is not the name of one repo, without its owner."
+            exit 1
+          fi
+      # No step may run code of the released repo, which could read the App's key
+      # from this job. Hence the tools come before the checkout, Python runs with
+      # -I (no imports from the checkout), and cargo runs outside the checkout,
+      # where it ignores the repo's rust-toolchain.toml and .cargo/config.toml.
+      - uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
+        with:
+          cache: false
+      - uses: taiki-e/install-action@v2.91.1
+        with:
+          tool: changelogging@0.7.0
       - uses: actions/create-github-app-token@v3.4.0
         id: app-token
         with:
           client-id: ${{ vars.BASELINE_APP_CLIENT_ID }}
           private-key: ${{ secrets.BASELINE_APP_PRIVATE_KEY }}
+          owner: whmade
+          repositories: ${{ inputs.repo }}
           permission-contents: write
           permission-pull-requests: write
       - uses: actions/checkout@v7.0.1
         with:
+          repository: whmade/${{ inputs.repo }}
+          ref: ${{ inputs.branch }}
           token: ${{ steps.app-token.outputs.token }}
 
       - name: Plan the release
@@ -116,28 +146,24 @@ jobs:
           RELEASE_TYPE: ${{ inputs.release-type }}
         run: |
           fail() { echo "::error::$1"; exit 1; }
-          branch=$GITHUB_REF_NAME
-          [[ $GITHUB_REF_TYPE == branch ]] || fail "Run the release from a branch, not from $branch."
-          [[ $RELEASE_TYPE =~ ^(patch|minor|major)$ ]] ||
-            fail "The release type is patch, minor or major, not \"$RELEASE_TYPE\"."
 
-          current=$(python3 -c "$RELEASE_PY" version)
+          current=$(python3 -I -c "$RELEASE_PY" version)
           IFS=. read -r major minor patch <<< "$current"
 
-          if [[ $branch == main ]]; then
+          if [[ $BRANCH == main ]]; then
             [[ $RELEASE_TYPE != patch ]] ||
               fail "main releases minor or major versions; release a patch from its X.Y-maintenance branch."
-          elif [[ $branch =~ ^([0-9]+\.[0-9]+)-maintenance$ ]]; then
+          elif [[ $BRANCH =~ ^([0-9]+\.[0-9]+)-maintenance$ ]]; then
             [[ $RELEASE_TYPE == patch ]] ||
-              fail "$branch releases patch versions; release a minor or major version from main."
+              fail "$BRANCH releases patch versions; release a minor or major version from main."
             [[ ${BASH_REMATCH[1]} == "$major.$minor" ]] ||
-              fail "$branch has the version $current in Cargo.toml, not ${BASH_REMATCH[1]}.Z."
+              fail "$BRANCH has the version $current in Cargo.toml, not ${BASH_REMATCH[1]}.Z."
           else
-            fail "Release minor or major versions from main and patches from X.Y-maintenance, not from $branch."
+            fail "Release minor or major versions from main and patches from X.Y-maintenance, not from $BRANCH."
           fi
 
           released=$(git ls-remote --tags --refs origin | sed 's|.*refs/tags/||' &&
-            gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName')
+            gh release list --repo "whmade/$REPO" --limit 1000 --json tagName --jq '.[].tagName')
           released=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' <<< "$released" || true)
           if [[ -z $released ]]; then
             echo "No vX.Y.Z release or tag yet: releasing the version in Cargo.toml as is."
@@ -151,8 +177,8 @@ jobs:
           fi
           ! grep -qxF "v$version" <<< "$released" || fail "v$version is released already."
 
-          maintenance_branch=$branch
-          if [[ $branch == main ]]; then
+          maintenance_branch=$BRANCH
+          if [[ $BRANCH == main ]]; then
             maintenance_branch=${version%.*}-maintenance
           fi
           existing=$(git ls-remote origin "refs/heads/$maintenance_branch")
@@ -180,14 +206,7 @@ jobs:
             echo "release-branch=$release_branch"
             echo "port-branch=$port_branch"
           } >> "$GITHUB_OUTPUT"
-          echo "Preparing $version on $release_branch, for $maintenance_branch." | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
-        with:
-          cache: false
-      - uses: taiki-e/install-action@v2.91.1
-        with:
-          tool: changelogging@0.7.0
+          echo "Preparing $version of $REPO on $release_branch, for $maintenance_branch." | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Set the commit author
         env:
@@ -203,8 +222,8 @@ jobs:
           VERSION: ${{ steps.plan.outputs.version }}
           RELEASE_BRANCH: ${{ steps.plan.outputs.release-branch }}
         run: |
-          python3 -c "$RELEASE_PY" raise-version "$VERSION"
-          cargo update --workspace
+          python3 -I -c "$RELEASE_PY" raise-version "$VERSION"
+          (cd "$RUNNER_TEMP" && cargo update --workspace --manifest-path "$GITHUB_WORKSPACE/Cargo.toml")
 
           if [[ ! -f CHANGELOG.md ]]; then
             printf '# Changelog\n\n<!-- changelogging: start -->\n' > CHANGELOG.md
@@ -231,15 +250,16 @@ jobs:
           git fetch --depth 1 origin main
           git switch --create "$PORT_BRANCH" FETCH_HEAD
 
-          python3 -c "$RELEASE_PY" raise-version "$VERSION"
-          git diff --quiet -- Cargo.toml || cargo update --workspace
+          python3 -I -c "$RELEASE_PY" raise-version "$VERSION"
+          git diff --quiet -- Cargo.toml ||
+            (cd "$RUNNER_TEMP" && cargo update --workspace --manifest-path "$GITHUB_WORKSPACE/Cargo.toml")
 
           # The release commit deletes nothing but the fragments it used up.
           git diff -z --name-only --no-renames --diff-filter=D "$RELEASE_BRANCH^" "$RELEASE_BRANCH" |
             xargs -0r git rm --quiet --ignore-unmatch --
 
           git show "$RELEASE_BRANCH:CHANGELOG.md" |
-            python3 -c "$RELEASE_PY" port-changelog "$VERSION"
+            python3 -I -c "$RELEASE_PY" port-changelog "$VERSION"
 
           git add --update
           git add CHANGELOG.md
@@ -260,12 +280,12 @@ jobs:
           if [[ $CREATE_MAINTENANCE_BRANCH == true ]]; then
             branches+=("$RELEASE_BRANCH^:refs/heads/$MAINTENANCE_BRANCH")
             echo "Creating $MAINTENANCE_BRANCH from main." | tee -a "$GITHUB_STEP_SUMMARY"
-          elif [[ $GITHUB_REF_NAME == main ]]; then
+          elif [[ $BRANCH == main ]]; then
             catch_up=" Also brings \`$MAINTENANCE_BRANCH\` up to \`main\` if it is behind."
           fi
           git push --atomic origin "${branches[@]}"
           open_pr() { # base, head; the body on stdin
-            gh pr create --repo "$GITHUB_REPOSITORY" --base "$1" --head "$2" \
+            gh pr create --repo "whmade/$REPO" --base "$1" --head "$2" \
               --title "Version $VERSION" --label no-news-fragment-needed --body-file - |
               tee -a "$GITHUB_STEP_SUMMARY"
           }

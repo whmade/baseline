@@ -103,7 +103,7 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 ### Rust layer
 
 56. As the maintainer of a Rust repo, I want formatting, clippy with warnings as errors, and locked tests on Linux, macOS and Windows from one shared workflow, so that every Rust repo is checked across platforms the same way.
-57. As the maintainer of a Rust repo, I want shared workflows that prepare a release from the Actions tab and, once I merge the version's PR, draft the release with Linux (musl), macOS and Windows binaries for x86_64 and aarch64 for me to publish, so that releasing is the same in every Rust repo and needs no local tooling.
+57. As the maintainer of a Rust repo, I want shared workflows that prepare a release from `baseline`'s Actions tab and, once I merge the version's PR, draft the release with Linux (musl), macOS and Windows binaries for x86_64 and aarch64 for me to publish, so that releasing is the same in every Rust repo and needs no local tooling.
 58. As the maintainer of a Rust repo, I want starter files for the toolchain, rustfmt, clippy and `.gitignore`, so that a new Rust repo builds from day one.
 59. As the maintainer of cssh-rs, I want my own larger CI to call the shared Rust checks and keep its extra jobs, so that I share what is common without giving up coverage, e2e tests, demos or Windows packaging.
 
@@ -133,7 +133,7 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 ### Operation
 
 74. As the maintainer, I want the check and the merger to run weekly, the merger the day after Dependabot's weekly updates, in the public `baseline` repo, so that they don't consume the org's exhausted private Actions minutes.
-75. As the maintainer, I want both to authenticate as a GitHub App owned by whmade whose key lives only in Actions secrets of whmade, so that no credential expires and nothing personal is involved.
+75. As the maintainer, I want both to authenticate as a GitHub App owned by whmade whose key lives only in `baseline`, so that no credential expires and nothing personal is involved.
 76. As the maintainer, I want to run the check locally as a dry run that prints all drift without opening anything, so that I can preview the effect of a baseline change.
 77. As the maintainer, I want each run to end with a summary per repo (drift found, reported, already reported, warnings), so that I can see the state of the org at a glance.
 78. As the maintainer, I want archived repos skipped, so that the check doesn't report drift nobody will fix.
@@ -211,14 +211,15 @@ exceptions:
 
 ### Rust layer
 
-- **Synced callers:** Rust checks (`cargo fmt --check`, clippy with `-D warnings`, `cargo test --locked` on ubuntu, macos and windows); release (six targets: Linux musl, macOS and Windows, each on x86_64 and aarch64; drafts a GitHub release when a new version lands on an `X.Y-maintenance` branch); prepare release (started from the Actions tab). The last two are one file group, release first. See Releases of Rust repos.
+- **Synced callers:** Rust checks (`cargo fmt --check`, clippy with `-D warnings`, `cargo test --locked` on ubuntu, macos and windows); release (six targets: Linux musl, macOS and Windows, each on x86_64 and aarch64; drafts a GitHub release when a new version lands on an `X.Y-maintenance` branch, see Releases of Rust repos).
 - **Starter files:** a CI workflow that calls the Rust checks and ends in `ci-summary` (replaces the `base` CI starter); toolchain, rustfmt and clippy config; `.gitignore`.
 - No cargo-deny and no coverage in the shared layer.
 
 ### Releases of Rust repos
 
-- **Prepare release** runs from the Actions tab with a release type: minor or major from `main`, patch from `X.Y-maintenance`. Any other combination fails. A repo without a `vX.Y.Z` tag or release (drafts included) releases the version in its `Cargo.toml` as is.
-- It creates `X.Y-maintenance` from `main` if it is missing and opens two PRs named "Version X.Y.Z":
+- **Prepare release** is a workflow of `baseline`, started from its Actions tab with the repo, the branch and the release type: minor or major from `main`, patch from `X.Y-maintenance`. Any other combination fails. A repo without a `vX.Y.Z` tag or release (drafts included) releases the version in its `Cargo.toml` as is.
+- It runs in `baseline` for every Rust repo, like the check and the merger, so that the App's key stays there. Were it a secret of every repo or of the org, a leak from any repo's workflows could mint tokens for all of them. Each run's token covers only the repo it releases, and no step runs code of that repo, which could read the key from the job. Private repos need nothing extra, since the App is installed on all repos.
+- In that repo it creates `X.Y-maintenance` from `main` if it is missing and opens two PRs named "Version X.Y.Z":
   - into `X.Y-maintenance`: sets the version in `Cargo.toml` (`[package]` or `[workspace.package]`) and `Cargo.lock`, and turns the news fragments into the version's `CHANGELOG.md` section;
   - into `main`: raises the version if it is lower, deletes the news fragments the release used up and adds the version's changelog section. Without this PR, the next release from `main` would start from the old version and list those fragments again.
 - A minor or major version always starts from `main`, also when its `X.Y-maintenance` exists: preparing it again after `main` moved on would otherwise release the old state, since the ruleset keeps the branch from being deleted. The PR then also brings the branch up to `main`.
@@ -275,7 +276,7 @@ exceptions:
 
 - Owned by whmade, installed on all repos.
 - Permissions: Administration read, Contents write, Pull requests write, Issues write, Workflows write, Checks read, Commit statuses read, Metadata read.
-- Its client ID is an Actions variable and its private key an Actions secret of the org, both visible to all repos: the check and the merger use them in `baseline`, the prepare release workflow in every Rust repo. On Free, private repos don't get org variables and secrets, so a private Rust repo sets both itself.
+- Its client ID is an Actions variable and its private key an Actions secret of `baseline` only. The check, the merger and prepare release use them there.
 
 ### CLI structure
 
@@ -293,8 +294,9 @@ exceptions:
 - Check: weekly schedule, plus a manual trigger with an optional repo input.
 - Merger: weekly schedule, the day after Dependabot's weekly updates, plus a manual trigger.
 - CI for `baseline` itself: the Rust layer's checks, its own shared workflows by local path, and actionlint.
-- Prepare release and release of `baseline`: the shared workflows by local path (Releases of Rust repos).
-- Reusable workflows: news fragment check, sticky PR comment, label sync, Rust checks, Rust prepare release and Rust release.
+- Prepare release: manual trigger with repo, branch and release type inputs. It opens the PRs as the App, so their CI runs, and the App's key stays in `baseline` (Releases of Rust repos).
+- Release of `baseline`: the shared release workflow by local path.
+- Reusable workflows: news fragment check, sticky PR comment, label sync, Rust checks and Rust release.
 
 ## Testing Decisions
 
@@ -339,7 +341,7 @@ exceptions:
   - A refresh gives each PR above the refreshed one a merge commit, after a first commit written on the old head of the branch below. Whether GitHub then counts the stack as linear is inferred, not seen. If it asks for "Rebase stack", each such first commit, replayed onto the new head of the branch below, gets a new tree whether the merge commit is kept or dropped. The PRs above the refreshed one freeze, and with them the whole stack (Refresh, above). A dropped merge commit also takes the PR's own refresh with it, until the next run after the stack is merged reports that drift again.
   - Retargeted without a rewrite, the PR also lists the merged PR's commits, since the ruleset allows only squash merges. They are all the check's, so the PR stays refreshable.
 - **Local runs that open PRs** need the `workflow` scope on the maintainer's `gh` login (`gh auth refresh -s workflow`): GitHub docs say a token without it can't change `.github/workflows/`, which most bundle PRs do. The login has had it since 2026-12-13 (`gh auth status`); a run that writes wasn't tried.
-- **The first release of `baseline`** (checked for #15 on 2026-12-13): `baseline check --dry-run` stops with "the org's repo baseline has no release for the callers to pin" until whmade/baseline has a release. Until then a dry run of the check needs a copy of the definition without the `caller/` directories and without the file groups naming them (`baseline --definition <copy> check --dry-run`). With it, the check runs through every repo of whmade without an error, and so does `automerge --dry-run` with the real definition. No Dependabot PR was open, so the reads of check runs and statuses and the merge weren't reached against the real org. Their tests replay recorded answers, and for the merge, answers shaped after GitHub's docs.
+- **The first release of `baseline`** (checked for #15 on 2026-12-13): `baseline check --dry-run` stops with "the org's repo baseline has no release for the callers to pin" until whmade/baseline has a release. Until then a dry run of the check needs a copy of the definition without the `caller/` directories and without the file group naming them (`baseline --definition <copy> check --dry-run`). With it, the check runs through every repo of whmade without an error, and so does `automerge --dry-run` with the real definition. No Dependabot PR was open, so the reads of check runs and statuses and the merge weren't reached against the real org. Their tests replay recorded answers, and for the merge, answers shaped after GitHub's docs.
 - **Scheduled workflows in public repos are disabled after 60 days without activity.** Only commits count, not workflow runs. Merged Dependabot PRs in `baseline` help but aren't guaranteed. The mitigation (chosen for #16): the check's workflow opens one reminder issue in `baseline` once the default branch's last commit is 45 days old, unless one with its hidden marker is open already; it says when the check and the merger stop, that merging anything keeps them, and how to re-enable them. Not keepalive commits: the ruleset blocks direct pushes to the default branch and the App has no bypass, and a keepalive PR would need merging all the same. Not re-enabling the workflows through the API on every run: GitHub doesn't document that this resets the 60 days.
 - **Private Actions minutes:** called workflows run and bill in the calling repo, so making `baseline` public doesn't restore CI on git-foo and gerrit-pr.
 - **Auto merge on private repos:** Free doesn't offer it, so `setting:allow_auto_merge` on private repos ends up as a warning.
