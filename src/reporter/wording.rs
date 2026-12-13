@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use super::refresh::{file_drifts, followed};
-use super::{FilePr, OpenPr, file_prs};
+use super::{BUNDLE_PR_TITLE, BundlePr, FilePr, OpenPr, file_prs};
 use crate::check_id::CheckId;
 use crate::drift::{self, Drift};
 use crate::marker::Marker;
 
-/// New text for an open PR whose drift changed kind.
+/// New text for an open PR whose drift changed.
 pub struct Rewording {
     pub number: u64,
     pub title: Option<String>,
@@ -20,36 +20,77 @@ pub struct Rewording {
 }
 
 /// The rewordings of the PRs among `prs`, given the drift each open report
-/// covers, by number (`reported`), and the drift that waits for one
-/// (`waiting`). Only a PR the check still refreshes gets one.
+/// covers, by number (`reported`), the drift that waits for one (`waiting`),
+/// and the items that differ, ignored ones included (`drifted`). Only a PR
+/// the check still refreshes gets one.
 pub fn rewordings(
     reported: &BTreeMap<u64, Vec<Drift>>,
     waiting: &BTreeMap<u64, Vec<Drift>>,
+    drifted: &[CheckId],
     prs: &[OpenPr],
 ) -> Vec<Rewording> {
     let followed = prs.iter().filter(|pr| followed(waiting, prs, pr));
-    let reworded = followed.filter_map(|pr| reword(pr, reported.get(&pr.pull_request.number)?));
+    let reworded = followed.filter_map(|pr| {
+        let drifts = reported.get(&pr.pull_request.number);
+        let drifts = file_drifts(drifts.map_or(&[], Vec::as_slice));
+        reword(pr, &drifts.cloned().collect::<Vec<_>>(), drifted)
+    });
     reworded.collect()
 }
 
 /// The rewording of `pr`, which now reports `drifts`: a new title and body,
-/// each only if the PR still has what the check writes for another kind of
-/// drift.
-fn reword(pr: &OpenPr, drifts: &[Drift]) -> Option<Rewording> {
+/// each only if the PR still has what the check writes for other drift.
+fn reword(pr: &OpenPr, drifts: &[Drift], drifted: &[CheckId]) -> Option<Rewording> {
     let covered = Marker::find(&pr.pull_request.body)?.check_ids;
-    let mut now = file_prs(file_drifts(drifts).cloned().collect());
-    let now = now.pop().filter(|_| now.is_empty())?;
-    let written = written_for(&covered);
-    let titles = written.iter().map(FilePr::title);
-    let title = follow(&pr.pull_request.title, now.title(), titles);
-    let bodies = written.iter().map(FilePr::body);
-    let body = follow(&pr.pull_request.body, now.body(), bodies);
-    (title.is_some() || body.is_some()).then(|| Rewording {
+    let (title, body, named) = if pr.bundle {
+        let body = bundle_body(pr, drifts, covered);
+        (None, body, format!("bundle PR \"{BUNDLE_PR_TITLE}\""))
+    } else {
+        let reports = |id: &CheckId| drifts.iter().any(|drift| drift.check_id() == *id);
+        // No text names a file the PR still changes but doesn't report, say by exception.
+        if covered
+            .iter()
+            .any(|id| drifted.contains(id) && !reports(id))
+        {
+            return None;
+        }
+        let mut now = file_prs(drifts.to_vec());
+        let now = now.pop().filter(|_| now.is_empty())?;
+        let written = written_for(&covered);
+        let titles = written.iter().map(FilePr::title);
+        let title = follow(&pr.pull_request.title, now.title(), titles);
+        let bodies = written.iter().map(|pr| pr.body(covered.clone()));
+        let body = follow(&pr.pull_request.body, now.body(covered.clone()), bodies);
+        (title, body, format!("PR for {now}"))
+    };
+    (title.is_some() || body.is_some()).then_some(Rewording {
         number: pr.pull_request.number,
         title,
         body,
-        pr: format!("PR for {now}"),
+        pr: named,
     })
+}
+
+/// The new body of the bundle PR `pr`, opened for the files `covered`, if it
+/// has one: without those the baseline dropped. The kind of drift each file
+/// had is read back from the list in its body.
+fn bundle_body(pr: &OpenPr, drifts: &[Drift], covered: Vec<CheckId>) -> Option<String> {
+    let body = pr.pull_request.body.replace("\r\n", "\n");
+    let listed = |id: &CheckId| {
+        let mut kinds = kinds(id.path()?).into_iter();
+        kinds.find(|drift| body.contains(&format!("\n- {drift}\n")))
+    };
+    let dropped = |id: &CheckId| id.path().is_some_and(|path| pr.dropped.contains_key(path));
+    let now = |id: &CheckId| {
+        let reported = drifts.iter().find(|drift| drift.check_id() == *id);
+        reported
+            .cloned()
+            .or_else(|| listed(id).filter(|_| !dropped(id)))
+    };
+    let written = covered.iter().filter_map(listed).collect();
+    let now = covered.iter().filter_map(now).collect();
+    let [written, now] = [written, now].map(|drifts| BundlePr { drifts }.body(covered.clone()));
+    follow(&body, now, [written].into_iter())
 }
 
 /// `now`, if `current` is another text and one of those `written` by the check.
@@ -64,18 +105,32 @@ fn same(one: &str, other: &str) -> bool {
     drift::same_text(one.trim_end(), other.trim_end())
 }
 
-/// Every PR the check may have opened for one of the files `covered`.
+/// Every PR the check may write a text for that was opened for the files
+/// `covered`: for one of them, or for one that another replaces.
 fn written_for(covered: &[CheckId]) -> Vec<FilePr> {
+    let paths: Vec<&str> = covered.iter().filter_map(CheckId::path).collect();
     let single = |drift| FilePr {
         drift,
         replacement: None,
     };
-    let paths = covered.iter().filter_map(CheckId::path);
-    paths.flat_map(kinds).map(single).collect()
+    let mut prs: Vec<FilePr> = paths.iter().copied().flat_map(kinds).map(single).collect();
+    for old in &paths {
+        for new in paths.iter().filter(|new| *new != old) {
+            let [missing, _, _] = kinds(new);
+            prs.push(FilePr {
+                drift: Drift::RetiredFile {
+                    path: old.to_string(),
+                    replaced_by: Some(new.to_string()),
+                },
+                replacement: Some(missing),
+            });
+        }
+    }
+    prs
 }
 
-/// Each kind of drift the file at `path` can have. Without its content, which
-/// no title or body shows.
+/// Each kind of drift the file at `path` can have: missing, changed, retired.
+/// Without its content, which no title or body shows.
 fn kinds(path: &str) -> [Drift; 3] {
     let (path, expected) = (path.to_string(), String::new());
     [

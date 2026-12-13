@@ -212,16 +212,17 @@ impl BundlePr {
         NewPullRequest {
             head,
             title: BUNDLE_PR_TITLE.to_string(),
-            body: self.body(),
+            body: self.body(self.drifts.iter().map(Drift::check_id).collect()),
         }
     }
 
-    fn body(&self) -> String {
-        let check_ids: Vec<CheckId> = self.drifts.iter().map(Drift::check_id).collect();
+    /// The body, with a marker that covers `covered`: the files the PR was
+    /// opened for, some of which the baseline may have dropped.
+    fn body(&self, covered: Vec<CheckId>) -> String {
+        let check_ids = self.drifts.iter().map(Drift::check_id);
         let exceptions: Vec<(CheckId, Option<String>)> = check_ids
-            .iter()
-            .filter(|check_id| **check_id != CheckId::file(repo_file::PATH))
-            .map(|check_id| (check_id.clone(), None))
+            .filter(|check_id| *check_id != CheckId::file(repo_file::PATH))
+            .map(|check_id| (check_id, None))
             .collect();
         let files: String = self
             .drifts
@@ -230,7 +231,7 @@ impl BundlePr {
             .collect();
         let marker = Marker {
             scope: Scope::Bundle,
-            check_ids,
+            check_ids: covered,
         };
         let deletes = if self.deleted().is_empty() {
             ""
@@ -319,11 +320,13 @@ impl FilePr {
         NewPullRequest {
             head,
             title: self.title(),
-            body: self.body(),
+            body: self.body(self.drifts().map(Drift::check_id).collect()),
         }
     }
 
-    fn body(&self) -> String {
+    /// The body, with a marker that covers `covered`: the files the PR was
+    /// opened for, some of which may be no drift anymore.
+    fn body(&self, covered: Vec<CheckId>) -> String {
         let check_ids: Vec<CheckId> = self.drifts().map(Drift::check_id).collect();
         let (what, expected, actual, keep) = match &self.drift {
             Drift::MissingFile { path, .. } => (
@@ -366,7 +369,7 @@ impl FilePr {
         let excepted = self.replacement.as_ref().unwrap_or(&self.drift).check_id();
         let marker = Marker {
             scope: Scope::Item,
-            check_ids,
+            check_ids: covered,
         };
         format!(
             "{what}\n\

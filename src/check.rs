@@ -285,7 +285,7 @@ fn check_repo(
             writeln!(out, "Refreshed #{number}: {refresh}\n")?;
         }
     }
-    for rewording in reporter::rewordings(&plan.already_reported, &plan.waiting, &prs) {
+    for rewording in reporter::rewordings(&plan.already_reported, &plan.waiting, &drifted, &prs) {
         if options.dry_run {
             writeln!(out, "Would update {rewording}\n")?;
         } else {
