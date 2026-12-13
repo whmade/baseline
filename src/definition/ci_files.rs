@@ -1,6 +1,7 @@
 //! Renders the real definition in `layers/` and checks the files that tie a
 //! repo to the shared workflows: the callers, the news fragment config, the
-//! labels and the Dependabot config.
+//! labels and the Dependabot config. Also checks that the release form and the
+//! workflow reading it agree.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -228,6 +229,43 @@ fn the_labels_file_defines_every_label_the_baseline_applies() {
         missing.is_empty(),
         "labels missing from labels.yml: {missing:?}"
     );
+}
+
+fn baseline_file(path: &str) -> String {
+    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(path))
+        .unwrap_or_else(|_| panic!("baseline has no {path}"))
+}
+
+#[test]
+fn the_release_workflow_reads_the_release_form_of_the_maintainers_issues_only() {
+    let form = yaml(&baseline_file(".github/ISSUE_TEMPLATE/release.yml"));
+    let labels: Vec<&str> = form["body"]
+        .as_sequence()
+        .expect("a list of elements")
+        .iter()
+        .filter_map(|element| element["attributes"]["label"].as_str())
+        .collect();
+    let ruleset = yaml(&baseline_file("layers/base/ruleset.json"));
+    let maintainer = ruleset["bypass_actors"][0]["actor_id"]
+        .as_u64()
+        .expect("a user id");
+
+    let text = baseline_file(".github/workflows/release-on-issue.yml");
+    let workflow = yaml(&text);
+
+    let expected = format!(
+        "github.event.issue.user.id == {maintainer} \
+         && github.event.issue.state == 'open' \
+         && startsWith(github.event.issue.body, '### {}') \
+         && (github.event.action == 'opened' || github.event.assignee.login == '{}')",
+        labels[0],
+        workflow["env"]["APP_LOGIN"].as_str().expect("a login")
+    );
+    assert_eq!(workflow["jobs"]["read-request"]["if"], expected);
+    for label in labels {
+        let reads = format!("$(field \"{label}\")");
+        assert!(text.contains(&reads), "no {reads}");
+    }
 }
 
 #[test]

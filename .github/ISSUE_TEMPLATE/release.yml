@@ -1,0 +1,35 @@
+name: Release
+description: For the maintainer. Prepare a release of a Rust repo of whmade.
+title: "Release "
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Opening this issue starts nothing. The baseline App comments on it; assign
+        the App to open the PR "Version X.Y.Z" in the repo.
+        Only the maintainer's issues count. This issue is public, also for a private repo.
+  - type: input
+    id: repo-to-release
+    attributes:
+      label: Repo to release
+      description: Its name without the owner, like `baseline`.
+    validations:
+      required: true
+  - type: input
+    id: branch
+    attributes:
+      label: Branch
+      description: "`main` for a minor or major version, `X.Y-maintenance` for a patch."
+      value: main
+    validations:
+      required: true
+  - type: dropdown
+    id: release-type
+    attributes:
+      label: Release type
+      options:
+        - patch
+        - minor
+        - major
+    validations:
+      required: true
