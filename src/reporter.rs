@@ -16,7 +16,7 @@ mod update;
 mod wording;
 
 pub use refresh::{Changes, OpenPr, Settled, closings, paths, refreshes};
-pub use update::{UpdatePr, is_outdated};
+pub use update::{UpdatePr, is_outdated, update_id};
 pub use wording::rewordings;
 
 const BUNDLE_PR_TITLE: &str = "Adopt the baseline";

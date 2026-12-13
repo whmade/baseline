@@ -7,7 +7,7 @@ use std::fmt;
 use crate::check_id::CheckId;
 use crate::definition::{ExpectedFile, FileKind};
 use crate::drift;
-use crate::github::{Commit, NewPullRequest};
+use crate::github::{Commit, NewPullRequest, PullRequest};
 use crate::marker::{Marker, Scope};
 use crate::release::{self, split_pin};
 use crate::repo_file;
@@ -22,6 +22,16 @@ pub struct UpdatePr {
 /// Whether a repo following the release `from` is to be offered `latest`.
 pub fn is_outdated(from: &str, latest: &str) -> bool {
     release::version(latest) > release::version(from)
+}
+
+/// The check id of the update `pr` makes, `None` if it isn't one of the
+/// check's PRs that move a repo to a release.
+pub fn update_id(pr: &PullRequest) -> Option<CheckId> {
+    let marker = Marker::find(&pr.body)?;
+    let [id] = &marker.check_ids[..] else {
+        return None;
+    };
+    id.is_release().then(|| id.clone())
 }
 
 impl UpdatePr {

@@ -319,6 +319,8 @@ fn check_repo(
         }
     }
     let mut actions = plan.actions;
+    let mut update_number = None;
+    let mut others = Vec::new();
     if let (Some(text), Some(from), Some(to)) = (&own_file, release, latest)
         && reporter::is_outdated(from, to)
         && let Some(newest) = options.releases.definition(repo, Some(to))?
@@ -327,10 +329,30 @@ fn check_repo(
         let update = UpdatePr::new((from, &expected), (to, &new), text, &actual.files);
         let update =
             update.with_context(|| format!("raising the release in {}", repo_file::PATH))?;
-        match open.covering(&update.check_id()) {
-            Some(number) => writeln!(out, "Already open as #{number}: {update}\n")?,
-            None => actions.push(Action::OpenUpdatePr(update)),
+        // Not a fork's: anyone could open one that looks like the check's.
+        for pr in prs.iter().filter(|pr| !pr.pull_request.from_fork) {
+            match reporter::update_id(pr.pull_request) {
+                Some(id) if id == update.check_id() => {
+                    update_number = Some(pr.pull_request.number);
+                }
+                Some(_) => others.push(pr),
+                None => {}
+            }
         }
+        let touched = others.iter().find(|pr| pr.untouched_head.is_none());
+        if let Some(number) = update_number {
+            writeln!(out, "Already open as #{number}: {update}\n")?;
+        } else if let Some(touched) = touched {
+            let number = touched.pull_request.number;
+            writeln!(
+                out,
+                "Waits for #{number}, which someone else committed to: {update}\n"
+            )?;
+            others.clear();
+        } else {
+            actions.push(Action::OpenUpdatePr(update));
+        }
+        others.retain(|pr| pr.untouched_head.is_some());
     }
     for action in actions {
         if options.dry_run {
@@ -347,10 +369,43 @@ fn check_repo(
                 )?;
                 summary.warnings += 1;
             }
+            if matches!(action, Action::OpenUpdatePr(_)) {
+                update_number = opened.numbers.first().copied();
+            }
         }
         summary.newly_reported += action.drift_count();
     }
+    // Last, so that a run failing before leaves one of them open.
+    for pr in others {
+        let number = pr.pull_request.number;
+        match update_number {
+            Some(update) if !options.dry_run => {
+                supersede(github, repo, pr.pull_request, update)?;
+                writeln!(out, "Closed #{number}: superseded by #{update}\n")?;
+            }
+            _ => writeln!(
+                out,
+                "Would close #{number}: superseded by the update above\n"
+            )?,
+        }
+    }
     Ok(summary)
+}
+
+/// Closes the update PR `pr`, naming `update`, the number of the newer one.
+fn supersede(
+    github: &mut impl GitHub,
+    repo: &Repo,
+    pr: &PullRequest,
+    update: u64,
+) -> anyhow::Result<()> {
+    let comment = format!(
+        "Superseded by #{update}. The check closes this PR and keeps its branch `{}`, \
+         which you can delete.",
+        pr.head
+    );
+    github.comment_on_pull_request(repo, pr.number, &comment)?;
+    github.close_pull_request(repo, pr.number)
 }
 
 /// The `open_prs` of `repo` as refreshing and closing need them. Of each of the
