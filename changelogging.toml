@@ -1,0 +1,16 @@
+order = ["security", "feature", "bugfix", "deprecation", "removal"]
+
+[context]
+name = "baseline"
+version = "unreleased"
+url = "https://github.com/whmade/baseline"
+
+[paths]
+directory = "news"
+
+[types]
+security = "Security"
+feature = "Features"
+bugfix = "Bug Fixes"
+deprecation = "Deprecations"
+removal = "Removals"
