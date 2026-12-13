@@ -81,6 +81,29 @@ fn the_real_base_layer_gives_a_new_repo_a_baseline_file_declaring_its_layers() {
 }
 
 #[test]
+fn a_definition_checked_out_with_crlf_line_endings_gives_repos_lf_files() {
+    let definition = DefinitionDir::new()
+        .file(
+            "layers/base/synced/LICENSE",
+            "Apache License\r\nVersion 2.0\r\n",
+        )
+        .file(BASELINE_FILE, &BASELINE_FILE_TEMPLATE.replace('\n', "\r\n"));
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("empty"));
+
+    let out = definition.check(&mut org, &[]);
+
+    let prs = org.pull_requests("empty");
+    assert_eq!(prs.len(), 1, "{out}");
+    assert_eq!(
+        org.pull_request_files("empty", prs[0].number),
+        files(&[
+            ("LICENSE", "Apache License\nVersion 2.0\n"),
+            (".github/baseline.yml", "layers: [base]\n"),
+        ])
+    );
+}
+
+#[test]
 fn a_rust_new_repos_bundle_pr_also_has_the_rust_files_and_declares_both_layers() {
     let definition = DefinitionDir::new()
         .file("layers/base/synced/LICENSE", "Apache License\n")
