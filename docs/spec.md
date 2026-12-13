@@ -111,7 +111,7 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 
 60. As the maintainer, I want repos to call shared workflows from `baseline` through small synced caller files, so that shared CI logic lives in one place.
 61. As the maintainer, I want every caller pinned to an exact `baseline` release, so that a workflow change never reaches a repo without a PR tested by that repo's own CI.
-62. As the maintainer, I want a caller that calls another release than the repo follows to be drift, so that a pin changed by hand doesn't stay.
+62. As the maintainer, I want the check to compare each repo with the release it follows, its callers' pins included, so that a repo is offered a release's changes only once it moved to it, and a pin changed by hand doesn't stay.
 63. As the maintainer, I want the check's PR for a caller to pin the release the repo follows, so that a caller never ends up with new content on an old release.
 64. As the maintainer, I want `baseline` to run its own shared workflows on its own PRs before a release, so that a broken workflow is caught before any repo is asked to adopt it.
 
@@ -237,6 +237,7 @@ exceptions:
 ### The check
 
 - **Scope:** every repo in the org that isn't archived, or a single repo when given one.
+- **Release:** each repo is compared with the definition of the release its baseline file names (maintainer's decision, 2026-12-13), so it is offered nothing that release doesn't have; a new repo with the latest one. `baseline` itself is compared with its checked out definition, since its own files and exceptions change together with it. The CLI is the one on `main` and has to read the definition of every release a repo still follows.
 - **Per repo:** read the baseline file (or detect layers), render the expected files and settings, compare against the repo's default branch and settings, remove items covered by exceptions, then report.
 - **New repos** get one bundle PR (every missing or differing file, plus the baseline file) and one bundle issue (every differing setting). Divergence at this stage happens by editing the bundle PR.
 - **Adopted repos** get one PR per drifted file and one issue per drifted setting. Each file group becomes one PR per file, linked as a GitHub stack in the group's order; a group with only one drifted file gets a plain PR, since a stack needs at least two. A retired file with a replacement becomes one PR.
@@ -266,7 +267,7 @@ exceptions:
   - its head branch lives in the same repo, not a fork;
   - every commit on it is authored by Dependabot, committed by GitHub (`web-flow`) and carries a signature GitHub marks as verified (an email can be forged locally, and GitHub also signs a person's web edits);
   - the merge is requested for the exact head commit the merger checked, so a push between check and merge makes GitHub reject the merge.
-- Merges a candidate with squash once every required check has passed. The required checks are the ruleset's, adjusted by the repo's `expected` exception if it has one.
+- Merges a candidate with squash once every required check has passed. The required checks are those of the ruleset of the release the repo follows, adjusted by the repo's `expected` exception if it has one.
 - On public repos GitHub enforces the ruleset on the App like on anyone else; the App has no bypass. On private repos, where Free enforces no ruleset, the merger verifies the required checks itself.
 - Never merges with failing or pending required checks. Up to a week of delay is accepted: a PR that isn't ready waits for the next run.
 - Merges nothing in a repo whose required checks come out empty or unknown, for example: a repo that opts out, ignores `ruleset:required_status_checks` or has no ruleset requires none, and one with an invalid baseline file has unknown ones.
@@ -297,6 +298,7 @@ exceptions:
 
 - Check: weekly schedule, plus a manual trigger with an optional repo input.
 - Merger: weekly schedule, the day after Dependabot's weekly updates, plus a manual trigger.
+- Both give the CLI the definition of every release, exported from the tags. A run that writes fails without it. A dry run without it compares every repo with the checked out definition, which shows what releasing that would change.
 - In both, the CLI reports to Sentry if the secret `SENTRY_DSN` is set: an error that ends it, a panic, and each PR the merger failed to merge, since the run stays green. Steps that fail before the CLI starts are not reported. Events group by kind of problem and repo. What the Free plan refuses on private repos is expected and not reported.
 - In both, the CLI runs with `--hide-private`, since the log and the job summary of a public repo are public. Of a private repo they show only rows of the run summary, named "private repo": its counts in the check, the status of each Dependabot PR in the merger. An error on one says only that a private repo failed; Sentry gets it in full. The check's manual trigger keeps its repo input out of the log. Local runs show private repos unless given the flag.
 - CI for `baseline` itself: the Rust layer's checks, its own shared workflows by local path, and actionlint.
@@ -314,10 +316,11 @@ exceptions:
   - exceptions: ignore, `expected` matching, `expected` mismatch reported, invalid baseline file reported;
   - deduplication: open report suppresses a new one; closed report with persisting drift is reported again;
   - refresh: untouched drift PR refreshed, or closed once nothing is left to change; touched drift PR left alone;
+  - releases: a repo is offered nothing newer than the release it follows, and the rest of a release once it follows that; a new repo gets the latest; one naming a release that doesn't exist is reported; `baseline` against its own definition;
   - callers: one pinned to any release or ref but the one the baseline file names is drift, as is changed content; the PR pins the release the file names;
   - private repos: refused calls become warnings and open nothing;
   - opt out with no layers; archived repos skipped; dry run writes nothing;
-  - merger: guards respected; refuses PRs with any commit not made by Dependabot or not verified, and PRs from forks; merges only the head commit it checked; merges only with all required checks passed; verifies checks itself on private repos; never merges failing or pending PRs.
+  - merger: guards respected; refuses PRs with any commit not made by Dependabot or not verified, and PRs from forks; merges only the head commit it checked; merges only with all required checks of the release the repo follows passed; verifies checks itself on private repos; never merges failing or pending PRs.
 - **Workflow YAML** has no unit tests. It is covered by `baseline` running its own workflows in its CI, plus actionlint. No PR exercises a change to the sticky PR comment and label sync, which run only once it is on `main`, or to prepare release and the release's draft step, which only a real release runs. `baseline` builds for x86_64 Linux only, so none exercises the Rust checks and the release's builds on ARM, macOS and Windows runners either.
 - **Prior art:** cssh-rs `xtask`, which keeps side effects behind traits and tests them against one mock "plus fakes that give it state". This spec leans fully on the stateful fake.
 

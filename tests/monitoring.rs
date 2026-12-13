@@ -58,7 +58,7 @@ impl Write for Panicking {
 #[test]
 fn a_panic_is_one_event_grouped_by_its_place_and_the_repo() {
     let run = || {
-        let cli = Cli::parse_from(["baseline", "automerge"]);
+        let cli = Cli::parse_from(["baseline", "automerge", "--releases", "unused"]);
         let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("app"));
         baseline::run(cli, &mut org, &mut Panicking).expect("a panic");
     };
@@ -80,7 +80,7 @@ const FAILURE: &str = "Error: reading /missing/layers\n\nCaused by:\n    \
 /// GitHub, prints only `stderr`.
 fn assert_check_fails(env: &[(&str, &str)], stderr: &str) {
     let output = Command::new(env!("CARGO_BIN_EXE_baseline"))
-        .args(["--definition", "/missing", "check"])
+        .args(["--definition", "/missing", "check", "--dry-run"])
         .env_clear()
         .env("GH_TOKEN", "unused")
         .envs(env.iter().copied())

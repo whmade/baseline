@@ -83,7 +83,16 @@ mod tests {
         assert!(dry_run(&["baseline", "check", "--dry-run"]));
         assert!(dry_run(&["baseline", "check", "--repo", "x", "--dry-run"]));
         assert!(dry_run(&["baseline", "automerge", "--dry-run"]));
-        assert!(!dry_run(&["baseline", "check"]));
-        assert!(!dry_run(&["baseline", "automerge"]));
+        assert!(!dry_run(&["baseline", "check", "--releases", "x"]));
+        assert!(!dry_run(&["baseline", "automerge", "--releases", "x"]));
+    }
+
+    #[test]
+    fn a_run_that_writes_needs_the_releases() {
+        for command in ["check", "automerge"] {
+            let error = Cli::try_parse_from(["baseline", command]).expect_err("parsing fails");
+
+            assert!(error.to_string().contains("--releases <DIR>"), "{error}");
+        }
     }
 }

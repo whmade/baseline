@@ -15,9 +15,14 @@ pub const BASELINE_REPO: &str = "baseline";
 pub struct Releases {
     /// Directory holding the baseline definition of each release in
     /// `<DIR>/<tag>`. Every repo but baseline is compared with that of the
-    /// release it follows, a new one with that of the latest. Without it,
-    /// every repo is compared with `--definition`.
-    #[arg(long = "releases", value_name = "DIR")]
+    /// release it follows, a new one with that of the latest. Only a dry run
+    /// works without it: it compares every repo with `--definition`, to show
+    /// what a release of it would change.
+    #[arg(
+        long = "releases",
+        value_name = "DIR",
+        required_unless_present = "dry_run"
+    )]
     dir: Option<PathBuf>,
 }
 

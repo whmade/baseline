@@ -16,6 +16,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          # Every release's tag.
+          fetch-depth: 0
+      - run: .github/export-releases.sh target/releases
       - uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
         with:
           cache: false
@@ -33,4 +37,5 @@ jobs:
           SENTRY_ENVIRONMENT: github-actions
         run: |
           set -o pipefail
-          target/release/baseline automerge --hide-private 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          args=(automerge --releases target/releases --hide-private)
+          target/release/baseline "${args[@]}" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
