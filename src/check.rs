@@ -9,7 +9,7 @@ use crate::check_id::CheckId;
 use crate::definition::Definition;
 use crate::drift::{self, Drift, RepoState};
 use crate::github::{
-    GitHub, PullRequest, PullRequestCommit, RefusedByPlan, Repo, Setting, SettingValue,
+    GitHub, Opened, PullRequest, PullRequestCommit, RefusedByPlan, Repo, Setting, SettingValue,
     StackedPullRequest, Visibility, numbered,
 };
 use crate::marker::{Kind, Marker, OpenReports, Scope};
@@ -271,8 +271,17 @@ fn check_repo(
         if options.dry_run {
             writeln!(out, "Would open {action}\n")?;
         } else {
-            let numbers = execute(github, repo, &action, &expected_settings, &file)?;
-            writeln!(out, "Opened {}: {action}\n", numbered(&numbers))?;
+            let opened = execute(github, repo, &action, &expected_settings, &file)?;
+            let listed = numbered(&opened.numbers);
+            writeln!(out, "Opened {listed}: {action}\n")?;
+            if opened.chained {
+                writeln!(
+                    out,
+                    "Warning: {listed} opened chained, without a native stack: GitHub answered \
+                     404 to linking them, so the repo seems to have no stacked PRs\n"
+                )?;
+                summary.warnings += 1;
+            }
         }
         summary.newly_reported += action.drift_count();
     }
@@ -363,35 +372,35 @@ fn report_invalid_file(
     Ok(summary)
 }
 
-/// Opens the PR, PRs or issue `action` asks for and returns their numbers.
-/// Each PR gets the [`reporter::PR_LABEL`].
+/// Opens the PR, PRs or issue `action` asks for. Each PR gets the
+/// [`reporter::PR_LABEL`].
 fn execute(
     github: &mut impl GitHub,
     repo: &Repo,
     action: &Action,
     expected_settings: &BTreeMap<Setting, SettingValue>,
     file: &RepoBaselineFile,
-) -> anyhow::Result<Vec<u64>> {
+) -> anyhow::Result<Opened> {
     let prs = match action {
         Action::OpenBundlePr(bundle) => {
             let branch = free_branch(github, repo, reporter::BUNDLE_BRANCH)?;
             github.create_branch_deleting(repo, &branch, &bundle.commit(), &bundle.deleted())?;
-            vec![github.open_pull_request(repo, &bundle.pull_request(branch))?]
+            Opened::one(github.open_pull_request(repo, &bundle.pull_request(branch))?)
         }
         Action::OpenPr(pr) => {
             let branch = free_branch(github, repo, &pr.branch())?;
             github.create_branch_deleting(repo, &branch, &pr.commit(), &pr.deleted())?;
-            vec![github.open_pull_request(repo, &pr.pull_request(branch))?]
+            Opened::one(github.open_pull_request(repo, &pr.pull_request(branch))?)
         }
         Action::OpenBundleIssue(bundle) => {
             let body = bundle.body(repo, expected_settings);
             let number = github.create_issue(repo, reporter::BUNDLE_ISSUE_TITLE, &body)?;
-            return Ok(vec![number]);
+            return Ok(Opened::one(number));
         }
         Action::OpenIssue(issue) => {
             let body = issue.body(repo, expected_settings, file);
             let number = github.create_issue(repo, &issue.title(), &body)?;
-            return Ok(vec![number]);
+            return Ok(Opened::one(number));
         }
         Action::OpenStack(prs) => {
             let mut stack = Vec::new();
@@ -406,12 +415,17 @@ fn execute(
             github.open_stack(repo, &stack)?
         }
     };
-    for &number in &prs {
+    for &number in &prs.numbers {
         let labeled = github.add_labels(repo, number, &[reporter::PR_LABEL]);
         labeled.with_context(|| {
-            let opened = numbered(&prs);
+            let opened = numbered(&prs.numbers);
+            let chained = if prs.chained {
+                " chained, without a native stack"
+            } else {
+                ""
+            };
             format!(
-                "opened {opened}, but labeling failed; add `{}` by hand",
+                "opened {opened}{chained}, but labeling failed; add `{}` by hand",
                 reporter::PR_LABEL
             )
         })?;

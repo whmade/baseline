@@ -7,8 +7,9 @@ use anyhow::{Context, bail};
 
 use super::{
     BranchUpdate, CheckRun, Commit, CommitStatus, GitHub, HeadMoved, Issue, MOST_LISTED_COMMITS,
-    MergeRefused, NewPullRequest, PullRequest, PullRequestCommit, RefusedByPlan, Repo, Ruleset,
-    Setting, SettingValue, StackedPullRequest, Visibility, check_stack_size, marked_message,
+    MergeRefused, NewPullRequest, Opened, PullRequest, PullRequestCommit, RefusedByPlan, Repo,
+    Ruleset, Setting, SettingValue, StackedPullRequest, Visibility, check_stack_size,
+    marked_message,
 };
 
 /// The default branch of every fake repo.
@@ -62,6 +63,7 @@ pub struct FakeRepo {
     failing_check_runs: Option<String>,
     /// The error adding labels fails with, if any.
     failing_labels: Option<String>,
+    has_stacked_prs: bool,
 }
 
 /// A PR as Dependabot opens one, for `FakeRepo::with_dependabot_pull_request`.
@@ -304,6 +306,7 @@ impl FakeRepo {
             statuses: BTreeMap::new(),
             failing_check_runs: None,
             failing_labels: None,
+            has_stacked_prs: true,
         }
     }
 
@@ -349,6 +352,12 @@ impl FakeRepo {
     /// Makes adding labels to any PR fail with `error`.
     pub fn failing_labels(mut self, error: &str) -> Self {
         self.failing_labels = Some(error.to_string());
+        self
+    }
+
+    /// Plays a repo GitHub answers 404 to linking a stack.
+    pub fn without_stacked_prs(mut self) -> Self {
+        self.has_stacked_prs = false;
         self
     }
 
@@ -865,7 +874,7 @@ impl GitHub for FakeOrg {
         self.repo_mut(repo)?.open_pull_request(pr, DEFAULT_BRANCH)
     }
 
-    fn open_stack(&mut self, repo: &Repo, prs: &[StackedPullRequest]) -> anyhow::Result<Vec<u64>> {
+    fn open_stack(&mut self, repo: &Repo, prs: &[StackedPullRequest]) -> anyhow::Result<Opened> {
         let fake = self.repo_mut(repo)?;
         check_stack_size(prs)?;
         let mut base = DEFAULT_BRANCH;
@@ -876,8 +885,11 @@ impl GitHub for FakeOrg {
             numbers.push(fake.open_pull_request(&pr.pull_request, base)?);
             base = head;
         }
-        fake.stacks.push(numbers.clone());
-        Ok(numbers)
+        let chained = !fake.has_stacked_prs;
+        if !chained {
+            fake.stacks.push(numbers.clone());
+        }
+        Ok(Opened { numbers, chained })
     }
 
     fn add_labels(&mut self, repo: &Repo, number: u64, labels: &[&str]) -> anyhow::Result<()> {

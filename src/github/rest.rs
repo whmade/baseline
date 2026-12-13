@@ -12,7 +12,7 @@ use ureq::http::{self, Method};
 
 use super::{
     BranchUpdate, CheckRun, Commit, CommitStatus, GitHub, HeadMoved, Issue, MergeRefused,
-    NewPullRequest, PullRequest, PullRequestCommit, RefusedByPlan, Repo, Ruleset, Setting,
+    NewPullRequest, Opened, PullRequest, PullRequestCommit, RefusedByPlan, Repo, Ruleset, Setting,
     SettingValue, StackedPullRequest, Visibility, check_stack_size, marked_message, numbered,
 };
 
@@ -658,7 +658,7 @@ impl GitHub for RestOrg {
 
     /// Git Data API: each PR's branch on the commit of the branch below,
     /// then the PRs linked bottom first.
-    fn open_stack(&mut self, repo: &Repo, prs: &[StackedPullRequest]) -> anyhow::Result<Vec<u64>> {
+    fn open_stack(&mut self, repo: &Repo, prs: &[StackedPullRequest]) -> anyhow::Result<Opened> {
         check_stack_size(prs)?;
         let path = self.repo_path(&repo.name);
         let mut numbers = Vec::new();
@@ -674,21 +674,21 @@ impl GitHub for RestOrg {
         }
         let body = json!({"pull_requests": numbers});
         // The PRs were just opened, so the repo exists: a 404 means it has no stacked PRs.
-        let linked = self.request(
+        let chained = self.request(
             Method::POST,
             &format!("{path}/stacks"),
             JSON,
             Some(&body),
             |response| match response.status {
-                404 => Ok(()),
-                _ => success(response).map(drop),
+                404 => Ok(true),
+                _ => success(response).map(|_| false),
             },
         );
-        linked.with_context(|| {
+        let chained = chained.with_context(|| {
             let opened = numbered(&numbers);
             format!("opened {opened}, but linking them failed; finish the stack by hand")
         })?;
-        Ok(numbers)
+        Ok(Opened { numbers, chained })
     }
 
     fn add_labels(&mut self, repo: &Repo, number: u64, labels: &[&str]) -> anyhow::Result<()> {

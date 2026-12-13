@@ -308,6 +308,57 @@ fn an_adopted_repo_gets_a_pr_per_drifted_file_of_a_group_linked_as_one_stack_in_
 }
 
 #[test]
+fn a_repo_without_stacked_prs_gets_the_groups_prs_chained_with_a_warning() {
+    let definition = news_group();
+    let drifted = adopted("drifted")
+        .with_file(CHECK, "old\n")
+        .without_stacked_prs();
+    let mut org = FakeOrg::new("whmade").with_repo(drifted);
+
+    let out = definition.check(&mut org, &[]);
+
+    let [config, check, comment] = org.pull_requests("drifted")[..] else {
+        panic!("{out}")
+    };
+    assert_eq!(check.base, config.head);
+    assert_eq!(comment.base, check.head);
+    assert!(org.stacks("drifted").is_empty(), "{out}");
+    assert!(
+        out.contains(
+            "Opened #1, #2, #3: stack of 3 PRs:\n\
+             - file:changelogging.toml (missing)\n\
+             - file:.github/workflows/news-fragment-check.yml (differs)\n\
+             - file:.github/workflows/post-pr-comment.yml (missing)\n\n\
+             Warning: #1, #2, #3 opened chained, without a native stack: GitHub answered \
+             404 to linking them, so the repo seems to have no stacked PRs\n\n"
+        ),
+        "{out}"
+    );
+    let row = SummaryRow {
+        warnings: 1,
+        ..row(3, 3)
+    };
+    assert_eq!(summary_row(&out, "drifted"), Some(row), "{out}");
+}
+
+#[test]
+fn a_chained_stack_left_unlabeled_fails_the_run_saying_it_is_chained() {
+    let drifted = adopted("drifted")
+        .with_file(CHECK, "old\n")
+        .without_stacked_prs()
+        .failing_labels("422 Validation Failed");
+    let mut org = FakeOrg::new("whmade").with_repo(drifted);
+
+    let error = news_group().check_error(&mut org, &[]);
+
+    assert_eq!(
+        error,
+        "checking whmade/drifted: opened #1, #2, #3 chained, without a native stack, \
+         but labeling failed; add `no-news-fragment-needed` by hand: 422 Validation Failed"
+    );
+}
+
+#[test]
 fn a_closed_pr_of_a_stack_is_reported_again_alone_and_the_others_stay_reported() {
     let definition = news_group();
     let mut org = FakeOrg::new("whmade").with_repo(adopted("drifted").with_file(CHECK, "old\n"));
