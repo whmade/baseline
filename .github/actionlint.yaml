@@ -1,0 +1,5 @@
+# actionlint 1.7.12 doesn't know the `stacked` activity type of GitHub's stacked PRs yet.
+paths:
+  .github/workflows/*.yml:
+    ignore:
+      - 'invalid activity type "stacked" for "pull_request" Webhook event'
