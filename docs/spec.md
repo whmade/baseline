@@ -213,7 +213,7 @@ exceptions:
 
 ### Rust layer
 
-- **Synced callers:** Rust checks (`cargo fmt --check`, clippy with `-D warnings`, `cargo test --locked`, clippy and tests on the operating systems of the repo's `targets`); release (the repo's `targets`; drafts a GitHub release when a new version lands on an `X.Y-maintenance` branch, see Releases of Rust repos).
+- **Synced callers:** Rust checks (`cargo fmt --check`, clippy with `-D warnings`, `cargo test --locked`, clippy and tests on the runners of the repo's `targets`); release (the repo's `targets`; drafts a GitHub release when a new version lands on an `X.Y-maintenance` branch, see Releases of Rust repos).
 - **Starter files:** a CI workflow that calls the Rust checks and ends in `ci-summary` (replaces the `base` CI starter); toolchain, rustfmt and clippy config; `.gitignore`.
 - No cargo-deny and no coverage in the shared layer.
 
@@ -314,7 +314,7 @@ exceptions:
   - private repos: refused calls become warnings and open nothing;
   - opt out with no layers; archived repos skipped; dry run writes nothing;
   - merger: guards respected; refuses PRs with any commit not made by Dependabot or not verified, and PRs from forks; merges only the head commit it checked; merges only with all required checks passed; verifies checks itself on private repos; never merges failing or pending PRs.
-- **Workflow YAML** has no unit tests. It is covered by `baseline` running its own workflows in its CI, plus actionlint. No PR exercises a change to the sticky PR comment and label sync, which run only once it is on `main`, or to prepare release and the release's draft step, which only a real release runs. `baseline` builds for x86_64 Linux only, so none exercises the builds for macOS, Windows and aarch64 or the Rust checks on macOS and Windows either.
+- **Workflow YAML** has no unit tests. It is covered by `baseline` running its own workflows in its CI, plus actionlint. No PR exercises a change to the sticky PR comment and label sync, which run only once it is on `main`, or to prepare release and the release's draft step, which only a real release runs. `baseline` builds for x86_64 Linux only, so none exercises the Rust checks and the release's builds on ARM, macOS and Windows runners either.
 - **Prior art:** cssh-rs `xtask`, which keeps side effects behind traits and tests them against one mock "plus fakes that give it state". This spec leans fully on the stateful fake.
 
 ## Out of Scope

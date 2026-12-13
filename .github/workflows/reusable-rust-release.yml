@@ -90,16 +90,12 @@ jobs:
           target: ${{ matrix.target }}
           build-warnings: warn
           cache: false
-      - if: matrix.zig
-        uses: mlugg/setup-zig@v2.2.1
-        with:
-          version: 0.17.1
-      - if: matrix.zig
-        uses: taiki-e/install-action@v2.91.1
-        with:
-          tool: cargo-zigbuild@0.24.1
+      # musl-gcc builds the C dependencies of the static binaries; there is no
+      # musl compiler for C++.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes musl-tools
       - name: Build
-        run: cargo ${{ matrix.zig && 'zigbuild' || 'build' }} --locked --release --target "$TARGET"
+        run: cargo build --locked --release --target "$TARGET"
       - name: Package
         run: |
           mkdir dist

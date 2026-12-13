@@ -172,7 +172,7 @@ builds without releasing.
 
 A Rust repo builds for `x86_64-unknown-linux-musl` unless its `.github/baseline.yml` lists other
 targets. The release builds an archive for each, and the Rust checks run clippy and the tests on
-their operating systems:
+their runners (Ubuntu on x86_64 or ARM, macOS, Windows):
 
 ```yaml
 layers: [base, rust]
@@ -223,8 +223,8 @@ PRs don't cover these; a change to them is first tried after it is merged:
   workflow only builds the archives;
 - the sticky PR comment, by the next PR: `post-pr-comment.yml` always runs as it is on `main`;
 - the label sync, by the next change to `.github/labels.yml` on `main` or a manual run;
-- building for macOS, Windows and aarch64, and the Rust checks on macOS and Windows, by the
-  repos that list such [targets](#targets): this repo builds for x86_64 Linux only.
+- the Rust checks and the release's builds on ARM, macOS and Windows runners, by the repos
+  that list such [targets](#targets): this repo builds for x86_64 Linux only.
 
 Pre-submit CI runs the Rust checks and actionlint. The actionlint version in
 `.github/workflows/pre-submit.yml` is pinned by hand: Dependabot can't bump it, so update it
