@@ -22,6 +22,11 @@ pub struct Releases {
 }
 
 impl Releases {
+    /// Whether `tag` may be a release: without `--releases`, any may.
+    pub fn may_have(&self, tag: &str) -> bool {
+        self.dir.as_ref().is_none_or(|dir| dir.join(tag).is_dir())
+    }
+
     /// The definition to compare `repo` with, which follows `release`.
     /// `None` for the checked out one.
     pub fn definition(

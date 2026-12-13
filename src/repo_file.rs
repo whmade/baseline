@@ -129,15 +129,19 @@ fn some_targets<'de, D: Deserializer<'de>>(
 }
 
 impl RepoBaselineFile {
-    /// What is wrong with the release `repo` follows. Only a repo that opts
-    /// out names none, and baseline: its own files change together with its
-    /// workflows.
-    pub fn release_problem(&self, repo: &Repo) -> Option<String> {
-        let needs_one = !self.layers.is_empty() && repo.name != BASELINE_REPO;
-        (self.release.is_none() && needs_one).then(|| {
-            "no `release`: name the release of baseline to follow, such as `release: v1.2.3`"
-                .to_string()
-        })
+    /// What is wrong with the release `repo` follows; `exists` tells whether
+    /// a tag may be a release. Only a repo that opts out names none, and
+    /// baseline: its own files change together with its workflows.
+    pub fn release_problem(&self, repo: &Repo, exists: impl Fn(&str) -> bool) -> Option<String> {
+        match &self.release {
+            None if self.layers.is_empty() || repo.name == BASELINE_REPO => None,
+            None => Some(
+                "no `release`: name the release of baseline to follow, such as `release: v1.2.3`"
+                    .to_string(),
+            ),
+            Some(release) if exists(release) => None,
+            Some(release) => Some(format!("baseline has no release `{release}`")),
+        }
     }
 
     /// What makes the declared layers invalid; `has_layer` tells whether the

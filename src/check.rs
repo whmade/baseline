@@ -103,7 +103,8 @@ fn check_repo(
                     ..RepoSummary::default()
                 });
             }
-            if let Some(problem) = file.release_problem(repo) {
+            let exists = |release: &str| options.releases.may_have(release);
+            if let Some(problem) = file.release_problem(repo, exists) {
                 return report_invalid_file(options, github, repo, &[problem], out);
             }
             (RepoStatus::Adopted, file)
