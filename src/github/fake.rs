@@ -8,7 +8,7 @@ use anyhow::{Context, bail};
 use super::{
     BranchUpdate, CheckRun, Commit, CommitStatus, GitHub, HeadMoved, Issue, MOST_LISTED_COMMITS,
     MergeRefused, NewPullRequest, PullRequest, PullRequestCommit, RefusedByPlan, Repo, Ruleset,
-    Setting, SettingValue, StackedPullRequest, Visibility, marked_message,
+    Setting, SettingValue, StackedPullRequest, Visibility, check_stack_size, marked_message,
 };
 
 /// The default branch of every fake repo.
@@ -867,9 +867,7 @@ impl GitHub for FakeOrg {
 
     fn open_stack(&mut self, repo: &Repo, prs: &[StackedPullRequest]) -> anyhow::Result<Vec<u64>> {
         let fake = self.repo_mut(repo)?;
-        if !(2..=100).contains(&prs.len()) {
-            bail!("a stack holds 2 to 100 PRs, not {}", prs.len());
-        }
+        check_stack_size(prs)?;
         let mut base = DEFAULT_BRANCH;
         let mut numbers = Vec::new();
         for pr in prs {

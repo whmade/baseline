@@ -51,6 +51,17 @@ pub struct PullRequest {
 /// The most commits `GET pulls/{number}/commits` lists of a PR.
 pub const MOST_LISTED_COMMITS: usize = 250;
 
+/// Fails unless `prs` fit in one stack. GitHub's stacks docs give no limit;
+/// earlier research says 2 to 100.
+pub fn check_stack_size(prs: &[StackedPullRequest]) -> anyhow::Result<()> {
+    let size = prs.len();
+    anyhow::ensure!(
+        (2..=100).contains(&size),
+        "a stack holds 2 to 100 PRs, not {size}"
+    );
+    Ok(())
+}
+
 /// A commit to add to an existing branch, on top of the head the check
 /// inspected.
 pub struct BranchUpdate {

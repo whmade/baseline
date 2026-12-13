@@ -213,6 +213,41 @@ impl RestOrg {
         Ok(new_commit.sha)
     }
 
+    /// The sha of the commit at the head of `branch` in the repo at `path`.
+    fn branch_head(&self, path: &str, branch: &str) -> anyhow::Result<String> {
+        let found: RefJson = self.get(&format!("{path}/git/ref/heads/{branch}"))?;
+        Ok(found.object.sha)
+    }
+
+    /// Creates the branch `name` in the repo at `path`: `commit` on top of
+    /// commit `head`, also deleting the files at `deleted`. Returns the new
+    /// commit's sha. GitHub refuses the ref if the branch exists.
+    fn create_branch_on(
+        &self,
+        path: &str,
+        head: &str,
+        name: &str,
+        commit: &Commit,
+        deleted: &[String],
+    ) -> anyhow::Result<String> {
+        let new_commit = self.write_commit(path, head, None, commit, deleted)?;
+        let branch = json!({"ref": format!("refs/heads/{name}"), "sha": new_commit});
+        let _: Value = self.send(Method::POST, &format!("{path}/git/refs"), &branch)?;
+        Ok(new_commit)
+    }
+
+    /// Opens `pr` into `base` in the repo at `path` and returns its number.
+    fn create_pull_request(
+        &self,
+        path: &str,
+        pr: &NewPullRequest,
+        base: &str,
+    ) -> anyhow::Result<u64> {
+        let body = json!({"title": pr.title, "head": pr.head, "base": base, "body": pr.body});
+        let created: Created = self.send(Method::POST, &format!("{path}/pulls"), &body)?;
+        Ok(created.number)
+    }
+
     /// The JSON value of `setting` on `repo`, `null` if GitHub returns none.
     fn setting_json(&self, repo: &Repo, setting: Setting) -> anyhow::Result<Value> {
         let path = self.repo_path(&repo.name);
@@ -599,11 +634,8 @@ impl GitHub for RestOrg {
         deleted: &[String],
     ) -> anyhow::Result<()> {
         let path = self.repo_path(&repo.name);
-        let default_branch = &repo.default_branch;
-        let head: RefJson = self.get(&format!("{path}/git/ref/heads/{default_branch}"))?;
-        let new_commit = self.write_commit(&path, &head.object.sha, None, commit, deleted)?;
-        let branch = json!({"ref": format!("refs/heads/{name}"), "sha": new_commit});
-        let _: Value = self.send(Method::POST, &format!("{path}/git/refs"), &branch)?;
+        let head = self.branch_head(&path, &repo.default_branch)?;
+        self.create_branch_on(&path, &head, name, commit, deleted)?;
         Ok(())
     }
 
@@ -621,15 +653,7 @@ impl GitHub for RestOrg {
     }
 
     fn open_pull_request(&mut self, repo: &Repo, pr: &NewPullRequest) -> anyhow::Result<u64> {
-        let path = format!("{}/pulls", self.repo_path(&repo.name));
-        let body = json!({
-            "title": pr.title,
-            "head": pr.head,
-            "base": repo.default_branch,
-            "body": pr.body,
-        });
-        let created: Created = self.send(Method::POST, &path, &body)?;
-        Ok(created.number)
+        self.create_pull_request(&self.repo_path(&repo.name), pr, &repo.default_branch)
     }
 
     fn open_stack(&mut self, _: &Repo, _: &[StackedPullRequest]) -> anyhow::Result<Vec<u64>> {
