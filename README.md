@@ -79,7 +79,7 @@ gh auth refresh -s workflow
 Until whmade/baseline has its first release, `check` stops with "the org's repo baseline
 has no release for the callers to pin" (see [Release](#release)). Until then, dry-run it
 against a copy of the definition without the `caller/` directories and without the file
-group in `layers/base/groups.yml` that names them:
+groups in `layers/base/groups.yml` and `layers/rust/groups.yml` that name them:
 
 ```sh
 cargo run --release -- --definition <copy> check --dry-run
@@ -142,7 +142,7 @@ check's PR pins the latest release with it.
 This repo runs its own reusable workflows by local path
 (`uses: ./.github/workflows/reusable-<name>.yml`), so its PRs exercise a workflow change
 before it is released. Its callers therefore differ from the ones the check syncs, and
-`.github/baseline.yml` declares one ignore exception for each of the five.
+`.github/baseline.yml` declares one ignore exception for each of them.
 
 Pre-submit CI runs the Rust checks and actionlint. The actionlint version in
 `.github/workflows/pre-submit.yml` is pinned by hand: Dependabot can't bump it, so update it

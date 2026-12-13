@@ -134,6 +134,7 @@ fn callers_pin_baseline_workflows_to_the_release_from_the_template_context() {
         BTreeSet::from([
             "reusable-news-fragment-check.yml",
             "reusable-rust-checks.yml",
+            "reusable-rust-prepare-release.yml",
             "reusable-rust-release.yml",
             "reusable-sticky-pr-comment.yml",
             "reusable-sync-labels.yml",
