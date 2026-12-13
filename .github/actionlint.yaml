@@ -1,7 +1,9 @@
 # actionlint 1.7.12 doesn't know these yet: the `stacked` activity type of
-# GitHub's stacked PRs, and `$/`, which names an action in the workflow's own repo.
+# GitHub's stacked PRs, `$/`, which names an action in the workflow's own repo,
+# and `queue` for concurrency groups.
 paths:
   .github/workflows/*.yml:
     ignore:
       - 'invalid activity type "stacked" for "pull_request" Webhook event'
       - 'specifying action "\$/\.github/actions/[^"]+" in invalid format'
+      - 'unexpected key "queue" for "concurrency" section'
