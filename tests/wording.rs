@@ -220,13 +220,16 @@ fn the_bundle_prs_body_lists_what_it_still_changes_unless_someone_edited_it() {
 }
 
 #[test]
-fn the_bundle_prs_body_lists_no_dropped_file_once_the_rest_is_on_the_default_branch() {
+fn the_bundle_prs_body_lists_no_dropped_file_while_an_exception_ignores_the_rest() {
     let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("repo"));
     let license = |definition: DefinitionDir| definition.file("layers/base/synced/LICENSE", "A\n");
     license(syncing_x()).check(&mut org, &[]);
-    org.commit("repo", &[("LICENSE", Some("A\n"))]);
+    let file = "layers: [base]\nexceptions:\n  - check: file:LICENSE\n    reason: none yet\n";
+    org.commit("repo", &[(".github/baseline.yml", Some(file))]);
 
     license(DefinitionDir::new()).check(&mut org, &[]);
 
-    assert!(!text(&org).1.contains("- file:X"), "{}", text(&org).1);
+    let (_, body) = text(&org);
+    let listed = "check id:\n\n- file:LICENSE (missing)\n\n";
+    assert!(body.contains(listed), "{body}");
 }
