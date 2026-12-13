@@ -12,7 +12,8 @@ This repo holds:
 - the `baseline` CLI with two subcommands: `check` compares every repo of whmade with the
   baseline and opens PRs and issues for the drift, `automerge` merges Dependabot PRs whose
   required checks passed;
-- the workflows that run both on a schedule, as a GitHub App.
+- the workflows that run both on a schedule, as a GitHub App;
+- `prepare-release.yml`, which prepares a release of any Rust repo as the same App.
 
 `docs/spec.md` is the full specification.
 
@@ -34,28 +35,15 @@ Generate a private key on the App's page and note its **Client ID** (not the App
 
 ### The variable and the secret
 
-Both live at org level, visible to all repos, since Rust repos prepare their releases
-as the App (see [Release](#release)):
+Both live in whmade/baseline only, nowhere else:
 
 ```sh
-gh auth refresh -s admin:org
-gh variable set BASELINE_APP_CLIENT_ID --org whmade --visibility all --body <client-id>
-gh secret set BASELINE_APP_PRIVATE_KEY --org whmade --visibility all < <app>.private-key.pem
+gh variable set BASELINE_APP_CLIENT_ID --repo whmade/baseline --body <client-id>
+gh secret set BASELINE_APP_PRIVATE_KEY --repo whmade/baseline < <app>.private-key.pem
 ```
 
-On the Free plan, private repos don't get org variables and secrets. A private Rust repo
-sets both itself:
-
-```sh
-gh variable set BASELINE_APP_CLIENT_ID --repo whmade/<repo> --body <client-id>
-gh secret set BASELINE_APP_PRIVATE_KEY --repo whmade/<repo> < <app>.private-key.pem
-```
-
-A repo's own value wins over the org's, so delete the ones a public repo still has, or a new
-key at org level won't reach it. Delete the key file afterwards.
-
-The workflows mint a short-lived installation token from the variable and the secret on
-every run (`actions/create-github-app-token`).
+The workflows mint a short-lived installation token from them on every run
+(`actions/create-github-app-token`). Delete the key file afterwards.
 
 ### This repo's settings
 
@@ -92,7 +80,7 @@ gh auth refresh -s workflow
 Until whmade/baseline has its first release, `check` stops with "the org's repo baseline
 has no release for the callers to pin" (see [Release](#release)). Until then, dry-run it
 against a copy of the definition without the `caller/` directories and without the file
-groups in `layers/base/groups.yml` and `layers/rust/groups.yml` that name them:
+group in `layers/base/groups.yml` that names them:
 
 ```sh
 cargo run --release -- --definition <copy> check --dry-run
@@ -136,21 +124,26 @@ gh workflow enable automerge.yml --repo whmade/baseline
 
 ## Release
 
-Every repo with the rust layer's release callers, this one included, releases the same way,
-without local tooling. These are the steps; the spec has the reasons, under
-[Releases of Rust repos](docs/spec.md#releases-of-rust-repos).
+Every repo with the rust layer's release caller, this one included, releases the same way,
+without local tooling. Preparing a release runs in this repo for all of them, private ones
+included, so that the App's key stays here. These are the steps; the spec has the reasons,
+under [Releases of Rust repos](docs/spec.md#releases-of-rust-repos).
 
-1. **Prepare.** In the Actions tab, run "Prepare Release" on `main` for a minor or major
-   version, or on `X.Y-maintenance` for a patch. Or with `gh`:
+1. **Prepare.** In the Actions tab of whmade/baseline, run "Prepare Release" with the repo to
+   release, the branch and the release type: `main` for a minor or major version,
+   `X.Y-maintenance` for a patch. Or with `gh`:
 
    ```sh
-   gh workflow run prepare-release.yml --repo whmade/<repo> --ref main -f release-type=minor
-   gh workflow run prepare-release.yml --repo whmade/<repo> --ref 0.1-maintenance -f release-type=patch
+   gh workflow run prepare-release.yml --repo whmade/baseline \
+     -f repo=<repo> -f branch=main -f release-type=minor
+   gh workflow run prepare-release.yml --repo whmade/baseline \
+     -f repo=<repo> -f branch=0.1-maintenance -f release-type=patch
    ```
 
-   It opens two PRs named "Version X.Y.Z" and creates `X.Y-maintenance` from `main` if it is
-   missing. A repo without any `vX.Y.Z` tag or release, drafts included, releases the version
-   in its `Cargo.toml` as is.
+   It opens two PRs named "Version X.Y.Z" in that repo and creates `X.Y-maintenance` from
+   `main` if it is missing. A repo without any `vX.Y.Z` tag or release, drafts included,
+   releases the version in its `Cargo.toml` as is. The run's log is public, also for a
+   private repo.
 2. **Merge both PRs.**
    - The one into `X.Y-maintenance` sets the version and turns the news fragments into the
      version's `CHANGELOG.md` section. Merging it starts the release.
@@ -199,8 +192,8 @@ reusable workflow must grant them too.
 
 This repo runs its own reusable workflows by local path
 (`uses: ./.github/workflows/reusable-<name>.yml`), so its PRs exercise most workflow
-changes before they are released. Its callers therefore differ from the ones the check syncs, and
-`.github/baseline.yml` declares one ignore exception for each of them.
+changes before they are released. Its callers therefore differ from the ones the check
+syncs, and `.github/baseline.yml` declares one ignore exception for each of the five.
 
 PRs don't cover these; a change to them is first tried after it is merged:
 
@@ -216,8 +209,9 @@ when actionlint releases.
 ## Rollout
 
 1. Set up the App, the variable and the secret (above).
-2. Cut `v0.1.0` (see [Release](#release)): prepare a minor release from `main`, merge the two
-   "Version 0.1.0" PRs and publish the draft. The check fails until the release is published.
+2. Cut `v0.1.0` (see [Release](#release)): prepare a minor release of `baseline` from `main`,
+   merge the two "Version 0.1.0" PRs and publish the draft. The check fails until the release
+   is published.
 3. Run the check by hand once, as a dry run first if you like.
 
 On the first run every repo without `.github/baseline.yml` is new: it gets one bundle PR,
