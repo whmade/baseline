@@ -1,0 +1,6 @@
+{"status":"ahead","ahead_by":21,"behind_by":0,"files":[
+  {"filename":".github/workflows/reusable-sticky-pr-comment.yml","status":"renamed","previous_filename":".github/workflows/sticky-pr-comment.yml"},
+  {"filename":".github/workflows/rust-release.yml","status":"removed"},
+  {"filename":".github/actionlint.yaml","status":"added"},
+  {"filename":".github/workflows/news-fragment-check.yml","status":"modified"}
+]}

@@ -11,10 +11,10 @@ use serde_json::{Value, json};
 use ureq::http::{self, Method};
 
 use super::{
-    BranchUpdate, CheckRun, Commit, CommitStatus, GitHub, HeadMoved, Issue, MergeRefused,
-    NewPullRequest, Opened, PullRequest, PullRequestCommit, RefusedByPlan, Repo, Ruleset, Setting,
-    SettingValue, StackedPullRequest, Visibility, check_stack_size, marked_message, numbered,
-    partway,
+    BranchUpdate, CheckRun, Commit, CommitStatus, GitHub, HeadMoved, Issue, MOST_LISTED_FILES,
+    MergeRefused, NewPullRequest, Opened, PullRequest, PullRequestCommit, RefusedByPlan, Repo,
+    Ruleset, Setting, SettingValue, StackedPullRequest, Visibility, check_stack_size,
+    marked_message, numbered, partway,
 };
 
 #[cfg(test)]
@@ -408,6 +408,21 @@ struct VerificationJson {
     verified: bool,
 }
 
+/// How the head of `GET compare/{base}...{head}` differs from the base.
+#[derive(Deserialize)]
+struct ComparisonJson {
+    /// How many commits of the head the base lacks.
+    ahead_by: u64,
+    files: Vec<ChangedFileJson>,
+}
+
+#[derive(Deserialize)]
+struct ChangedFileJson {
+    filename: String,
+    /// The path it had, if it was renamed.
+    previous_filename: Option<String>,
+}
+
 /// A page of `GET commits/{sha}/check-runs`, which wraps the runs.
 #[derive(Deserialize)]
 struct CheckRunsJson {
@@ -593,6 +608,28 @@ impl GitHub for RestOrg {
             tree: commit.commit.tree.sha,
         });
         Ok(commits.collect())
+    }
+
+    fn changes_lacked(
+        &self,
+        repo: &Repo,
+        own: &str,
+        other: &str,
+    ) -> anyhow::Result<Option<Vec<String>>> {
+        let repo_path = self.repo_path(&repo.name);
+        // Pages hold commits, which aren't read; the first one has every file.
+        let path = format!("{repo_path}/compare/{own}...{other}?per_page=1");
+        let comparison: ComparisonJson = self.get(&path)?;
+        if comparison.ahead_by == 0 {
+            return Ok(None);
+        }
+        anyhow::ensure!(
+            comparison.files.len() < MOST_LISTED_FILES,
+            "GET {path}: GitHub may list only some of the changed files"
+        );
+        let files = comparison.files.into_iter();
+        let paths = files.flat_map(|file| [Some(file.filename), file.previous_filename]);
+        Ok(Some(paths.flatten().collect()))
     }
 
     fn list_check_runs(&self, repo: &Repo, sha: &str) -> anyhow::Result<Vec<CheckRun>> {

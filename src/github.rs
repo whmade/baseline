@@ -51,6 +51,9 @@ pub struct PullRequest {
 /// The most commits `GET pulls/{number}/commits` lists of a PR.
 pub const MOST_LISTED_COMMITS: usize = 250;
 
+/// The most files `GET compare/{base}...{head}` lists.
+pub const MOST_LISTED_FILES: usize = 300;
+
 /// Fails unless `prs` fit in one stack. GitHub's stacks docs give no limit;
 /// earlier research says 2 to 100.
 pub fn check_stack_size(prs: &[StackedPullRequest]) -> anyhow::Result<()> {
@@ -359,6 +362,18 @@ pub trait GitHub {
         repo: &Repo,
         number: u64,
     ) -> anyhow::Result<Vec<PullRequestCommit>>;
+
+    /// What commit `own` of `repo` lacks of commit `other`: the paths of the
+    /// files `other` added, changed or deleted since the last commit both
+    /// share; `None` if `own` has every commit of `other`. `GET
+    /// compare/{own}...{other}`. Fails if that lists [`MOST_LISTED_FILES`],
+    /// since some may be missing.
+    fn changes_lacked(
+        &self,
+        repo: &Repo,
+        own: &str,
+        other: &str,
+    ) -> anyhow::Result<Option<Vec<String>>>;
 
     /// The check runs on commit `sha` of `repo`: `GET
     /// commits/{sha}/check-runs`, whose default `filter=latest` leaves out

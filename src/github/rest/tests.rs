@@ -1,10 +1,10 @@
 //! The REST port against answers recorded from the whmade org
-//! (`fixtures/`, trimmed to what the port reads; `release.json` is
-//! cli/cli's, since no whmade repo has a release yet; `statuses.json` is
-//! kubernetes/kubernetes', since no whmade commit has a status;
-//! `check-runs.json` keeps 2 of the commit's 20 runs, its `total_count` cut
-//! to match; the bodies of PR 445 and issue 373 are set to `null`, GitHub's
-//! value for an empty one).
+//! (`fixtures/`, trimmed to what the port reads; `comparison.json` keeps 4 of
+//! 32 files; `release.json` is cli/cli's, since no whmade repo has a release
+//! yet; `statuses.json` is kubernetes/kubernetes', since no whmade commit has
+//! a status; `check-runs.json` keeps 2 of the commit's 20 runs, its
+//! `total_count` cut to match; the bodies of PR 445 and issue 373 are set to
+//! `null`, GitHub's value for an empty one).
 //! Answers to writes are shaped after GitHub's REST docs: a dry run can't
 //! record them.
 
@@ -35,6 +35,7 @@ const PULL_COMMITS: &str = include_str!("fixtures/pull-commits.json");
 const ISSUES: &str = include_str!("fixtures/issues.json");
 const REF: &str = include_str!("fixtures/ref.json");
 const COMMIT: &str = include_str!("fixtures/commit.json");
+const COMPARISON: &str = include_str!("fixtures/comparison.json");
 const CHECK_RUNS: &str = include_str!("fixtures/check-runs.json");
 const STATUSES: &str = include_str!("fixtures/statuses.json");
 const NOT_FOUND: &str = include_str!("fixtures/not-found.json");
@@ -653,6 +654,50 @@ fn a_branch_exists_if_its_ref_does() {
 
     assert!(org.branch_exists(&cssh_rs, "main").unwrap());
     assert!(!org.branch_exists(&cssh_rs, "baseline/adopt").unwrap());
+}
+
+#[test]
+fn the_changes_a_commit_lacks_include_both_paths_of_a_rename() {
+    let request = "GET /repos/whmade/baseline/compare/5900f0f...ee8f4ee?per_page=1";
+    let org = Replay::default().answer(request, 200, COMPARISON).org();
+
+    let lacked = org.changes_lacked(&repo("baseline", Visibility::Public), "5900f0f", "ee8f4ee");
+
+    let expected = [
+        ".github/workflows/reusable-sticky-pr-comment.yml",
+        ".github/workflows/sticky-pr-comment.yml",
+        ".github/workflows/rust-release.yml",
+        ".github/actionlint.yaml",
+        ".github/workflows/news-fragment-check.yml",
+    ];
+    assert_eq!(lacked.unwrap().unwrap(), expected);
+}
+
+#[test]
+fn a_commit_lacks_no_changes_of_one_it_is_ahead_of() {
+    // Recorded by comparing the two commits the other way round.
+    let behind = r#"{"status":"behind","ahead_by":0,"behind_by":21,"files":[]}"#;
+    let request = "GET /repos/whmade/baseline/compare/ee8f4ee...5900f0f?per_page=1";
+    let org = Replay::default().answer(request, 200, behind).org();
+
+    let lacked = org.changes_lacked(&repo("baseline", Visibility::Public), "ee8f4ee", "5900f0f");
+
+    assert_eq!(lacked.unwrap(), None);
+}
+
+#[test]
+fn as_many_changed_files_as_github_lists_at_most_fail() {
+    let files = vec![json!({"filename": "LICENSE", "status": "modified"}); 300];
+    let full = json!({"status": "ahead", "ahead_by": 1, "behind_by": 0, "files": files});
+    let request = "GET /repos/whmade/baseline/compare/a...b?per_page=1";
+    let org = Replay::default()
+        .answer(request, 200, &full.to_string())
+        .org();
+
+    let lacked = org.changes_lacked(&repo("baseline", Visibility::Public), "a", "b");
+
+    let error = lacked.unwrap_err().to_string();
+    assert!(error.contains("only some of the changed files"), "{error}");
 }
 
 #[test]
