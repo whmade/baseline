@@ -1,0 +1,67 @@
+- name: "bug"
+  color: "d73a4a"
+  description: "Something isn't working"
+
+- name: "documentation"
+  color: "006b75"
+  description: "Improvements or additions to documentation"
+
+- name: "duplicate"
+  color: "cfd3d7"
+  description: "This issue or pull request already exists"
+
+- name: "enhancement"
+  color: "a2eeef"
+  description: "New feature or request"
+
+- name: "wontfix"
+  color: "ffffff"
+  description: "This will not be worked on"
+
+- name: "no-news-fragment-needed"
+  color: "7bb344"
+  description: "Indicates that this PR does not require a news fragment"
+
+- name: "dependencies"
+  color: "0366d6"
+  description: "Pull requests that update a dependency"
+
+- name: "internal"
+  color: "d4c5f9"
+  description: "Internal maintenance, tooling, or chores"
+
+- name: "needs-triage"
+  color: "fbca04"
+  description: "Maintainer needs to evaluate this issue"
+
+- name: "needs-info"
+  color: "d876e3"
+  description: "Waiting on reporter for more information"
+
+- name: "ready-for-agent"
+  color: "0e8a16"
+  description: "Fully specified, ready for an AFK agent"
+
+- name: "ready-for-human"
+  color: "1d76db"
+  description: "Requires human implementation"
+
+- name: "wayfinder:map"
+  color: "5319e7"
+  description: "Wayfinder map: index of decisions for a foggy effort"
+
+- name: "wayfinder:research"
+  color: "c5def5"
+  description: "Wayfinder ticket resolved by reading primary sources (AFK)"
+
+- name: "wayfinder:prototype"
+  color: "c5def5"
+  description: "Wayfinder ticket resolved by a throwaway prototype (HITL)"
+
+- name: "wayfinder:grilling"
+  color: "c5def5"
+  description: "Wayfinder ticket resolved by a grilling session (HITL)"
+
+- name: "wayfinder:task"
+  color: "c5def5"
+  description: "Wayfinder ticket: manual work that unblocks a decision"
