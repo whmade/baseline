@@ -269,6 +269,37 @@ fn the_release_workflow_reads_the_release_form_of_the_maintainers_issues_only() 
 }
 
 #[test]
+fn the_agents_doc_on_releases_fits_the_release_form() {
+    let files = render("plain", &["base"]);
+    let form = yaml(&baseline_file(".github/ISSUE_TEMPLATE/release.yml"));
+    let (ids, labels): (Vec<&str>, Vec<&str>) = form["body"]
+        .as_sequence()
+        .expect("a list of elements")
+        .iter()
+        .filter_map(|field| {
+            Some((
+                field["id"].as_str()?,
+                field["attributes"]["label"].as_str()?,
+            ))
+        })
+        .unzip();
+
+    let doc = content(&files, "docs/agents/releases.md");
+
+    let link = format!(
+        "https://github.com/whmade/baseline/issues/new\
+         ?template=release.yml&title=Release%20plain&{}=plain",
+        ids[0]
+    );
+    assert!(doc.contains(&link), "no {link}");
+    let headings: Vec<&str> = doc
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix("### "))
+        .collect();
+    assert_eq!(headings, labels);
+}
+
+#[test]
 fn the_news_fragment_check_accepts_the_label_of_the_checks_prs_instead_of_a_fragment() {
     let news_check = reusable_workflow("reusable-news-fragment-check.yml");
 

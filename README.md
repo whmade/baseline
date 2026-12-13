@@ -352,4 +352,6 @@ The check never changes anything itself, and some things are outside it:
 - org-level settings, set once: the default branch name, the org's Actions policy, the
   default code security configuration;
 - one-time cleanups: remove the old `AUTOMERGE_TOKEN` secrets, delete gerrit-pr's leftover
-  branches, move the Paseo section out of git-foo's `AGENTS.md`.
+  branches, move the Paseo section out of git-foo's `AGENTS.md`, copy the Releases section of this
+  repo's `AGENTS.md` into those of cssh-rs, gerrit-pr and git-foo (the check never compares a
+  starter file that exists).

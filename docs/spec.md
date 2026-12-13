@@ -210,7 +210,8 @@ exceptions:
   - Dependabot config rendered from the layers (Actions for every repo except `whmade/baseline`'s, crates for `rust`);
   - CLAUDE.md that only points at AGENTS.md;
   - Claude settings enabling the whmade marketplace and mattpocock-skills;
-  - agent skills config files for issue tracker, triage labels and domain docs, with the repo name filled in.
+  - agent skills config files for issue tracker, triage labels and domain docs, with the repo name filled in;
+  - an agent doc on how to release the repo, in every repo, since `baseline` holds the logic for all releases (maintainer's decision, 2026-12-13). Only `baseline` has the release form; the doc links to it.
 - **Starter files:** README; AGENTS.md with a short agent skills section pointing at the config files (repo overrides stay here); empty GLOSSARY.md; news fragments directory placeholder; a CI workflow whose `ci-summary` job passes; the baseline file.
 - **Retired files:** the delete merged branches workflow, the Dependabot auto merge workflow, `renovate.json`, and `LICENSE.txt` (replaced by `LICENSE`).
 - The maintainer's personal Paseo workflow is not part of the baseline. It belongs in the maintainer's user level agent config.
