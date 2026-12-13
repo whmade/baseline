@@ -27,7 +27,7 @@ fn the_base_layer_prescribes_the_settings_of_the_spec() {
     result.expect("check succeeds");
     assert!(
         out.contains(
-            "Would open bundle issue \"Adopt the baseline settings\" with 24 settings:\n\
+            "Would open bundle issue \"Adopt the baseline settings\" with 23 settings:\n\
              - setting:has_wiki (expected false, actual true)\n\
              - setting:has_projects (expected false, actual true)\n\
              - setting:allow_merge_commit (expected false, actual true)\n\

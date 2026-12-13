@@ -617,7 +617,6 @@ fn the_base_layer_prescribes_the_ruleset_of_the_spec() {
              - ruleset:conditions (missing)\n\
              - ruleset:deletion (missing)\n\
              - ruleset:non_fast_forward (missing)\n\
-             - ruleset:required_linear_history (missing)\n\
              - ruleset:pull_request (missing)\n\
              - ruleset:required_status_checks (missing)\n\
              - ruleset:bypass_actors (missing)\n\n"
@@ -638,7 +637,6 @@ fn the_base_layer_prescribes_the_ruleset_of_the_spec() {
         "rules": [
             {"type": "deletion"},
             {"type": "non_fast_forward"},
-            {"type": "required_linear_history"},
             {"type": "pull_request", "parameters": {
                 "required_approving_review_count": 0,
                 "required_review_thread_resolution": true,
@@ -708,8 +706,13 @@ fn the_ruleset_requires_the_checks_the_ci_and_the_news_fragment_check_report() {
     let (_, body) = check_with_the_real_definition();
 
     let (_, ruleset) = gh_api_command(&body);
-    let checks = &ruleset["rules"][4]["parameters"]["required_status_checks"];
-    let contexts: Vec<&str> = checks
+    let rule = ruleset["rules"]
+        .as_array()
+        .expect("rules")
+        .iter()
+        .find(|rule| rule["type"] == "required_status_checks")
+        .expect("a rule that requires status checks");
+    let contexts: Vec<&str> = rule["parameters"]["required_status_checks"]
         .as_array()
         .expect("required status checks")
         .iter()
