@@ -1215,6 +1215,36 @@ fn a_stack_of_fewer_than_2_or_more_than_100_prs_fails_before_writing() {
 }
 
 #[test]
+fn a_stack_github_fails_to_link_is_an_error_naming_the_prs_opened() {
+    let invalid = r#"{"message":"Validation Failed","status":"422"}"#;
+    let link = "POST /repos/whmade/cssh-rs/stacks";
+    let mut org = stack_writes().answer(link, 422, invalid).org();
+
+    let numbers = org.open_stack(&repo("cssh-rs", Visibility::Public), &stack());
+
+    assert_eq!(
+        format!("{:#}", numbers.unwrap_err()),
+        "opened #451, #452, but linking them failed; finish the stack by hand: \
+         POST /repos/whmade/cssh-rs/stacks: GitHub answered 422: Validation Failed"
+    );
+}
+
+#[test]
+fn a_stack_that_fails_halfway_is_an_error_naming_the_prs_opened() {
+    let exists = r#"{"message":"Reference already exists","status":"422"}"#;
+    let refs = "POST /repos/whmade/cssh-rs/git/refs";
+    let mut org = stack_writes().answer(refs, 422, exists).org();
+
+    let numbers = org.open_stack(&repo("cssh-rs", Visibility::Public), &stack());
+
+    assert_eq!(
+        format!("{:#}", numbers.unwrap_err()),
+        "opened #451 of the stack's 2 PRs; finish the stack by hand: \
+         POST /repos/whmade/cssh-rs/git/refs: GitHub answered 422: Reference already exists"
+    );
+}
+
+#[test]
 fn a_dry_run_refuses_a_stack_at_its_first_write() {
     let replay = stack_writes();
     let sent = replay.sent();

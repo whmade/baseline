@@ -62,6 +62,12 @@ pub fn check_stack_size(prs: &[StackedPullRequest]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `numbers` as `#1, #2`.
+pub fn numbered(numbers: &[u64]) -> String {
+    let numbers: Vec<String> = numbers.iter().map(|number| format!("#{number}")).collect();
+    numbers.join(", ")
+}
+
 /// A commit to add to an existing branch, on top of the head the check
 /// inspected.
 pub struct BranchUpdate {

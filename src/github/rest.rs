@@ -13,7 +13,7 @@ use ureq::http::{self, Method};
 use super::{
     BranchUpdate, CheckRun, Commit, CommitStatus, GitHub, HeadMoved, Issue, MergeRefused,
     NewPullRequest, PullRequest, PullRequestCommit, RefusedByPlan, Repo, Ruleset, Setting,
-    SettingValue, StackedPullRequest, Visibility, check_stack_size, marked_message,
+    SettingValue, StackedPullRequest, Visibility, check_stack_size, marked_message, numbered,
 };
 
 #[cfg(test)]
@@ -666,12 +666,19 @@ impl GitHub for RestOrg {
         let mut base_sha = self.branch_head(&path, base)?;
         for pr in prs {
             let branch = &pr.pull_request.head;
-            base_sha = self.create_branch_on(&path, &base_sha, branch, &pr.commit, &pr.deleted)?;
-            numbers.push(self.create_pull_request(&path, &pr.pull_request, base)?);
+            let written = self.create_branch_on(&path, &base_sha, branch, &pr.commit, &pr.deleted);
+            base_sha = written.map_err(|error| partway(error, &numbers, prs.len()))?;
+            let opened = self.create_pull_request(&path, &pr.pull_request, base);
+            numbers.push(opened.map_err(|error| partway(error, &numbers, prs.len()))?);
             base = branch;
         }
         let body = json!({"pull_requests": numbers});
-        let _: Value = self.send(Method::POST, &format!("{path}/stacks"), &body)?;
+        let linked: anyhow::Result<Value> =
+            self.send(Method::POST, &format!("{path}/stacks"), &body);
+        linked.with_context(|| {
+            let opened = numbered(&numbers);
+            format!("opened {opened}, but linking them failed; finish the stack by hand")
+        })?;
         Ok(numbers)
     }
 
@@ -708,6 +715,17 @@ impl GitHub for RestOrg {
             },
         )
     }
+}
+
+/// `error`, naming the PRs of a stack of `size` opened before it, if any.
+fn partway(error: anyhow::Error, numbers: &[u64], size: usize) -> anyhow::Error {
+    if numbers.is_empty() {
+        return error;
+    }
+    let opened = numbered(numbers);
+    error.context(format!(
+        "opened {opened} of the stack's {size} PRs; finish the stack by hand"
+    ))
 }
 
 /// The transport to github.com.
