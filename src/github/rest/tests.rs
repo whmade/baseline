@@ -14,8 +14,8 @@ use ureq::http::Method;
 
 use super::{JSON, RAW, Response, RestOrg, Transport, next_page};
 use crate::github::{
-    Commit, GitHub, Issue, NewPullRequest, PullRequest, PullRequestCommit, RefusedByPlan, Repo,
-    Setting, SettingValue, Visibility,
+    BranchUpdate, Commit, GitHub, Issue, NewPullRequest, PullRequest, PullRequestCommit,
+    RefusedByPlan, Repo, Setting, SettingValue, Visibility,
 };
 use Setting::*;
 
@@ -695,8 +695,8 @@ fn opens_an_issue() {
     );
 }
 
-/// Answers each request creating a branch of cssh-rs but the last, the
-/// ref: `main`'s head, its tree, and the new tree and commit.
+/// Answers each request creating or updating a branch of cssh-rs on `HEAD`
+/// but the ref's: `main`'s head, `HEAD`'s tree, and the new tree and commit.
 fn branch_writes() -> Replay {
     Replay::default()
         .answer("GET /repos/whmade/cssh-rs/git/ref/heads/main", 200, REF)
@@ -757,7 +757,8 @@ fn creates_a_branch_with_one_commit_on_the_default_branch() {
         {"path": "LICENSE", "mode": "100644", "type": "blob", "content": "Apache License\n"},
         {"path": "LICENSE.txt", "mode": "100644", "type": "blob", "sha": null},
     ]});
-    let commit = json!({"message": "Adopt the baseline", "tree": "new-tree", "parents": [HEAD]});
+    let message = "Adopt the baseline\n\nBaseline-Tree: new-tree";
+    let commit = json!({"message": message, "tree": "new-tree", "parents": [HEAD]});
     let branch = json!({"ref": "refs/heads/baseline/adopt", "sha": "new-commit"});
     assert_eq!(
         writes,
@@ -798,6 +799,75 @@ fn creating_a_branch_that_exists_fails() {
     );
 }
 
+/// A commit on `HEAD` for branch `baseline/file-LICENSE`.
+fn branch_update() -> BranchUpdate {
+    BranchUpdate {
+        branch: "baseline/file-LICENSE".to_string(),
+        head: HEAD.to_string(),
+        commit: Commit {
+            message: "Refresh to the current baseline".to_string(),
+            files: BTreeMap::from([("LICENSE".to_string(), "Apache License 2.0\n".to_string())]),
+        },
+        deleted: Vec::new(),
+    }
+}
+
+const UPDATE_REF: &str = "PATCH /repos/whmade/cssh-rs/git/refs/heads/baseline/file-LICENSE";
+
+#[test]
+fn updates_a_branch_with_a_commit_on_the_head_it_inspected_without_force() {
+    let replay = branch_writes().answer(
+        UPDATE_REF,
+        200,
+        r#"{"ref":"refs/heads/baseline/file-LICENSE"}"#,
+    );
+    let sent = replay.sent();
+    let mut org = replay.org();
+
+    let updated = org.update_branch(&repo("cssh-rs", Visibility::Public), &branch_update());
+
+    assert_eq!(updated.unwrap(), "new-commit");
+    let writes: Vec<_> = sent
+        .borrow()
+        .iter()
+        .filter(|(request, _)| !request.starts_with("GET "))
+        .cloned()
+        .collect();
+    let tree = json!({"base_tree": TREE, "tree": [
+        {"path": "LICENSE", "mode": "100644", "type": "blob", "content": "Apache License 2.0\n"},
+    ]});
+    let message = "Refresh to the current baseline\n\nBaseline-Tree: new-tree";
+    let commit = json!({"message": message, "tree": "new-tree", "parents": [HEAD]});
+    let moved = json!({"sha": "new-commit", "force": false});
+    assert_eq!(
+        writes,
+        [
+            (
+                "POST /repos/whmade/cssh-rs/git/trees".to_string(),
+                Some(tree)
+            ),
+            (
+                "POST /repos/whmade/cssh-rs/git/commits".to_string(),
+                Some(commit)
+            ),
+            (UPDATE_REF.to_string(), Some(moved)),
+        ]
+    );
+}
+
+#[test]
+fn updating_a_branch_that_moved_since_fails() {
+    let refused = r#"{"message":"Update is not a fast forward","status":"422"}"#;
+    let mut org = branch_writes().answer(UPDATE_REF, 422, refused).org();
+
+    let updated = org.update_branch(&repo("cssh-rs", Visibility::Public), &branch_update());
+
+    assert_eq!(
+        format!("{:#}", updated.unwrap_err()),
+        format!("{UPDATE_REF}: GitHub answered 422: Update is not a fast forward")
+    );
+}
+
 #[test]
 fn a_dry_run_refuses_every_write_without_sending_it() {
     let replay = branch_writes();
@@ -806,11 +876,16 @@ fn a_dry_run_refuses_every_write_without_sending_it() {
     let cssh_rs = repo("cssh-rs", Visibility::Public);
 
     let branch = org.create_branch_deleting(&cssh_rs, "baseline/adopt", &adopt_commit(), &[]);
+    let update = org.update_branch(&cssh_rs, &branch_update());
     let pr = org.open_pull_request(&cssh_rs, &new_pull_request());
     let issue = org.create_issue(&cssh_rs, "Set has_wiki to false", "Body");
 
     assert_eq!(
         format!("{:#}", branch.unwrap_err()),
+        "POST /repos/whmade/cssh-rs/git/trees: refused: a dry run changes nothing on GitHub"
+    );
+    assert_eq!(
+        format!("{:#}", update.unwrap_err()),
         "POST /repos/whmade/cssh-rs/git/trees: refused: a dry run changes nothing on GitHub"
     );
     assert_eq!(
@@ -823,6 +898,7 @@ fn a_dry_run_refuses_every_write_without_sending_it() {
     );
     let reads = [
         "GET /repos/whmade/cssh-rs/git/ref/heads/main".to_string(),
+        format!("GET /repos/whmade/cssh-rs/git/commits/{HEAD}"),
         format!("GET /repos/whmade/cssh-rs/git/commits/{HEAD}"),
     ];
     assert_eq!(*sent.borrow(), reads.map(|read| (read, None)));
