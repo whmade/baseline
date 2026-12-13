@@ -52,6 +52,21 @@ impl Releases {
     }
 }
 
+/// Splits a line calling a `baseline` workflow
+/// (`uses: whmade/baseline/.github/workflows/<file>@<release>`) after the
+/// `@` and returns the release too. `None` for any other line and for a call
+/// of anything but a release, like `@main`.
+pub fn split_pin(line: &str) -> Option<(&str, &str)> {
+    const CALL: &str = "/baseline/.github/workflows/";
+    let call = line.find(CALL)?;
+    let pin = call + line[call..].find('@')? + 1;
+    // YAML may quote the call.
+    let end = |c: char| c.is_whitespace() || c == '"' || c == '\'';
+    let release = line[pin..].split(end).next()?;
+    version(release)?;
+    Some((&line[..pin], release))
+}
+
 /// The numbers of a release tag like `v1.2.3`, `None` for anything else.
 pub fn version(tag: &str) -> Option<[u64; 3]> {
     let numbers: Option<Vec<u64>> = tag
