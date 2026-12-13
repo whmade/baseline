@@ -1,0 +1,61 @@
+name: Raise Rust Version
+description: >-
+  Sets the version in the checked out Cargo.toml and Cargo.lock, unless it is
+  that high already.
+
+inputs:
+  version:
+    description: The version, X.Y.Z.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Runs no code of the checkout, for the sake of Prepare Release, whose job
+    # has the App's key: Python imports nothing from it (-I), and cargo runs
+    # outside of it, where it ignores rust-toolchain.toml and .cargo/config.toml.
+    - shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        python3 -I - "$VERSION" <<'PY'
+        import re, sys, tomllib
+
+        def version_key(version):
+            return [int(part) for part in version.split(".")]
+
+        def find_version(text):
+            """The table of Cargo.toml that has the version, and the version."""
+            cargo = tomllib.loads(text)
+            table, version = "package", cargo.get("package", {}).get("version")
+            # The package inherits the version, or the workspace is virtual.
+            if not isinstance(version, str):
+                table = "workspace.package"
+                version = cargo.get("workspace", {}).get("package", {}).get("version")
+            if not version:
+                sys.exit("::error::Cargo.toml has no version in [package] or [workspace.package].")
+            if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+                sys.exit(f"::error::The version in Cargo.toml is \"{version}\", not X.Y.Z.")
+            return table, version
+
+        version = sys.argv[1]
+        text = open("Cargo.toml").read()
+        table, old = find_version(text)
+        if version_key(old) >= version_key(version):
+            sys.exit()
+        lines = text.splitlines(keepends=True)
+        current = None
+        for i, line in enumerate(lines):
+            header = re.match(r"\s*\[+([^\[\]]+)\]+\s*(#.*)?$", line)
+            if header:
+                current = header.group(1).strip()
+            elif current == table and re.match(r"\s*version\s*=", line):
+                lines[i] = re.sub(r"=\s*(['\"]).*?\1", f'= "{version}"', line, count=1)
+                break
+        text = "".join(lines)
+        if find_version(text) != (table, version):
+            sys.exit(f"::error::Could not set the version in [{table}] of Cargo.toml to {version}.")
+        open("Cargo.toml", "w").write(text)
+        PY
+        git diff --quiet -- Cargo.toml ||
+          (cd "$RUNNER_TEMP" && cargo update --workspace --manifest-path "$GITHUB_WORKSPACE/Cargo.toml")

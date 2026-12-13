@@ -217,14 +217,14 @@ jobs:
           git config user.name "${APP_SLUG}[bot]"
           git config user.email "$user_id+${APP_SLUG}[bot]@users.noreply.github.com"
 
+      - uses: $/.github/actions/raise-rust-version
+        with:
+          version: ${{ steps.plan.outputs.version }}
       - name: Commit the version and its changelog
         env:
           VERSION: ${{ steps.plan.outputs.version }}
           RELEASE_BRANCH: ${{ steps.plan.outputs.release-branch }}
         run: |
-          python3 -I -c "$RELEASE_PY" raise-version "$VERSION"
-          (cd "$RUNNER_TEMP" && cargo update --workspace --manifest-path "$GITHUB_WORKSPACE/Cargo.toml")
-
           if [[ ! -f CHANGELOG.md ]]; then
             printf '# Changelog\n\n<!-- changelogging: start -->\n' > CHANGELOG.md
           fi

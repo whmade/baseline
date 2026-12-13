@@ -21,3 +21,7 @@ exceptions:
       Calls the reusable workflow by local path, so a release is built by
       the workflow of its own commit; also builds on PRs changing that
       workflow.
+  - check: file:.github/workflows/port-release.yml
+    reason: >-
+      Calls the reusable workflow by local path, so a release is ported by
+      the workflow of its own commit.
