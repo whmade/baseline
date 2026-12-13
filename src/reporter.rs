@@ -12,8 +12,10 @@ use crate::repo_file::{self, RepoBaselineFile, RepoStatus};
 use crate::ruleset;
 
 mod refresh;
+mod wording;
 
 pub use refresh::{Changes, OpenPr, closings, paths, refreshes};
+pub use wording::rewordings;
 
 const BUNDLE_PR_TITLE: &str = "Adopt the baseline";
 

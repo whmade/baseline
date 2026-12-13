@@ -136,6 +136,13 @@ fn reason(pr: &OpenPr) -> String {
     )
 }
 
+/// Whether the check keeps `pr` open and in step with the baseline: no drift
+/// waits for it (`waiting`), and nobody else committed to it or to a PR
+/// stacked above it.
+pub fn followed(waiting: &BTreeMap<u64, Vec<Drift>>, prs: &[OpenPr], pr: &OpenPr) -> bool {
+    !waiting.contains_key(&pr.pull_request.number) && untouched(prs, pr) && !closes(prs, pr)
+}
+
 /// Adds the refresh of `pr`, if it needs one, then those of the PRs stacked
 /// on it; `below` is the refresh of the PR `pr` is stacked on.
 fn stack<'a>(
@@ -241,7 +248,7 @@ fn untouched(prs: &[OpenPr], pr: &OpenPr) -> bool {
 
 /// The file drift among `drifts`. A PR reports nothing else, but the
 /// marker of one opened by hand could name a setting.
-fn file_drifts(drifts: &[Drift]) -> impl Iterator<Item = &Drift> {
+pub fn file_drifts(drifts: &[Drift]) -> impl Iterator<Item = &Drift> {
     drifts.iter().filter(|drift| !drift.is_setting())
 }
 

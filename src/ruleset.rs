@@ -93,6 +93,7 @@ fn rule<'a>(ruleset: &'a Value, name: &str) -> Option<&'a Value> {
 }
 
 /// What an item of a repo's ruleset has instead of what it must.
+#[derive(Clone)]
 pub struct Difference {
     pub expected: Value,
     /// `None` if the repo lacks the item.

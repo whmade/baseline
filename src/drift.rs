@@ -51,6 +51,7 @@ fn hidden_by_free_plan(setting: Setting) -> bool {
 }
 
 /// A difference between a repo and the baseline.
+#[derive(Clone)]
 pub enum Drift {
     /// A synced or starter file doesn't exist; `expected` is its rendered
     /// content.
