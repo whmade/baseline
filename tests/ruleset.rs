@@ -649,6 +649,7 @@ fn the_base_layer_prescribes_the_ruleset_of_the_spec() {
             }},
             {"type": "required_status_checks", "parameters": {
                 "strict_required_status_checks_policy": false,
+                "do_not_enforce_on_create": true,
                 "required_status_checks": [
                     {"context": "ci-summary", "integration_id": github_actions},
                     {"context": "news-fragment-check / check", "integration_id": github_actions},
