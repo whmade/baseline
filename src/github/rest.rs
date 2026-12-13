@@ -362,6 +362,13 @@ struct VerificationJson {
     verified: bool,
 }
 
+/// A commit status as `GET commits/{sha}/statuses` lists it.
+#[derive(Deserialize)]
+struct StatusJson {
+    context: String,
+    state: String,
+}
+
 #[derive(Deserialize)]
 struct IssueJson {
     number: u64,
@@ -525,8 +532,15 @@ impl GitHub for RestOrg {
         bail!("the REST port can't read check runs yet")
     }
 
-    fn list_statuses(&self, _: &Repo, _: &str) -> anyhow::Result<Vec<CommitStatus>> {
-        bail!("the REST port can't read commit statuses yet")
+    fn list_statuses(&self, repo: &Repo, sha: &str) -> anyhow::Result<Vec<CommitStatus>> {
+        let repo_path = self.repo_path(&repo.name);
+        let path = format!("{repo_path}/commits/{sha}/statuses?per_page=100");
+        let statuses: Vec<StatusJson> = self.get_list(&path)?;
+        let statuses = statuses.into_iter().map(|status| CommitStatus {
+            context: status.context,
+            state: status.state,
+        });
+        Ok(statuses.collect())
     }
 
     fn branch_exists(&self, repo: &Repo, name: &str) -> anyhow::Result<bool> {
