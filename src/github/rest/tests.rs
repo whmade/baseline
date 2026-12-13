@@ -9,7 +9,7 @@
 //! record them.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use serde_json::{Value, json};
@@ -19,7 +19,7 @@ use super::{JSON, RAW, Response, RestOrg, Transport, next_page};
 use crate::github::{
     BranchUpdate, CheckRun, Commit, CommitStatus, GitHub, HeadMoved, Issue, MergeRefused,
     NewPullRequest, PullRequest, PullRequestCommit, RefusedByPlan, Repo, Setting, SettingValue,
-    Visibility,
+    StackedPullRequest, Visibility,
 };
 use Setting::*;
 
@@ -44,9 +44,14 @@ const NOT_FOUND: &str = include_str!("fixtures/not-found.json");
 /// request fails the test.
 #[derive(Default)]
 struct Replay {
-    answers: BTreeMap<String, (u16, String, Option<String>)>,
+    /// The answers to each request in the order the port gets them; the
+    /// last one repeats.
+    answers: RefCell<BTreeMap<String, VecDeque<Answer>>>,
     sent: Sent,
 }
+
+/// A recorded status, body and next page.
+type Answer = (u16, String, Option<String>);
 
 /// Each request the port sent, with its JSON body.
 type Sent = Rc<RefCell<Vec<(String, Option<Value>)>>>;
@@ -56,10 +61,12 @@ impl Replay {
         self.answer_page(request, status, body, None)
     }
 
-    /// Answers `request` with one page of a list, linking to the `next`.
+    /// Answers `request` with one page of a list, linking to the `next`,
+    /// after any answers to it recorded before.
     fn answer_page(mut self, request: &str, status: u16, body: &str, next: Option<&str>) -> Self {
         let answer = (status, body.to_string(), next.map(str::to_string));
-        self.answers.insert(request.to_string(), answer);
+        let answers = self.answers.get_mut().entry(request.to_string());
+        answers.or_default().push_back(answer);
         self
     }
 
@@ -92,14 +99,15 @@ impl Transport for Replay {
         self.sent
             .borrow_mut()
             .push((request.clone(), body.cloned()));
-        let Some((status, body, next)) = self.answers.get(&request) else {
+        let mut answers = self.answers.borrow_mut();
+        let Some(answers) = answers.get_mut(&request) else {
             panic!("no recorded answer for {request}");
         };
-        Ok(Response {
-            status: *status,
-            body: body.clone(),
-            next: next.clone(),
-        })
+        let (status, body, next) = match answers.len() {
+            1 => answers[0].clone(),
+            _ => answers.pop_front().unwrap(),
+        };
+        Ok(Response { status, body, next })
     }
 }
 
@@ -1076,4 +1084,147 @@ fn any_other_answer_to_a_merge_is_an_error() {
         format!("{error:#}"),
         format!("{MERGE}: GitHub answered 422: Validation Failed")
     );
+}
+
+/// A stack of two PRs for the files of a group, bottom first.
+fn stack() -> Vec<StackedPullRequest> {
+    let pr = |head: &str, file: &str| StackedPullRequest {
+        pull_request: NewPullRequest {
+            head: head.to_string(),
+            title: format!("Sync {file}"),
+            body: format!("<!-- baseline-report file {file} -->"),
+        },
+        commit: Commit {
+            message: format!("Sync {file}"),
+            files: BTreeMap::from([(file.to_string(), "synced\n".to_string())]),
+        },
+        deleted: Vec::new(),
+    };
+    vec![
+        pr("baseline/file-news.yml", "news.yml"),
+        pr("baseline/file-towncrier.toml", "towncrier.toml"),
+    ]
+}
+
+/// GitHub's answer to linking PRs 451 and 452, shaped after the docs'
+/// example and trimmed to its stack number and PRs.
+const STACK: &str = r#"{"number":453,"pull_requests":[{"number":451},{"number":452}]}"#;
+
+/// Answers each request opening `stack()` on cssh-rs except the stacks call:
+/// each PR's branch, commit and PR in turn, the upper one on the lower one's
+/// commit.
+fn stack_writes() -> Replay {
+    let path = "/repos/whmade/cssh-rs";
+    let post = |api: &str| format!("POST {path}/{api}");
+    Replay::default()
+        .answer(&format!("GET {path}/git/ref/heads/main"), 200, REF)
+        .answer(&format!("GET {path}/git/commits/{HEAD}"), 200, COMMIT)
+        .answer(
+            &format!("GET {path}/git/commits/commit-1"),
+            200,
+            r#"{"tree":{"sha":"tree-1"}}"#,
+        )
+        .answer(&post("git/trees"), 201, r#"{"sha":"tree-1"}"#)
+        .answer(&post("git/trees"), 201, r#"{"sha":"tree-2"}"#)
+        .answer(&post("git/commits"), 201, r#"{"sha":"commit-1"}"#)
+        .answer(&post("git/commits"), 201, r#"{"sha":"commit-2"}"#)
+        .answer(&post("git/refs"), 201, r#"{"ref":"x"}"#)
+        .answer(&post("pulls"), 201, r#"{"number":451}"#)
+        .answer(&post("pulls"), 201, r#"{"number":452}"#)
+}
+
+/// The requests in `sent` except reads, each with its body.
+fn writes(sent: &Sent) -> Vec<(String, Value)> {
+    let sent = sent.borrow();
+    let writes = sent
+        .iter()
+        .filter(|(request, _)| !request.starts_with("GET "));
+    let writes = writes.map(|(request, body)| (request.clone(), body.clone().unwrap()));
+    writes.collect()
+}
+
+#[test]
+fn opens_each_pr_of_a_stack_on_the_one_below_and_links_them() {
+    let post = |api: &str| format!("POST /repos/whmade/cssh-rs/{api}");
+    let replay = stack_writes().answer(&post("stacks"), 201, STACK);
+    let sent = replay.sent();
+    let mut org = replay.org();
+
+    let numbers = org.open_stack(&repo("cssh-rs", Visibility::Public), &stack());
+
+    assert_eq!(numbers.unwrap(), [451, 452]);
+    let tree = |base: &str, file: &str| {
+        json!({"base_tree": base, "tree": [
+            {"path": file, "mode": "100644", "type": "blob", "content": "synced\n"},
+        ]})
+    };
+    let commit = |file: &str, tree: &str, parent: &str| {
+        let message = format!("Sync {file}\n\nBaseline-Tree: {tree}");
+        json!({"message": message, "tree": tree, "parents": [parent]})
+    };
+    let branch = |name: &str, sha: &str| json!({"ref": format!("refs/heads/{name}"), "sha": sha});
+    let pr = |file: &str, head: &str, base: &str| {
+        json!({
+            "title": format!("Sync {file}"),
+            "head": head,
+            "base": base,
+            "body": format!("<!-- baseline-report file {file} -->"),
+        })
+    };
+    let lower = "baseline/file-news.yml";
+    let upper = "baseline/file-towncrier.toml";
+    let expected = [
+        (post("git/trees"), tree(TREE, "news.yml")),
+        (post("git/commits"), commit("news.yml", "tree-1", HEAD)),
+        (post("git/refs"), branch(lower, "commit-1")),
+        (post("pulls"), pr("news.yml", lower, "main")),
+        (post("git/trees"), tree("tree-1", "towncrier.toml")),
+        (
+            post("git/commits"),
+            commit("towncrier.toml", "tree-2", "commit-1"),
+        ),
+        (post("git/refs"), branch(upper, "commit-2")),
+        (post("pulls"), pr("towncrier.toml", upper, lower)),
+        (post("stacks"), json!({"pull_requests": [451, 452]})),
+    ];
+    assert_eq!(writes(&sent), expected);
+}
+
+#[test]
+fn a_stack_of_fewer_than_2_or_more_than_100_prs_fails_before_writing() {
+    let replay = Replay::default();
+    let sent = replay.sent();
+    let mut org = replay.org();
+    let cssh_rs = repo("cssh-rs", Visibility::Public);
+    let mut one = stack();
+    one.truncate(1);
+    let many: Vec<_> = (0..51).flat_map(|_| stack()).collect();
+
+    let one = org.open_stack(&cssh_rs, &one);
+    let many = org.open_stack(&cssh_rs, &many);
+
+    assert_eq!(
+        one.unwrap_err().to_string(),
+        "a stack holds 2 to 100 PRs, not 1"
+    );
+    assert_eq!(
+        many.unwrap_err().to_string(),
+        "a stack holds 2 to 100 PRs, not 102"
+    );
+    assert!(sent.borrow().is_empty());
+}
+
+#[test]
+fn a_dry_run_refuses_a_stack_at_its_first_write() {
+    let replay = stack_writes();
+    let sent = replay.sent();
+    let mut org = replay.dry_run_org();
+
+    let numbers = org.open_stack(&repo("cssh-rs", Visibility::Public), &stack());
+
+    assert_eq!(
+        format!("{:#}", numbers.unwrap_err()),
+        "POST /repos/whmade/cssh-rs/git/trees: refused: a dry run changes nothing on GitHub"
+    );
+    assert!(writes(&sent).is_empty());
 }

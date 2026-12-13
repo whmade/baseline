@@ -13,7 +13,7 @@ use ureq::http::{self, Method};
 use super::{
     BranchUpdate, CheckRun, Commit, CommitStatus, GitHub, HeadMoved, Issue, MergeRefused,
     NewPullRequest, PullRequest, PullRequestCommit, RefusedByPlan, Repo, Ruleset, Setting,
-    SettingValue, StackedPullRequest, Visibility, marked_message,
+    SettingValue, StackedPullRequest, Visibility, check_stack_size, marked_message,
 };
 
 #[cfg(test)]
@@ -656,8 +656,23 @@ impl GitHub for RestOrg {
         self.create_pull_request(&self.repo_path(&repo.name), pr, &repo.default_branch)
     }
 
-    fn open_stack(&mut self, _: &Repo, _: &[StackedPullRequest]) -> anyhow::Result<Vec<u64>> {
-        bail!("the REST port can't open stacks of PRs yet")
+    /// Git Data API: each PR's branch on the commit of the branch below,
+    /// then the PRs linked bottom first.
+    fn open_stack(&mut self, repo: &Repo, prs: &[StackedPullRequest]) -> anyhow::Result<Vec<u64>> {
+        check_stack_size(prs)?;
+        let path = self.repo_path(&repo.name);
+        let mut numbers = Vec::new();
+        let mut base = &repo.default_branch;
+        let mut base_sha = self.branch_head(&path, base)?;
+        for pr in prs {
+            let branch = &pr.pull_request.head;
+            base_sha = self.create_branch_on(&path, &base_sha, branch, &pr.commit, &pr.deleted)?;
+            numbers.push(self.create_pull_request(&path, &pr.pull_request, base)?);
+            base = branch;
+        }
+        let body = json!({"pull_requests": numbers});
+        let _: Value = self.send(Method::POST, &format!("{path}/stacks"), &body)?;
+        Ok(numbers)
     }
 
     fn add_labels(&mut self, repo: &Repo, number: u64, labels: &[&str]) -> anyhow::Result<()> {
