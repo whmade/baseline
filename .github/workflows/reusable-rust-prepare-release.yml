@@ -1,0 +1,190 @@
+name: Rust Prepare Release
+
+# Opens the PR "Version X.Y.Z" into the X.Y-maintenance branch: minor and
+# major releases from main, patch releases from X.Y-maintenance. Pushes and
+# opens the PR as the baseline App, so the PR runs CI; a GITHUB_TOKEN PR
+# starts no workflows. The App's client id comes from the caller's variables.
+
+on:
+  workflow_call:
+    inputs:
+      release-type:
+        description: Patch, minor or major.
+        type: string
+        required: true
+    secrets:
+      BASELINE_APP_PRIVATE_KEY:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  prepare-release:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: rust-prepare-release
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/create-github-app-token@v3.4.0
+        id: app-token
+        with:
+          client-id: ${{ vars.BASELINE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BASELINE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/checkout@v7.0.1
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Plan the release
+        id: plan
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          RELEASE_TYPE: ${{ inputs.release-type }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          branch=$GITHUB_REF_NAME
+          [[ $GITHUB_REF_TYPE == branch ]] || fail "Run the release from a branch, not from $branch."
+          [[ $RELEASE_TYPE =~ ^(patch|minor|major)$ ]] ||
+            fail "The release type is patch, minor or major, not \"$RELEASE_TYPE\"."
+
+          # The table holding the version: [package], or [workspace.package]
+          # when the package inherits it or the workspace is virtual.
+          cargo_version=$(python3 -c '
+          import tomllib
+          cargo = tomllib.load(open("Cargo.toml", "rb"))
+          version = cargo.get("package", {}).get("version")
+          table = "package"
+          if not isinstance(version, str):
+              version = cargo.get("workspace", {}).get("package", {}).get("version")
+              table = "workspace.package"
+          print(table, version or "")')
+          read -r version_table current <<< "$cargo_version"
+          [[ $current =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] ||
+            fail "The version in Cargo.toml is \"$current\", not X.Y.Z."
+          major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
+
+          if [[ $branch == main ]]; then
+            [[ $RELEASE_TYPE != patch ]] ||
+              fail "main releases minor or major versions; release a patch from its X.Y-maintenance branch."
+          elif [[ $branch =~ ^([0-9]+\.[0-9]+)-maintenance$ ]]; then
+            [[ $RELEASE_TYPE == patch ]] ||
+              fail "$branch releases patch versions; release a minor or major version from main."
+            [[ ${BASH_REMATCH[1]} == "$major.$minor" ]] ||
+              fail "$branch has the version $current in Cargo.toml, not ${BASH_REMATCH[1]}.Z."
+          else
+            fail "Release minor or major versions from main and patches from X.Y-maintenance, not from $branch."
+          fi
+
+          released=$(git ls-remote --tags --refs origin | sed 's|.*refs/tags/||' &&
+            gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName')
+          released=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' <<< "$released" || true)
+          if [[ -z $released ]]; then
+            echo "No vX.Y.Z release or tag yet: releasing the version in Cargo.toml as is."
+            version=$current
+          else
+            case $RELEASE_TYPE in
+              patch) version=$major.$minor.$((patch + 1)) ;;
+              minor) version=$major.$((minor + 1)).0 ;;
+              major) version=$((major + 1)).0.0 ;;
+            esac
+          fi
+          ! grep -qxF "v$version" <<< "$released" || fail "v$version is released already."
+
+          maintenance_branch=$branch
+          if [[ $branch == main ]]; then
+            maintenance_branch=${version%.*}-maintenance
+          fi
+          release_branch=release-$version
+          ! git ls-remote --exit-code --heads origin "$release_branch" > /dev/null ||
+            fail "The branch $release_branch exists already; delete it to prepare $version again."
+          {
+            echo "version=$version"
+            echo "version-table=$version_table"
+            echo "maintenance-branch=$maintenance_branch"
+            echo "release-branch=$release_branch"
+          } >> "$GITHUB_OUTPUT"
+          echo "Preparing $version on $release_branch, for $maintenance_branch." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Check out the maintenance branch, creating it from main if missing
+        env:
+          MAINTENANCE_BRANCH: ${{ steps.plan.outputs.maintenance-branch }}
+        run: |
+          if git ls-remote --exit-code --heads origin "$MAINTENANCE_BRANCH" > /dev/null; then
+            git fetch --depth 1 origin "$MAINTENANCE_BRANCH"
+            git checkout --detach FETCH_HEAD
+          else
+            git push origin "HEAD:refs/heads/$MAINTENANCE_BRANCH"
+            echo "Created $MAINTENANCE_BRANCH from main." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
+        with:
+          cache: false
+      - uses: taiki-e/install-action@v2.91.1
+        with:
+          tool: changelogging@0.7.0
+
+      - name: Set the version and build the changelog
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          VERSION_TABLE: ${{ steps.plan.outputs.version-table }}
+        run: |
+          python3 - <<'PY'
+          import os, re, tomllib
+          version, table = os.environ["VERSION"], os.environ["VERSION_TABLE"]
+          lines = open("Cargo.toml").read().splitlines(keepends=True)
+          current = None
+          for i, line in enumerate(lines):
+              header = re.match(r"\s*\[+([^\[\]]+)\]+\s*(#.*)?$", line)
+              if header:
+                  current = header.group(1).strip()
+              elif current == table and re.match(r"\s*version\s*=", line):
+                  lines[i] = re.sub(r"=\s*(['\"]).*?\1", f'= "{version}"', line, count=1)
+                  break
+          text = "".join(lines)
+          cargo = tomllib.loads(text)
+          if table == "workspace.package":
+              cargo = cargo["workspace"]
+          if cargo["package"].get("version") != version:
+              raise SystemExit(f"Could not set the version in [{table}] of Cargo.toml to {version}.")
+          open("Cargo.toml", "w").write(text)
+          PY
+          cargo update --workspace
+
+          if [[ ! -f CHANGELOG.md ]]; then
+            printf '# Changelog\n\n<!-- changelogging: start -->\n' > CHANGELOG.md
+          fi
+          # changelogging takes the version only from its config, which keeps
+          # "unreleased"; build from a copy instead of committing the version.
+          config=$RUNNER_TEMP/changelogging.toml
+          sed -E "s/^version = .*/version = \"$VERSION\"/" changelogging.toml > "$config"
+          grep -qxF "version = \"$VERSION\"" "$config" || { echo "::error::changelogging.toml has no version"; exit 1; }
+          changelogging build --config "$config" --remove
+
+      - name: Commit, push and open the PR
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          MAINTENANCE_BRANCH: ${{ steps.plan.outputs.maintenance-branch }}
+          RELEASE_BRANCH: ${{ steps.plan.outputs.release-branch }}
+        run: |
+          user_id=$(gh api "users/$APP_SLUG%5Bbot%5D" --jq .id)
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "$user_id+${APP_SLUG}[bot]@users.noreply.github.com"
+          git add --update
+          git add CHANGELOG.md
+          git commit --message "Version $VERSION"
+          git push origin "HEAD:refs/heads/$RELEASE_BRANCH"
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          gh pr create --repo "$GITHUB_REPOSITORY" --base "$MAINTENANCE_BRANCH" --head "$RELEASE_BRANCH" \
+            --title "Version $VERSION" --label no-news-fragment-needed --body-file - <<BODY | tee -a "$GITHUB_STEP_SUMMARY"
+          Sets the version to $VERSION, updates \`Cargo.lock\` and moves the news
+          fragments into the $VERSION section of \`CHANGELOG.md\`.
+
+          Opened by [Prepare Release]($run_url).
+          BODY
