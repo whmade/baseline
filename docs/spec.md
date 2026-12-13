@@ -15,7 +15,7 @@ A new public repo, `whmade/baseline`, defines the org standard (the baseline) an
 - A Rust CLI, `baseline`, with two jobs:
   - `baseline check` compares every repo against the baseline and reports each drift as a GitHub PR (for files) or a GitHub issue (for settings). It never changes anything by itself. Every report offers two ways out: comply with the baseline, or diverge and document why in the repo's own baseline file.
   - `baseline automerge` merges green Dependabot PRs across all repos, replacing today's per repo workflow and its personal access token.
-- Scheduled workflows that run both: the check weekly, the merger hourly, both also on demand.
+- Scheduled workflows that run both weekly, the merger the day after Dependabot's weekly updates, both also on demand.
 
 A new repo needs nothing but a README. On the next run (or right away, if I trigger the check by hand) it gets one PR with every missing file and one issue listing every setting to change. After that PR merges, every later drift is reported one item at a time, and each repo records its intentional differences next to its own code.
 
@@ -132,7 +132,7 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 
 ### Operation
 
-74. As the maintainer, I want the check to run weekly and the merger hourly in the public `baseline` repo, so that they don't consume the org's exhausted private Actions minutes.
+74. As the maintainer, I want the check and the merger to run weekly, the merger the day after Dependabot's weekly updates, in the public `baseline` repo, so that they don't consume the org's exhausted private Actions minutes.
 75. As the maintainer, I want both to authenticate as a GitHub App owned by whmade whose key lives only in `baseline`, so that no credential expires and nothing personal is involved.
 76. As the maintainer, I want to run the check locally as a dry run that prints all drift without opening anything, so that I can preview the effect of a baseline change.
 77. As the maintainer, I want each run to end with a summary per repo (drift found, reported, already reported, warnings), so that I can see the state of the org at a glance.
@@ -157,7 +157,7 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 - **New repo:** a repo whose default branch has no baseline file. There is no age limit, so the existing repos are new on their first run.
 - **Bundle:** the single PR and single issue a new repo gets.
 - **Caller:** a synced workflow file that calls a reusable workflow in `baseline`, pinned to an exact release.
-- **Merger:** the hourly job that merges green Dependabot PRs.
+- **Merger:** the weekly job that merges green Dependabot PRs.
 
 ### Repos and plan
 
@@ -241,7 +241,7 @@ exceptions:
 
 ### The merger
 
-- Runs hourly and on demand, as the baseline App.
+- Runs weekly, the day after Dependabot's weekly updates, and on demand, as the baseline App.
 - Candidates: PRs authored by Dependabot, based on the repo's default branch, labeled `dependencies`, not drafts.
 - Tamper guard, replacing today's `github.actor` check (which needs a triggering event the central merger doesn't have). A candidate qualifies only if:
   - its head branch lives in the same repo, not a fork;
@@ -249,7 +249,7 @@ exceptions:
   - the merge is requested for the exact head commit the merger checked, so a push between check and merge makes GitHub reject the merge.
 - Merges a candidate with squash once every required check has passed. The required checks are the ruleset's, adjusted by the repo's `expected` exception if it has one.
 - On public repos GitHub enforces the ruleset on the App like on anyone else; the App has no bypass. On private repos, where Free enforces no ruleset, the merger verifies the required checks itself.
-- Never merges with failing or pending required checks. Up to an hour of delay is accepted.
+- Never merges with failing or pending required checks. Up to a week of delay is accepted: a PR that isn't ready waits for the next run.
 - Merges nothing in a repo whose required checks come out empty or unknown, for example: a repo that opts out, ignores `ruleset:required_status_checks` or has no ruleset requires none, and one with an invalid baseline file has unknown ones.
 - A check the ruleset pins to an app passes only on that app's check runs. A commit status never passes it, because the REST API doesn't say which app set a status.
 - A merge request that fails skips that PR with the error, and the run goes on with the other PRs and repos; the next run checks the PR from the start. That covers GitHub refusing the merge, for example for a conflict or a ruleset it enforces, with GitHub's reason, as well as a 5xx or a network error.
@@ -277,7 +277,7 @@ exceptions:
 ### Workflows in `baseline`
 
 - Check: weekly schedule, plus a manual trigger with an optional repo input.
-- Merger: hourly schedule, plus a manual trigger.
+- Merger: weekly schedule, the day after Dependabot's weekly updates, plus a manual trigger.
 - CI for `baseline` itself: the Rust layer's checks, its own shared workflows by local path, and actionlint.
 - Release of `baseline`: semver tags.
 
