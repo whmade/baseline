@@ -23,8 +23,8 @@ This repo holds:
 - the reusable workflows, `.github/workflows/reusable-<name>.yml`, which every repo calls
   through the callers the check syncs, pinned to a release of this repo;
 - the `baseline` CLI with two subcommands: `check` compares every repo of whmade with the
-  baseline and opens PRs and issues for the drift, `automerge` merges Dependabot PRs whose
-  required checks passed;
+  baseline and opens PRs and issues for the drift, `automerge` merges Dependabot PRs and
+  updates to a release of the baseline whose required checks passed;
 - the workflows that run both on a schedule, as a GitHub App;
 - `prepare-release.yml`, which prepares a release of any Rust repo as the same App.
 
@@ -125,6 +125,7 @@ cargo run --release -- --definition <copy> check --dry-run
 | Workflow | Runs | Does |
 | --- | --- | --- |
 | Drift Check (`check.yml`) | weekly, Saturday 06:17 UTC | `baseline check`, plus the 60-day reminder |
+| | when a release of baseline is published | `baseline check --updates-only`, plus the 60-day reminder |
 | Dependabot Automerger (`automerge.yml`) | weekly, Saturday 05:41 UTC | `baseline automerge` |
 
 The merger runs the morning after Dependabot opens its weekly updates (Friday 18:00 Berlin
@@ -196,9 +197,8 @@ under [Releases of Rust repos](docs/spec.md#releases-of-rust-repos).
    on the Releases page and publish it. For a patch of an older minor version, untick "Set as
    the latest release"; in baseline the check would otherwise give new repos that patch.
 
-Publishing creates the tag `vX.Y.Z`, and only then does Dependabot see the release. Never push
-such a tag by hand: it starts no release, but Dependabot and "Prepare Release" take the
-version as released.
+Publishing creates the tag `vX.Y.Z`. Never push such a tag by hand: it starts no release, but
+"Prepare Release" takes the version as released.
 
 To prepare a version again while neither of its PRs is merged, close both and delete the
 branches `release-X.Y.Z` and `release-X.Y.Z-main` first. If one is merged, merge the other.
@@ -241,17 +241,33 @@ gh attestation verify <archive> --repo whmade/<repo> --signer-repo whmade/baseli
 
 Each repo follows the release that `release` names in its `.github/baseline.yml`. Its callers
 pin that release; the check renders the pins, and a caller calling any other release is drift.
-To move a repo, raise `release`: the check then compares it with that release and opens PRs and
-issues for what changed. Until then it is offered nothing the release it follows doesn't have.
-A new repo starts with the latest release. This repo is compared with its own checked out
-definition.
+A new release reaches a repo in this order:
 
-If a release's workflow needs a new permission, a repo's caller must grant it before or
-together with the new pin (the spec says why, under [Callers and
-versions](docs/spec.md#callers-and-versions)). The check's PR does both. The synced
-`release.yml` grants `contents: write`, `id-token: write` and `attestations: write` from
-`v0.1.0` on; a repo with its own `release.yml` that calls the reusable workflow must grant
-them too.
+1. Publishing it starts the Drift Check, which opens the PR "Update baseline to vX.Y.Z" in each
+   adopted repo on an older release. The PR raises `release` and moves the callers along: one
+   that is as its release has it becomes the new release's, one the repo changed only gets the
+   new pin. This run does nothing else: drift and new repos wait for the next Saturday or a run
+   by hand.
+2. The merger merges the PR on the next Saturday, if its checks pass. To have it sooner, merge it
+   by hand or run the merger.
+3. The check then compares the repo with the new release and opens PRs and issues for the rest,
+   such as synced files, settings and new callers. On Saturdays it runs right after the merger.
+   Those are yours to merge or to diverge from.
+
+Until step 2, a repo is offered nothing of the new release besides that PR. To stay on a release,
+close the PR and add the exception it shows to the repo's `.github/baseline.yml`, such as
+`release:v1.1.0`: without one, the next check opens the PR again. The release after that is
+offered as usual. It also replaces a PR that is still open, unless someone else committed to it.
+To take back a broken release, make the one before it the latest again: the merger merges no
+update to any other. A new repo starts with the latest release. This repo is compared with its
+own checked out definition.
+
+The release callers grant `contents: write`, `id-token: write` and `attestations: write` from
+`v0.1.0` on. If a repo has its own `release.yml` that calls the reusable workflow, it must grant
+them too, and whatever a later release's workflow needs besides: GitHub refuses to start the
+workflow otherwise (the spec says why, under [Callers and
+versions](docs/spec.md#callers-and-versions)). Call baseline's workflows only through the synced
+callers: the check moves no other file's pins.
 
 ## This repo's CI
 

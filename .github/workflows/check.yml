@@ -3,6 +3,8 @@ name: Drift Check
 on:
   schedule:
     - cron: "17 6 * * 6"
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       repo:
@@ -21,6 +23,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          # A release's run would check out its tag, maybe an old one.
+          ref: ${{ github.event_name == 'release' && github.event.repository.default_branch || '' }}
           # Every release's tag.
           fetch-depth: 0
       - run: .github/export-releases.sh target/releases
@@ -42,6 +46,10 @@ jobs:
         run: |
           set -o pipefail
           args=(check --releases target/releases --hide-private)
+          if [ "$GITHUB_EVENT_NAME" = release ]; then
+            # Drift and new repos wait for the weekly run.
+            args+=(--updates-only)
+          fi
           # Not through `env`: the public log would show the name of a private repo.
           repo=$(jq -r '.inputs.repo // empty' "$GITHUB_EVENT_PATH")
           if [ -n "$repo" ]; then
