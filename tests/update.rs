@@ -4,6 +4,7 @@
 )]
 mod common;
 
+use baseline::github::GitHub;
 use baseline::github::fake::{FakeOrg, FakeRepo};
 use common::{DefinitionDir, summary_row};
 
@@ -23,7 +24,7 @@ fn caller(permission: &str, release: &str) -> String {
 }
 
 /// Checks `org` and returns the output. v1.1.0 has another license than
-/// v1.0.0, and its callers grant another permission.
+/// v1.0.0, and its callers grant another permission; v1.2.0 equals v1.1.0.
 fn check(org: &mut FakeOrg, args: &[&str]) -> String {
     let release = |permission, license| {
         let content = caller(permission, "{{ baseline_release }}");
@@ -35,7 +36,8 @@ fn check(org: &mut FakeOrg, args: &[&str]) -> String {
     let gone = caller("contents", "{{ baseline_release }}");
     let old = release("contents", "MIT\n").file(&format!("layers/base/caller/{GONE}.jinja"), &gone);
     let new = release("checks", "Apache-2.0\n");
-    new.run_with_releases("check", &[("v1.0.0", &old), ("v1.1.0", &new)], org, args)
+    let releases = [("v1.0.0", &old), ("v1.1.0", &new), ("v1.2.0", &new)];
+    new.run_with_releases("check", &releases, org, args)
 }
 
 /// A repo as v1.0.0 prescribes it.
@@ -130,4 +132,53 @@ fn a_caller_the_repo_changed_only_gets_the_new_release() {
     let files = org.pull_request_files("app", update.expect(&out).number);
     assert_eq!(files[LINT], own("v1.1.0"));
     assert_eq!(files[TEST], caller("checks", "v1.1.0"));
+}
+
+#[test]
+fn a_newer_release_supersedes_the_open_update_pr() {
+    let mut org = org_with("v1.1.0", repo());
+    check(&mut org, &[]);
+    let mut org = org.with_release("baseline", "v1.2.0");
+
+    let would = check(&mut org, &["--dry-run"]);
+    let out = check(&mut org, &[]);
+
+    let repo = &org.list_repos().expect("repos")[0];
+    let [open] = &org.list_open_pull_requests(repo).expect("PRs")[..] else {
+        panic!("{out}")
+    };
+    assert_eq!(open.title, "Update baseline to v1.2.0");
+    let comment = "Superseded by #2. The check closes this PR and keeps its branch \
+                   `baseline/v1-1-0`, which you can delete.";
+    assert_eq!(org.comments("app", 1), [comment]);
+    assert!(out.contains("Closed #1: superseded by #2\n"), "{out}");
+    let closing = "Would close #1: superseded by the update above\n";
+    assert!(would.contains(closing), "{would}");
+}
+
+#[test]
+fn an_update_pr_someone_else_committed_to_holds_back_the_next_update() {
+    let mut org = org_with("v1.1.0", repo());
+    check(&mut org, &[]);
+    org.push("app", "baseline/v1-1-0", &[("fix.txt", "")]);
+    let mut org = org.with_release("baseline", "v1.2.0");
+    let before = org.clone();
+
+    let out = check(&mut org, &[]);
+
+    assert_eq!(org, before, "{out}");
+    let waits = "Waits for #1, which someone else committed to: PR to update baseline from \
+                 v1.0.0 to v1.2.0\n";
+    assert!(out.contains(waits), "{out}");
+}
+
+#[test]
+fn an_issue_that_looks_like_the_update_pr_does_not_hold_it_back() {
+    let marker = "<!-- baseline-report item\nrelease:v1.1.0\n-->\n";
+    let mut org = org_with("v1.1.0", repo().with_issue("Mine", marker));
+
+    let out = check(&mut org, &[]);
+
+    let opened = "Opened #2: PR to update baseline from v1.0.0 to v1.1.0\n";
+    assert!(out.contains(opened), "{out}");
 }

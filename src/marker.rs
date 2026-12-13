@@ -9,7 +9,8 @@
 //! ```
 //!
 //! The first word is the scope: `bundle` for a new repo's bundle, `item`
-//! for the report of one drifted item of an adopted repo.
+//! for the report of one drifted item of an adopted repo and for its update
+//! to a release.
 
 use std::fmt;
 
@@ -23,7 +24,8 @@ const END: &str = "-->";
 pub enum Scope {
     /// The one PR or issue a new repo gets for all its drift.
     Bundle,
-    /// The PR or issue an adopted repo gets for one drifted item.
+    /// The PR or issue an adopted repo gets for one drifted item, and its
+    /// update PR.
     Item,
 }
 

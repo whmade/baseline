@@ -45,6 +45,11 @@ impl CheckId {
         self.0.starts_with("ruleset:extra:")
     }
 
+    /// Whether the id names an update to a release.
+    pub fn is_release(&self) -> bool {
+        self.0.starts_with("release:")
+    }
+
     /// Whether the id names a file.
     pub fn is_file(&self) -> bool {
         self.path().is_some()
