@@ -232,7 +232,7 @@ fn check_repo(
     };
     let plan = reporter::plan(status, drifts, &open, &definition.groups(layers)?);
     let prs = inspect(github, repo, &open_prs, &plan.already_reported)?;
-    let refreshes = reporter::refreshes(&plan.already_reported, &prs);
+    let refreshes = reporter::refreshes(&plan.already_reported, &plan.waiting, &prs);
     for (number, drifts) in &plan.already_reported {
         writeln!(out, "Already reported in #{number}:")?;
         for drift in drifts {

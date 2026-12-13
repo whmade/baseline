@@ -28,6 +28,8 @@ pub struct OpenPr<'a> {
 /// way the baseline now renders it.
 pub struct Refresh<'a> {
     pub number: u64,
+    /// The PR's title, if it is the bundle PR.
+    bundle_title: Option<String>,
     /// The drift whose fix the refresh updates.
     drifts: Vec<&'a Drift>,
     pub update: BranchUpdate,
@@ -45,15 +47,21 @@ pub fn paths(drifts: &[Drift]) -> Vec<String> {
 /// The refreshes of the untouched PRs among `prs`, given the drift each
 /// open report covers, by number (`reported`). A PR that another open PR
 /// is stacked on stays as it is, since refreshing it alone would leave the
-/// PR above behind. So does the bundle PR, for now.
-pub fn refreshes<'a>(reported: &'a BTreeMap<u64, Vec<Drift>>, prs: &[OpenPr]) -> Vec<Refresh<'a>> {
+/// PR above behind. So does a bundle PR that drift waits for (`waiting`):
+/// refreshed without it, its CI could call a workflow it lacks.
+pub fn refreshes<'a>(
+    reported: &'a BTreeMap<u64, Vec<Drift>>,
+    waiting: &BTreeMap<u64, Vec<Drift>>,
+    prs: &[OpenPr],
+) -> Vec<Refresh<'a>> {
     prs.iter()
         .filter_map(|pr| {
             let head = pr.untouched_head.clone()?;
             let drifts = file_drifts(reported.get(&pr.pull_request.number)?);
             let drifts: Vec<&Drift> = drifts.filter(|drift| outdated(drift, &pr.files)).collect();
             let stacked_on_it = |above: &OpenPr| above.pull_request.base == pr.pull_request.head;
-            if drifts.is_empty() || pr.bundle || prs.iter().any(stacked_on_it) {
+            let number = pr.pull_request.number;
+            if drifts.is_empty() || prs.iter().any(stacked_on_it) || waiting.contains_key(&number) {
                 return None;
             }
             let files = drifts.iter().filter_map(|drift| file_write(drift));
@@ -67,9 +75,9 @@ pub fn refreshes<'a>(reported: &'a BTreeMap<u64, Vec<Drift>>, prs: &[OpenPr]) ->
                 },
                 deleted: deleted.collect(),
             };
-            let number = pr.pull_request.number;
             Some(Refresh {
                 number,
+                bundle_title: pr.bundle.then(|| pr.pull_request.title.clone()),
                 drifts,
                 update,
             })
@@ -98,7 +106,16 @@ fn outdated(drift: &Drift, files: &BTreeMap<String, String>) -> bool {
 /// The text after "Would refresh #<n>: " or "Refreshed #<n>: ".
 impl fmt::Display for Refresh<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let drifts: Vec<String> = self.drifts.iter().map(ToString::to_string).collect();
-        write!(f, "PR for {}", drifts.join(" and "))
+        let Some(title) = &self.bundle_title else {
+            let drifts: Vec<String> = self.drifts.iter().map(ToString::to_string).collect();
+            return write!(f, "PR for {}", drifts.join(" and "));
+        };
+        let count = self.drifts.len();
+        let files = if count == 1 { "file" } else { "files" };
+        write!(f, "bundle PR \"{title}\", updating {count} {files}:")?;
+        for drift in &self.drifts {
+            write!(f, "\n- {drift}")?;
+        }
+        Ok(())
     }
 }
