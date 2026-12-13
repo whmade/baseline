@@ -495,6 +495,18 @@ impl FakeRepo {
         FakeCommit { listed, files }
     }
 
+    /// The commits up to `sha` that the default branch lacks, oldest first.
+    /// A branch that merged `sha` also lists its own commits before it, so the
+    /// shortest list is the one without others.
+    fn history(&self, sha: &str) -> anyhow::Result<&[FakeCommit]> {
+        let histories = self.branches.values().filter_map(|commits| {
+            let index = commits.iter().position(|commit| commit.listed.sha == sha)?;
+            Some(&commits[..=index])
+        });
+        let history = histories.min_by_key(|history| history.len());
+        history.with_context(|| format!("{} has no commit {sha}", self.name))
+    }
+
     /// The head commit of branch `name`, which isn't the default branch.
     fn head(&self, name: &str) -> &FakeCommit {
         let head = self.branches.get(name).and_then(|commits| commits.last());
@@ -945,6 +957,27 @@ impl GitHub for FakeOrg {
         let commits = commits.filter(|commit| !base.contains(commit));
         let listed = commits.map(|commit| commit.listed.clone());
         Ok(listed.take(MOST_LISTED_COMMITS).collect())
+    }
+
+    fn changes_lacked(
+        &self,
+        repo: &Repo,
+        own: &str,
+        other: &str,
+    ) -> anyhow::Result<Option<Vec<String>>> {
+        let fake = self.repo(repo)?;
+        let (own, other) = (fake.history(own)?, fake.history(other)?);
+        if other.iter().all(|commit| own.contains(commit)) {
+            return Ok(None);
+        }
+        let shared = other.iter().rev().find(|commit| own.contains(commit));
+        let before = shared.map_or(&fake.files, |commit| &commit.files);
+        let after = &other.last().expect("a commit").files;
+        let mut paths: Vec<String> = before.keys().chain(after.keys()).cloned().collect();
+        paths.sort();
+        paths.dedup();
+        paths.retain(|path| before.get(path) != after.get(path));
+        Ok(Some(paths))
     }
 
     fn list_check_runs(&self, repo: &Repo, sha: &str) -> anyhow::Result<Vec<CheckRun>> {
