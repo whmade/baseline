@@ -72,20 +72,20 @@ fn reword(pr: &OpenPr, drifts: &[Drift], drifted: &[CheckId]) -> Option<Rewordin
 }
 
 /// The new body of the bundle PR `pr`, opened for the files `covered`, if it
-/// has one: without those the baseline dropped. The kind of drift each file
-/// had is read back from the list in its body.
+/// has one: without those that are no drift anymore. The kind of drift each
+/// file had is read back from the list in its body.
 fn bundle_body(pr: &OpenPr, drifts: &[Drift], covered: Vec<CheckId>) -> Option<String> {
     let body = pr.pull_request.body.replace("\r\n", "\n");
     let listed = |id: &CheckId| {
         let mut kinds = kinds(id.path()?).into_iter();
         kinds.find(|drift| body.contains(&format!("\n- {drift}\n")))
     };
-    let dropped = |id: &CheckId| id.path().is_some_and(|path| pr.dropped.contains_key(path));
+    let settled = |id: &CheckId| id.path().is_some_and(|path| pr.settled.contains_key(path));
     let now = |id: &CheckId| {
         let reported = drifts.iter().find(|drift| drift.check_id() == *id);
         reported
             .cloned()
-            .or_else(|| listed(id).filter(|_| !dropped(id)))
+            .or_else(|| listed(id).filter(|_| !settled(id)))
     };
     let written = covered.iter().filter_map(listed).collect();
     let now = covered.iter().filter_map(now).collect();

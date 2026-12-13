@@ -1,6 +1,6 @@
 //! Refreshing the check's open PRs: one that holds only the check's own
 //! commits follows the baseline as the rendered files change, and is closed
-//! once the baseline has none of its files anymore.
+//! once none of its files is drift anymore.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -22,16 +22,23 @@ pub struct OpenPr<'a> {
     /// once anyone else committed to it, and for a PR the check didn't open.
     pub untouched_head: Option<String>,
     /// The files at its head that the fix of its drift writes or deletes,
-    /// and those among `dropped` and `lacked`, by path, where they exist.
+    /// and those among `settled` and `lacked`, by path, where they exist.
     pub files: BTreeMap<String, String>,
-    /// The files it was opened for that the baseline no longer has, retired
-    /// ones included unless they are drift, as the default branch has them.
-    pub dropped: Changes,
-    /// Whether all files it was opened for are `dropped`; never for a bundle PR.
+    /// The files it was opened for that are no drift anymore, by path.
+    pub settled: BTreeMap<String, Settled>,
+    /// Whether all files it was opened for are `settled`; never for a bundle PR.
     pub nothing_left: bool,
     /// What its branch lacks of the head of the PR it is stacked on, as a run
     /// leaves it that fails between the two; `None` if it has that head.
     pub lacked: Option<Changes>,
+}
+
+/// A file that is no drift, not even one an exception ignores.
+pub struct Settled {
+    /// Its content on the default branch, if that has it.
+    pub content: Option<String>,
+    /// Whether the baseline has the file, or else dropped or retired it.
+    pub in_baseline: bool,
 }
 
 /// What a commit changes: each file's new content by path, `None` if it
@@ -47,8 +54,8 @@ impl OpenPr<'_> {
 }
 
 /// One commit to an untouched PR whose files no longer fix its drift the
-/// way the baseline now renders it, which changes a file the baseline
-/// dropped, or whose branch lacks the head of the PR it is stacked on, as
+/// way the baseline now renders it, which changes a file that is no drift
+/// anymore, or whose branch lacks the head of the PR it is stacked on, as
 /// after a refresh of that one.
 pub struct Refresh<'a> {
     pub number: u64,
@@ -59,19 +66,20 @@ pub struct Refresh<'a> {
     pub below: Option<u64>,
     /// The drift whose fix the refresh updates.
     drifts: Vec<&'a Drift>,
-    /// The paths of the files it restores to the default branch's, since the
-    /// baseline no longer has them.
-    dropped: Vec<String>,
+    /// The files it restores to the default branch's, since they are no drift
+    /// anymore, as the output lists them.
+    restored: Vec<String>,
     pub update: BranchUpdate,
     /// What to comment on the PR before the commit, if anything.
     pub comment: Option<String>,
 }
 
-/// An untouched PR to close with a comment: the baseline has none of its
-/// files anymore.
+/// An untouched PR to close with a comment: none of its files is drift
+/// anymore.
 pub struct Closing {
     pub number: u64,
-    dropped: Vec<String>,
+    /// Its files, as the output lists them.
+    files: Vec<String>,
     pub comment: String,
 }
 
@@ -109,7 +117,7 @@ pub fn closings(prs: &[OpenPr]) -> Vec<Closing> {
     let closed = prs.iter().filter(|pr| closes(prs, pr));
     let closing = |pr: &OpenPr| Closing {
         number: pr.pull_request.number,
-        dropped: pr.dropped.keys().cloned().collect(),
+        files: pr.settled.iter().map(listed).collect(),
         comment: format!(
             "{} The check closes it and keeps its branch `{}`, which you can delete.",
             reason(pr),
@@ -129,10 +137,18 @@ fn closes(prs: &[OpenPr], pr: &OpenPr) -> bool {
 
 /// Why `pr` has nothing left to change, as its comment says it.
 fn reason(pr: &OpenPr) -> String {
-    let files: Vec<String> = pr.dropped.keys().map(|path| format!("`{path}`")).collect();
+    let files = |in_baseline| {
+        let files = pr.settled.iter();
+        let files = files.filter(move |(_, file)| file.in_baseline == in_baseline);
+        let files: Vec<String> = files.map(|(path, _)| format!("`{path}`")).collect();
+        (!files.is_empty()).then(|| files.join(" and "))
+    };
+    let dropped = files(false).map(|files| format!("no longer has {files} for this repo"));
+    let accepted = files(true).map(|files| format!("accepts the default branch's {files}"));
+    let reasons: Vec<String> = dropped.into_iter().chain(accepted).collect();
     format!(
-        "The baseline no longer has {} for this repo, so this PR has nothing left to change.",
-        files.join(" and ")
+        "The baseline {}, so this PR has nothing left to change.",
+        reasons.join(" and ")
     )
 }
 
@@ -164,7 +180,7 @@ fn stack<'a>(
     refreshes.extend(above);
 }
 
-/// The refresh of `pr`, if it needs one: for its outdated or dropped files,
+/// The refresh of `pr`, if it needs one: for its outdated or settled files,
 /// or to merge the PR below, whose changes it then writes too: those `pr`
 /// lacks, and those of `below`, its refresh.
 fn refresh<'a>(
@@ -180,10 +196,9 @@ fn refresh<'a>(
     let drifts: Vec<&Drift> = file_drifts(drifts)
         .filter(|d| outdated(d, &pr.files))
         .collect();
-    let dropped = pr.dropped.iter();
-    let restored: Changes = dropped
-        .filter(|(path, content)| pr.files.get(*path) != content.as_ref())
-        .map(|(path, content)| (path.clone(), content.clone()))
+    let restored = pr.settled.iter();
+    let restored: Vec<_> = restored
+        .filter(|(path, file)| pr.files.get(*path) != file.content.as_ref())
         .collect();
     let outdated = !drifts.is_empty() || !restored.is_empty() || pr.lacked.is_some();
     if below.is_none() && !(outdated && untouched(prs, pr)) {
@@ -200,8 +215,8 @@ fn refresh<'a>(
     let emptied = pr.nothing_left && !restored.is_empty();
     let stays = "It stays open because other PRs are stacked on it: merge it together with them.";
     let comment = emptied.then(|| format!("{} {stays}", reason(pr)));
-    let dropped = restored.keys().cloned().collect();
-    changes.extend(restored);
+    let contents = restored.iter();
+    changes.extend(contents.map(|(path, file)| (path.to_string(), file.content.clone())));
     let merges = below.is_some() || pr.lacked.is_some();
     let below = prs.iter().find(|below| merges && pr.is_on(below));
     let deletions = changes.iter().filter(|(_, content)| content.is_none());
@@ -223,7 +238,7 @@ fn refresh<'a>(
         bundle_title: pr.bundle.then(|| pr.pull_request.title.clone()),
         below: below.map(|below| below.pull_request.number),
         drifts,
-        dropped,
+        restored: restored.into_iter().map(listed).collect(),
         update,
         comment,
     })
@@ -273,9 +288,7 @@ fn outdated(drift: &Drift, files: &BTreeMap<String, String>) -> bool {
 impl fmt::Display for Refresh<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let drifts = self.drifts.iter().map(ToString::to_string);
-        let files: Vec<String> = drifts
-            .chain(self.dropped.iter().map(|path| listed(path)))
-            .collect();
+        let files: Vec<String> = drifts.chain(self.restored.iter().cloned()).collect();
         if let (true, Some(below)) = (files.is_empty(), self.below) {
             return write!(f, "PR stacked on #{below}");
         }
@@ -295,12 +308,16 @@ impl fmt::Display for Refresh<'_> {
 /// The text after "Would close #<n>: " or "Closed #<n>: ".
 impl fmt::Display for Closing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let files: Vec<String> = self.dropped.iter().map(|path| listed(path)).collect();
-        write!(f, "PR for {}", files.join(" and "))
+        write!(f, "PR for {}", self.files.join(" and "))
     }
 }
 
-/// How the output lists the dropped file at `path`.
-fn listed(path: &str) -> String {
-    format!("{} (no longer in the baseline)", CheckId::file(path))
+/// How the output lists the settled file at `path`.
+fn listed((path, file): (&String, &Settled)) -> String {
+    let state = if file.in_baseline {
+        "no drift anymore"
+    } else {
+        "no longer in the baseline"
+    };
+    format!("{} ({state})", CheckId::file(path))
 }

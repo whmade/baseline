@@ -14,7 +14,7 @@ use crate::ruleset;
 mod refresh;
 mod wording;
 
-pub use refresh::{Changes, OpenPr, closings, paths, refreshes};
+pub use refresh::{Changes, OpenPr, Settled, closings, paths, refreshes};
 pub use wording::rewordings;
 
 const BUNDLE_PR_TITLE: &str = "Adopt the baseline";
@@ -217,7 +217,7 @@ impl BundlePr {
     }
 
     /// The body, with a marker that covers `covered`: the files the PR was
-    /// opened for, some of which the baseline may have dropped.
+    /// opened for, some of which may be no drift anymore.
     fn body(&self, covered: Vec<CheckId>) -> String {
         let check_ids = self.drifts.iter().map(Drift::check_id);
         let exceptions: Vec<(CheckId, Option<String>)> = check_ids

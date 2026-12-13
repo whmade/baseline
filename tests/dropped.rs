@@ -1,5 +1,5 @@
 //! What the check does with its open PRs when the baseline drops or retires
-//! a file they add, change or delete.
+//! a file they add, change or delete, or when that file is no drift anymore.
 
 #[allow(
     dead_code,
@@ -277,4 +277,96 @@ fn a_file_only_a_failed_run_brought_back_below_a_pr_is_dropped_again_without_an_
     assert_eq!(org.pull_request_files("drifted", 2), files(&[]), "{out}");
     let top = org.pull_request_files("drifted", 3);
     assert_eq!(top, files(&[("c", "c")]), "{out}");
+}
+
+/// A definition whose base layer syncs `X` with `content`.
+fn syncing_x(content: &str) -> DefinitionDir {
+    DefinitionDir::new().file("layers/base/synced/X", content)
+}
+
+/// A definition whose base layer retires `X`.
+fn retiring_x() -> DefinitionDir {
+    DefinitionDir::new().file("layers/base/retired.yml", "- path: X\n")
+}
+
+#[test]
+fn an_untouched_pr_is_closed_with_a_comment_once_the_baseline_has_the_repos_version() {
+    for opened_by in [retiring_x(), syncing_x("baseline\n")] {
+        let mut org = FakeOrg::new("whmade").with_repo(adopted("drifted").with_file("X", "own\n"));
+        opened_by.check(&mut org, &[]);
+        assert_eq!(open_prs(&org), [1]);
+        let before = org.clone();
+        let mut touched = org.clone();
+        touched.push("drifted", "baseline/file-X", &[("Y", "ours\n")]);
+        let touched_before = touched.clone();
+        let definition = syncing_x("own\n");
+        let closed = "#1: PR for file:X (no drift anymore)\n\n";
+
+        let dry = definition.check(&mut org, &["--dry-run"]);
+
+        assert_eq!(org, before, "{dry}");
+        assert!(dry.contains(&format!("Would close {closed}")), "{dry}");
+
+        let out = definition.check(&mut org, &[]);
+
+        assert!(out.contains(&format!("Closed {closed}")), "{out}");
+        assert!(open_prs(&org).is_empty(), "{out}");
+        assert_eq!(
+            org.comments("drifted", 1),
+            [
+                "The baseline accepts the default branch's `X`, so this PR has nothing left \
+                 to change. The check closes it and keeps its branch `baseline/file-X`, which you \
+                 can delete."
+            ]
+        );
+
+        definition.check(&mut touched, &[]);
+        assert_eq!(touched, touched_before);
+    }
+}
+
+#[test]
+fn an_untouched_pr_for_a_starter_file_is_closed_once_the_repo_has_its_own() {
+    let starter = DefinitionDir::new().file("layers/base/starter/X", "Fill me in\n");
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("drifted"));
+    starter.check(&mut org, &[]);
+    assert_eq!(open_prs(&org), [1]);
+    org.commit("drifted", &[("X", Some("own\n"))]);
+
+    let out = starter.check(&mut org, &[]);
+
+    assert!(open_prs(&org).is_empty(), "{out}");
+}
+
+#[test]
+fn a_file_the_untouched_bundle_pr_changed_is_restored_once_the_baseline_has_the_repos_version() {
+    let license = |content| syncing_x(content).file("layers/base/synced/LICENSE", "Apache\n");
+    let mut org =
+        FakeOrg::new("whmade").with_repo(FakeRepo::new("drifted").with_file("X", "own\n"));
+    license("baseline\n").check(&mut org, &[]);
+    let before = org.clone();
+    let definition = license("own\n");
+    let refreshed = "#1: bundle PR \"Adopt the baseline\", updating 1 file:\n\
+                     - file:X (no drift anymore)\n\n";
+
+    let dry = definition.check(&mut org, &["--dry-run"]);
+
+    assert_eq!(org, before, "{dry}");
+    assert!(dry.contains(&format!("Would refresh {refreshed}")), "{dry}");
+
+    let out = definition.check(&mut org, &[]);
+
+    assert!(out.contains(&format!("Refreshed {refreshed}")), "{out}");
+    let bundle = org.branch("drifted", "baseline/adopt").expect("the branch");
+    assert_eq!(
+        (&*bundle["X"], &*bundle["LICENSE"]),
+        ("own\n", "Apache\n"),
+        "{out}"
+    );
+    let body = &org.pull_requests("drifted")[0].body;
+    assert!(
+        body.contains("check id:\n\n- file:LICENSE (missing)\n\n"),
+        "{body}"
+    );
+    assert_eq!(open_prs(&org), [1], "{out}");
 }
