@@ -16,7 +16,7 @@ use crate::marker::{Kind, Marker, OpenReports, Scope};
 use crate::repo_file::{RepoBaselineFile, RepoStatus};
 use crate::reporter::{Action, OpenPr};
 use crate::summary::{RepoSummary, RunSummary};
-use crate::{repo_file, reporter, ruleset};
+use crate::{monitoring, repo_file, reporter, ruleset};
 
 /// The org's repo holding the reusable workflows; callers pin one of its
 /// releases.
@@ -58,10 +58,12 @@ pub fn run(
     let baseline_release = baseline_release.as_deref();
     let mut rows = Vec::new();
     for repo in selected {
-        match check_repo(definition, baseline_release, options, github, repo, out) {
+        let row = monitoring::on_repo("checking", repo, || {
+            check_repo(definition, baseline_release, options, github, repo, out)
+        });
+        match row {
             Ok(row) => rows.push(row),
             Err(error) => {
-                let error = error.context(format!("checking {}/{}", repo.owner, repo.name));
                 // Best effort: a failed write mustn't replace the error naming the repo.
                 let _ = write!(out, "{}", RunSummary(rows));
                 return Err(error);
