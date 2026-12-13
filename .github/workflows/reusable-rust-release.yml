@@ -15,6 +15,10 @@ jobs:
   build:
     name: build ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -53,10 +57,27 @@ jobs:
           mkdir dist
           cd "target/$TARGET/release"
           if [[ $RUNNER_OS == Windows ]]; then
-            7z a "../../../dist/$BINARY-$TARGET.zip" "$BINARY.exe"
+            archive=$BINARY-$TARGET.zip
+            7z a "../../../dist/$archive" "$BINARY.exe"
           else
-            tar czf "../../../dist/$BINARY-$TARGET.tar.gz" "$BINARY"
+            archive=$BINARY-$TARGET.tar.gz
+            tar czf "../../../dist/$archive" "$BINARY"
           fi
+          echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
+      - name: Checksum
+        working-directory: dist
+        # A path in the checksum file would break `sha256sum -c` for downloaders.
+        run: |
+          sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"
+          sha256sum -c "$ARCHIVE.sha256"
+      # Needs a public repo (Free plan) and an OIDC token (none for fork or Dependabot PRs).
+      - if: >-
+          github.event.repository.visibility == 'public'
+          && github.event.pull_request.head.repo.fork != true
+          && github.actor != 'dependabot[bot]'
+        uses: actions/attest-build-provenance@v4.2.2
+        with:
+          subject-path: dist/${{ env.ARCHIVE }}
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.BINARY }}-${{ matrix.target }}

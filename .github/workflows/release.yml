@@ -13,4 +13,6 @@ jobs:
   release:
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/reusable-rust-release.yml
