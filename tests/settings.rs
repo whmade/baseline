@@ -468,8 +468,10 @@ fn dry_run_on_an_adopted_repo_lists_one_issue_per_differing_setting() {
         "layers/base/settings.yml",
         "has_wiki: false\nallow_rebase_merge: false\n",
     );
-    let mut org = FakeOrg::new("whmade")
-        .with_repo(FakeRepo::new("adopted").with_file(".github/baseline.yml", "layers: [base]\n"));
+    let mut org = FakeOrg::new("whmade").with_repo(
+        FakeRepo::new("adopted")
+            .with_file(".github/baseline.yml", "release: v1.0.0\nlayers: [base]\n"),
+    );
 
     let out = definition.check(&mut org, &["--dry-run"]);
 

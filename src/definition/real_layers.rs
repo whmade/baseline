@@ -169,14 +169,14 @@ fn configuration_files_carry_no_comment_lines() {
 }
 
 #[test]
-fn the_baseline_file_declares_the_rendered_layers() {
+fn the_baseline_file_declares_the_release_and_the_rendered_layers() {
     let baseline_file = ".github/baseline.yml";
     assert_eq!(
         content(&render(&["base"]), baseline_file),
-        "layers: [base]\n"
+        "release: v1.0.0\nlayers: [base]\n"
     );
     assert_eq!(
         content(&render(&["base", "rust"]), baseline_file),
-        "layers: [base, rust]\n"
+        "release: v1.0.0\nlayers: [base, rust]\n"
     );
 }

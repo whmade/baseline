@@ -168,9 +168,10 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 
 ### Per repo baseline file
 
-Each repo has one baseline file (in the repo's `.github` directory) declaring its layers, the Rust targets it builds for and its exceptions. The shape agreed during design:
+Each repo has one baseline file (in the repo's `.github` directory) declaring the `baseline` release it follows, its layers, the Rust targets it builds for and its exceptions. The shape agreed during design:
 
 ```yaml
+release: v0.1.0
 layers: [base, rust]
 targets: [x86_64-unknown-linux-musl, aarch64-apple-darwin]
 exceptions:
@@ -181,6 +182,7 @@ exceptions:
     reason: e2e must gate merges here
 ```
 
+- `release` is the only place that names the release a repo follows: the check renders the callers' pins from it. The bundle PR writes the latest one.
 - `targets` lists the Rust targets the repo builds for: x86_64 and aarch64, each for Linux (musl), macOS and Windows. Without it, a repo builds for `x86_64-unknown-linux-musl` only. The reusable Rust workflows read it from the commit they run on, so a change takes effect in the PR that makes it, and the callers stay the same in every repo. The check only validates it.
 - `reason` is mandatory.
 - Without `expected`, the item is ignored.
@@ -286,7 +288,7 @@ exceptions:
 - One Rust binary, `baseline`, with subcommands `check` (optional repo filter, dry run flag) and `automerge`, and for both a flag that hides private repos. Locally it uses the maintainer's `gh` login; in CI it uses an App installation token, given as `GH_TOKEN`, which wins whenever it is set and not empty.
 - Modules:
   - **Baseline definition:** loads layers, file kinds, file groups, retired files, settings and the ruleset, and renders files for a given repo.
-  - **Repo baseline file:** parses and validates layers, targets and exceptions.
+  - **Repo baseline file:** parses and validates the release, layers, targets and exceptions.
   - **Drift engine:** a pure function from the rendered baseline, the repo's actual state and its exceptions to a list of drift items with check ids.
   - **Reporter:** turns drift items plus the existing marked PRs and issues into actions (open PR, open stack, open issue, refresh PR, update its title and body, close PR, open bundle) and renders their text.
   - **Merger:** selects candidates and decides which to merge.

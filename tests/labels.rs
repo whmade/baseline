@@ -33,8 +33,10 @@ fn every_pr_of_an_adopted_repo_needs_no_news_fragment_stacked_or_not() {
             "layers/base/groups.yml",
             "- files: [changelogging.toml, news.yml]\n",
         );
-    let mut org = FakeOrg::new("whmade")
-        .with_repo(FakeRepo::new("adopted").with_file(".github/baseline.yml", "layers: [base]\n"));
+    let mut org = FakeOrg::new("whmade").with_repo(
+        FakeRepo::new("adopted")
+            .with_file(".github/baseline.yml", "release: v1.0.0\nlayers: [base]\n"),
+    );
 
     let out = definition.check(&mut org, &[]);
 

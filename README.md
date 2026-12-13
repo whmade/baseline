@@ -201,6 +201,7 @@ targets. The release builds an archive for each, and the Rust checks run clippy 
 their runners (Ubuntu on x86_64 or ARM, macOS, Windows):
 
 ```yaml
+release: v0.1.0
 layers: [base, rust]
 targets:
   - x86_64-unknown-linux-musl
@@ -274,6 +275,7 @@ bundle issue, "Adopt the baseline settings", if any setting differs. Diverge by 
 bundle PR before merging it, mostly by adding exceptions to its `.github/baseline.yml`:
 
 ```yaml
+release: v0.1.0
 layers: [base]
 exceptions:
   - check: file:LICENSE

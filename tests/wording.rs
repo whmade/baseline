@@ -22,7 +22,8 @@ fn retiring_x() -> DefinitionDir {
 
 /// An org whose only repo has a baseline file and `files`.
 fn adopted(files: &[(&str, &str)]) -> FakeOrg {
-    let repo = FakeRepo::new("repo").with_file(".github/baseline.yml", "layers: [base]\n");
+    let repo = FakeRepo::new("repo")
+        .with_file(".github/baseline.yml", "release: v1.0.0\nlayers: [base]\n");
     let files = files.iter();
     FakeOrg::new("whmade").with_repo(files.fold(repo, |repo, (p, c)| repo.with_file(p, c)))
 }
@@ -160,7 +161,7 @@ fn a_rename_prs_title_follows_once_its_new_file_is_on_the_default_branch() {
 fn a_rename_pr_keeps_its_text_while_an_exception_ignores_one_of_its_files() {
     let mut org = adopted(&[("Old", "baseline\n")]);
     renaming().check(&mut org, &[]);
-    let file = "layers: [base]\nexceptions:\n  - check: file:Old\n    reason: still read\n";
+    let file = "release: v1.0.0\nlayers: [base]\nexceptions:\n  - check: file:Old\n    reason: still read\n";
     org.commit("repo", &[(".github/baseline.yml", Some(file))]);
     let before = org.clone();
 
@@ -224,7 +225,8 @@ fn the_bundle_prs_body_lists_no_dropped_file_while_an_exception_ignores_the_rest
     let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("repo"));
     let license = |definition: DefinitionDir| definition.file("layers/base/synced/LICENSE", "A\n");
     license(syncing_x()).check(&mut org, &[]);
-    let file = "layers: [base]\nexceptions:\n  - check: file:LICENSE\n    reason: none yet\n";
+    let file = "release: v1.0.0\nlayers: [base]\nexceptions:\n  - check: file:LICENSE\n    \
+                reason: none yet\n";
     org.commit("repo", &[(".github/baseline.yml", Some(file))]);
 
     license(DefinitionDir::new()).check(&mut org, &[]);

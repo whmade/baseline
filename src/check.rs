@@ -13,14 +13,11 @@ use crate::github::{
     Setting, SettingValue, StackedPullRequest, Visibility, numbered,
 };
 use crate::marker::{Kind, Marker, OpenReports, Scope};
+use crate::release::BASELINE_REPO;
 use crate::repo_file::{RepoBaselineFile, RepoStatus};
 use crate::reporter::{Action, Changes, OpenPr, Settled};
 use crate::summary::{HIDDEN, PRIVATE_REPO, RepoSummary, RunSummary};
 use crate::{monitoring, repo_file, reporter, ruleset};
-
-/// The org's repo holding the reusable workflows; callers pin one of its
-/// releases.
-const BASELINE_REPO: &str = "baseline";
 
 /// Shown as the layers of a repo that opts out by declaring none.
 const OPTED_OUT: &str = "none (opted out)";
@@ -52,23 +49,16 @@ pub fn run(
         },
         None => repos.iter().filter(|repo| !repo.archived).collect(),
     };
-    let baseline_release = github.latest_release(BASELINE_REPO)?;
-    if baseline_release.is_none() && definition.has_callers() {
+    let latest = github.latest_release(BASELINE_REPO)?;
+    if latest.is_none() && definition.has_callers() {
         bail!("the org's repo {BASELINE_REPO} has no release for the callers to pin");
     }
-    let baseline_release = baseline_release.as_deref();
+    let latest = latest.as_deref();
     let mut rows = Vec::new();
     for repo in selected {
         let hidden = hide_private && repo.visibility == Visibility::Private;
         let row = monitoring::on_repo("checking", repo, hidden, out, |mut out| {
-            check_repo(
-                definition,
-                baseline_release,
-                options,
-                github,
-                repo,
-                &mut out,
-            )
+            check_repo(definition, latest, options, github, repo, &mut out)
         });
         match row {
             Ok(row) if hidden => rows.push(RepoSummary {
@@ -90,7 +80,7 @@ pub fn run(
 
 fn check_repo(
     definition: &Definition,
-    baseline_release: Option<&str>,
+    latest: Option<&str>,
     options: &Options,
     github: &mut impl GitHub,
     repo: &Repo,
@@ -120,6 +110,7 @@ fn check_repo(
         None => {
             let has_rust_marker = github.read_file(repo, repo_file::RUST_MARKER)?.is_some();
             let file = RepoBaselineFile {
+                release: latest.map(str::to_string),
                 layers: repo_file::detect_layers(has_rust_marker),
                 targets: None,
                 exceptions: Vec::new(),
@@ -128,7 +119,8 @@ fn check_repo(
         }
     };
     let layers = &file.layers;
-    let expected = definition.render(repo, layers, baseline_release)?;
+    let release = file.release.as_deref().or(latest);
+    let expected = definition.render(repo, layers, release)?;
     let mut expected_settings = definition.settings(layers);
     let file_ids = expected.iter().map(|item| CheckId::file(&item.path));
     let setting_ids = expected_settings.keys().copied().map(CheckId::setting);

@@ -8,6 +8,7 @@ pub mod github;
 mod marker;
 mod merger;
 pub mod monitoring;
+mod release;
 mod repo_file;
 mod reporter;
 mod ruleset;

@@ -15,7 +15,7 @@ const COMMENT: &str = ".github/workflows/post-pr-comment.yml";
 
 /// A repo whose default branch has a baseline file.
 fn adopted(name: &str) -> FakeRepo {
-    FakeRepo::new(name).with_file(".github/baseline.yml", "layers: [base]\n")
+    FakeRepo::new(name).with_file(".github/baseline.yml", "release: v1.0.0\nlayers: [base]\n")
 }
 
 fn row(drift_found: usize, newly_reported: usize) -> SummaryRow {
@@ -96,9 +96,10 @@ fn a_rename_into_a_group_stacks_at_its_replacements_place_after_the_plain_prs() 
 #[test]
 fn a_group_file_a_later_layer_makes_a_starter_fails_the_run() {
     let definition = news_group().file(&format!("layers/rust/starter/{CHECK}"), "own\n");
-    let mut org = FakeOrg::new("whmade").with_repo(
-        FakeRepo::new("both").with_file(".github/baseline.yml", "layers: [base, rust]\n"),
-    );
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("both").with_file(
+        ".github/baseline.yml",
+        "release: v1.0.0\nlayers: [base, rust]\n",
+    ));
 
     let error = definition.check_error(&mut org, &[]);
 
@@ -202,7 +203,7 @@ fn the_only_drifted_file_of_a_group_gets_a_plain_pr() {
 fn an_exception_leaves_its_file_out_of_the_groups_stack() {
     let definition = news_group();
     let baseline_file = format!(
-        "layers: [base]\n\
+        "release: v1.0.0\nlayers: [base]\n\
          exceptions:\n\
          \x20 - check: file:{CHECK}\n\
          \x20   reason: this repo needs no news fragments\n"

@@ -70,15 +70,24 @@ fn an_unreadable_baseline_file_gets_an_issue_naming_the_problem() {
 }
 
 #[test]
+fn a_baseline_file_following_a_branch_instead_of_a_release_gets_an_issue() {
+    let body = invalid_file_issue("release: main\nlayers: [base]\n");
+
+    let problem = "- unreadable: `release: main` names no release of baseline; \
+                   write one like `release: v1.2.3`\n";
+    assert!(body.contains(problem), "{body}");
+}
+
+#[test]
 fn a_baseline_file_naming_a_layer_the_baseline_lacks_gets_an_issue() {
-    let body = invalid_file_issue("layers: [base, rsut]\n");
+    let body = invalid_file_issue("release: v1.0.0\nlayers: [base, rsut]\n");
 
     assert!(body.contains(":\n\n- unknown layer `rsut`\n\n"), "{body}");
 }
 
 #[test]
 fn a_baseline_file_whose_layers_do_not_start_with_base_gets_an_issue() {
-    let body = invalid_file_issue("layers: [rust, base]\n");
+    let body = invalid_file_issue("release: v1.0.0\nlayers: [rust, base]\n");
 
     assert!(
         body.contains(":\n\n- the first layer must be `base`\n\n"),
@@ -88,7 +97,7 @@ fn a_baseline_file_whose_layers_do_not_start_with_base_gets_an_issue() {
 
 #[test]
 fn a_baseline_file_listing_a_layer_twice_gets_an_issue() {
-    let body = invalid_file_issue("layers: [base, rust, base]\n");
+    let body = invalid_file_issue("release: v1.0.0\nlayers: [base, rust, base]\n");
 
     assert!(body.contains(":\n\n- duplicate layer `base`\n\n"), "{body}");
 }
@@ -120,7 +129,8 @@ fn a_baseline_file_listing_no_target_gets_an_issue() {
 
 #[test]
 fn a_repo_may_list_the_targets_it_builds_for() {
-    let text = "layers: [base, rust]\ntargets: [x86_64-unknown-linux-musl, aarch64-apple-darwin]\n";
+    let text = "release: v1.0.0\nlayers: [base, rust]\n\
+                targets: [x86_64-unknown-linux-musl, aarch64-apple-darwin]\n";
     let mut org = FakeOrg::new("whmade").with_repo(adopted("app", text));
 
     let out = license_and_wiki().check(&mut org, &["--dry-run"]);
@@ -135,7 +145,7 @@ fn a_repo_may_list_the_targets_it_builds_for() {
 #[test]
 fn an_exception_expecting_a_value_the_setting_cannot_have_gets_an_issue() {
     let body = invalid_file_issue(
-        "layers: [base]\n\
+        "release: v1.0.0\nlayers: [base]\n\
          exceptions:\n  - check: setting:has_wiki\n    expected: [on]\n    reason: why\n",
     );
 
@@ -150,7 +160,7 @@ fn an_exception_expecting_a_value_the_setting_cannot_have_gets_an_issue() {
 
 /// A base layer baseline file whose `exceptions:` are `- check: {entries}`.
 fn with_exceptions(entries: &str) -> String {
-    format!("layers: [base]\nexceptions:\n  - check: {entries}\n")
+    format!("release: v1.0.0\nlayers: [base]\nexceptions:\n  - check: {entries}\n")
 }
 
 #[test]
@@ -239,7 +249,7 @@ fn an_exception_with_a_misspelled_key_gets_an_issue() {
 fn a_repo_with_an_invalid_baseline_file_does_not_stop_the_other_repos() {
     let mut org = FakeOrg::new("whmade")
         .with_repo(adopted("broken", "layers: base\n"))
-        .with_repo(adopted("fine", "layers: [base]\n"));
+        .with_repo(adopted("fine", "release: v1.0.0\nlayers: [base]\n"));
 
     let out = license_and_wiki().check(&mut org, &[]);
 
