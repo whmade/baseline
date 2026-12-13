@@ -1,9 +1,14 @@
 name: Rust Prepare Release
 
 # Opens the PR "Version X.Y.Z" into the X.Y-maintenance branch: minor and
-# major releases from main, patch releases from X.Y-maintenance. Pushes and
-# opens the PR as the baseline App, so the PR runs CI; a GITHUB_TOKEN PR
-# starts no workflows. The App's client id comes from the caller's variables.
+# major releases from main, patch releases from X.Y-maintenance. A second PR
+# "Version X.Y.Z" ports the release into main, so main's next release neither
+# starts from the old version nor lists the used-up news fragments again.
+# Preparing a minor or major version again also brings the X.Y-maintenance
+# branch of the earlier attempt up to main.
+# Pushes and opens the PRs as the baseline App, so they run CI; a GITHUB_TOKEN
+# PR starts no workflows. The App's client id comes from the caller's variables:
+# https://docs.github.com/en/actions/reference/workflows-and-actions/variables#configuration-variable-precedence
 
 on:
   workflow_call:
@@ -27,6 +32,71 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      # Inline, since a called workflow's checkout has the caller's files only.
+      # Run as `python3 -c "$RELEASE_PY" <command>`, in the repo's root.
+      RELEASE_PY: |
+        import os, re, sys, tomllib
+
+        def version_key(version):
+            return [int(part) for part in version.split(".")]
+
+        def find_version(text):
+            """The table of Cargo.toml that has the version, and the version."""
+            cargo = tomllib.loads(text)
+            table, version = "package", cargo.get("package", {}).get("version")
+            # The package inherits the version, or the workspace is virtual.
+            if not isinstance(version, str):
+                table = "workspace.package"
+                version = cargo.get("workspace", {}).get("package", {}).get("version")
+            if not version:
+                sys.exit("::error::Cargo.toml has no version in [package] or [workspace.package].")
+            if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+                sys.exit(f"::error::The version in Cargo.toml is \"{version}\", not X.Y.Z.")
+            return table, version
+
+        def raise_version(version):
+            """Sets the version in Cargo.toml if it is lower."""
+            text = open("Cargo.toml").read()
+            table, old = find_version(text)
+            if version_key(old) >= version_key(version):
+                return
+            lines = text.splitlines(keepends=True)
+            current = None
+            for i, line in enumerate(lines):
+                header = re.match(r"\s*\[+([^\[\]]+)\]+\s*(#.*)?$", line)
+                if header:
+                    current = header.group(1).strip()
+                elif current == table and re.match(r"\s*version\s*=", line):
+                    lines[i] = re.sub(r"=\s*(['\"]).*?\1", f'= "{version}"', line, count=1)
+                    break
+            text = "".join(lines)
+            if find_version(text) != (table, version):
+                sys.exit(f"::error::Could not set the version in [{table}] of Cargo.toml to {version}.")
+            open("Cargo.toml", "w").write(text)
+
+        def port_changelog(version):
+            """Adds the version's section of the changelog on stdin to CHANGELOG.md."""
+            # The text before the first version, then one part per version.
+            intro, *sections = re.split(r"^(?=## )", sys.stdin.read(), flags=re.M)
+            section = next(s for s in sections if s.split()[1] == version)
+            changelog = open("CHANGELOG.md").read() if os.path.exists("CHANGELOG.md") else intro
+            # Preparing a version again replaces the section an earlier port added.
+            changelog = re.sub(rf"^## {re.escape(version)}\s.*?(?=^## |\Z)", "", changelog, flags=re.M | re.S)
+            position = len(changelog)
+            for heading in re.finditer(r"^## (\d+\.\d+\.\d+)\b", changelog, re.M):
+                if version_key(heading[1]) < version_key(version):
+                    position = heading.start()
+                    break
+            parts = [changelog[:position], section, changelog[position:]]
+            text = "\n\n".join(part.strip("\n") for part in parts if part.strip("\n"))
+            open("CHANGELOG.md", "w").write(text + "\n")
+
+        match sys.argv[1:]:
+            case ["version"]: print(find_version(open("Cargo.toml").read())[1])
+            case ["raise-version", version]: raise_version(version)
+            case ["port-changelog", version]: port_changelog(version)
+            case args: sys.exit(f"::error::Unknown command: {args}")
     steps:
       - uses: actions/create-github-app-token@v3.4.0
         id: app-token
@@ -51,21 +121,8 @@ jobs:
           [[ $RELEASE_TYPE =~ ^(patch|minor|major)$ ]] ||
             fail "The release type is patch, minor or major, not \"$RELEASE_TYPE\"."
 
-          # The table holding the version: [package], or [workspace.package]
-          # when the package inherits it or the workspace is virtual.
-          cargo_version=$(python3 -c '
-          import tomllib
-          cargo = tomllib.load(open("Cargo.toml", "rb"))
-          version = cargo.get("package", {}).get("version")
-          table = "package"
-          if not isinstance(version, str):
-              version = cargo.get("workspace", {}).get("package", {}).get("version")
-              table = "workspace.package"
-          print(table, version or "")')
-          read -r version_table current <<< "$cargo_version"
-          [[ $current =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] ||
-            fail "The version in Cargo.toml is \"$current\", not X.Y.Z."
-          major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
+          current=$(python3 -c "$RELEASE_PY" version)
+          IFS=. read -r major minor patch <<< "$current"
 
           if [[ $branch == main ]]; then
             [[ $RELEASE_TYPE != patch ]] ||
@@ -98,28 +155,32 @@ jobs:
           if [[ $branch == main ]]; then
             maintenance_branch=${version%.*}-maintenance
           fi
+          existing=$(git ls-remote origin "refs/heads/$maintenance_branch")
+          commits=(HEAD)
+          if [[ -n $existing ]]; then
+            create_maintenance_branch=false
+            git fetch --depth 1 origin "$maintenance_branch"
+            commits+=(FETCH_HEAD)
+          else
+            create_maintenance_branch=true
+          fi
+          # A merged PR of an earlier attempt used up the news fragments.
+          ! git grep -qE "^## ${version//./\\.}( |$)" "${commits[@]}" -- CHANGELOG.md ||
+            fail "CHANGELOG.md has a section for $version already: a PR of an earlier attempt is merged."
           release_branch=release-$version
-          ! git ls-remote --exit-code --heads origin "$release_branch" > /dev/null ||
-            fail "The branch $release_branch exists already; delete it to prepare $version again."
+          port_branch=$release_branch-main
+          for new_branch in "$release_branch" "$port_branch"; do
+            ! git ls-remote --exit-code origin "refs/heads/$new_branch" > /dev/null ||
+              fail "The branch $new_branch exists already; delete it to prepare $version again."
+          done
           {
             echo "version=$version"
-            echo "version-table=$version_table"
             echo "maintenance-branch=$maintenance_branch"
+            echo "create-maintenance-branch=$create_maintenance_branch"
             echo "release-branch=$release_branch"
+            echo "port-branch=$port_branch"
           } >> "$GITHUB_OUTPUT"
           echo "Preparing $version on $release_branch, for $maintenance_branch." | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Check out the maintenance branch, creating it from main if missing
-        env:
-          MAINTENANCE_BRANCH: ${{ steps.plan.outputs.maintenance-branch }}
-        run: |
-          if git ls-remote --exit-code --heads origin "$MAINTENANCE_BRANCH" > /dev/null; then
-            git fetch --depth 1 origin "$MAINTENANCE_BRANCH"
-            git checkout --detach FETCH_HEAD
-          else
-            git push origin "HEAD:refs/heads/$MAINTENANCE_BRANCH"
-            echo "Created $MAINTENANCE_BRANCH from main." | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
 
       - uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
         with:
@@ -128,31 +189,21 @@ jobs:
         with:
           tool: changelogging@0.7.0
 
-      - name: Set the version and build the changelog
+      - name: Set the commit author
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          user_id=$(gh api "users/$APP_SLUG%5Bbot%5D" --jq .id)
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "$user_id+${APP_SLUG}[bot]@users.noreply.github.com"
+
+      - name: Commit the version and its changelog
         env:
           VERSION: ${{ steps.plan.outputs.version }}
-          VERSION_TABLE: ${{ steps.plan.outputs.version-table }}
+          RELEASE_BRANCH: ${{ steps.plan.outputs.release-branch }}
         run: |
-          python3 - <<'PY'
-          import os, re, tomllib
-          version, table = os.environ["VERSION"], os.environ["VERSION_TABLE"]
-          lines = open("Cargo.toml").read().splitlines(keepends=True)
-          current = None
-          for i, line in enumerate(lines):
-              header = re.match(r"\s*\[+([^\[\]]+)\]+\s*(#.*)?$", line)
-              if header:
-                  current = header.group(1).strip()
-              elif current == table and re.match(r"\s*version\s*=", line):
-                  lines[i] = re.sub(r"=\s*(['\"]).*?\1", f'= "{version}"', line, count=1)
-                  break
-          text = "".join(lines)
-          cargo = tomllib.loads(text)
-          if table == "workspace.package":
-              cargo = cargo["workspace"]
-          if cargo["package"].get("version") != version:
-              raise SystemExit(f"Could not set the version in [{table}] of Cargo.toml to {version}.")
-          open("Cargo.toml", "w").write(text)
-          PY
+          python3 -c "$RELEASE_PY" raise-version "$VERSION"
           cargo update --workspace
 
           if [[ ! -f CHANGELOG.md ]]; then
@@ -165,26 +216,70 @@ jobs:
           grep -qxF "version = \"$VERSION\"" "$config" || { echo "::error::changelogging.toml has no version"; exit 1; }
           changelogging build --config "$config" --remove
 
-      - name: Commit, push and open the PR
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
-          VERSION: ${{ steps.plan.outputs.version }}
-          MAINTENANCE_BRANCH: ${{ steps.plan.outputs.maintenance-branch }}
-          RELEASE_BRANCH: ${{ steps.plan.outputs.release-branch }}
-        run: |
-          user_id=$(gh api "users/$APP_SLUG%5Bbot%5D" --jq .id)
-          git config user.name "${APP_SLUG}[bot]"
-          git config user.email "$user_id+${APP_SLUG}[bot]@users.noreply.github.com"
+          git switch --create "$RELEASE_BRANCH"
           git add --update
           git add CHANGELOG.md
           git commit --message "Version $VERSION"
-          git push origin "HEAD:refs/heads/$RELEASE_BRANCH"
+
+      # Not a cherry-pick: a patch conflicts once main released a newer minor.
+      - name: Port the release into main
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          RELEASE_BRANCH: ${{ steps.plan.outputs.release-branch }}
+          PORT_BRANCH: ${{ steps.plan.outputs.port-branch }}
+        run: |
+          git fetch --depth 1 origin main
+          git switch --create "$PORT_BRANCH" FETCH_HEAD
+
+          python3 -c "$RELEASE_PY" raise-version "$VERSION"
+          git diff --quiet -- Cargo.toml || cargo update --workspace
+
+          # The release commit deletes nothing but the fragments it used up.
+          git diff -z --name-only --no-renames --diff-filter=D "$RELEASE_BRANCH^" "$RELEASE_BRANCH" |
+            xargs -0r git rm --quiet --ignore-unmatch --
+
+          git show "$RELEASE_BRANCH:CHANGELOG.md" |
+            python3 -c "$RELEASE_PY" port-changelog "$VERSION"
+
+          git add --update
+          git add CHANGELOG.md
+          # Empty if main has the same port already, from an earlier attempt.
+          git commit --allow-empty --message "Version $VERSION"
+
+      - name: Push the branches and open the PRs
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          MAINTENANCE_BRANCH: ${{ steps.plan.outputs.maintenance-branch }}
+          CREATE_MAINTENANCE_BRANCH: ${{ steps.plan.outputs.create-maintenance-branch }}
+          RELEASE_BRANCH: ${{ steps.plan.outputs.release-branch }}
+          PORT_BRANCH: ${{ steps.plan.outputs.port-branch }}
+        run: |
+          branches=("$RELEASE_BRANCH" "$PORT_BRANCH")
+          catch_up=""
+          if [[ $CREATE_MAINTENANCE_BRANCH == true ]]; then
+            branches+=("$RELEASE_BRANCH^:refs/heads/$MAINTENANCE_BRANCH")
+            echo "Creating $MAINTENANCE_BRANCH from main." | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [[ $GITHUB_REF_NAME == main ]]; then
+            catch_up=" Also brings \`$MAINTENANCE_BRANCH\` up to \`main\` if it is behind."
+          fi
+          git push --atomic origin "${branches[@]}"
+          open_pr() { # base, head; the body on stdin
+            gh pr create --repo "$GITHUB_REPOSITORY" --base "$1" --head "$2" \
+              --title "Version $VERSION" --label no-news-fragment-needed --body-file - |
+              tee -a "$GITHUB_STEP_SUMMARY"
+          }
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          gh pr create --repo "$GITHUB_REPOSITORY" --base "$MAINTENANCE_BRANCH" --head "$RELEASE_BRANCH" \
-            --title "Version $VERSION" --label no-news-fragment-needed --body-file - <<BODY | tee -a "$GITHUB_STEP_SUMMARY"
+          open_pr "$MAINTENANCE_BRANCH" "$RELEASE_BRANCH" <<BODY
           Sets the version to $VERSION, updates \`Cargo.lock\` and moves the news
-          fragments into the $VERSION section of \`CHANGELOG.md\`.
+          fragments into the $VERSION section of \`CHANGELOG.md\`.$catch_up
+
+          Opened by [Prepare Release]($run_url).
+          BODY
+          open_pr main "$PORT_BRANCH" <<BODY
+          Ports $VERSION from \`$MAINTENANCE_BRANCH\`: raises the version if it is lower,
+          deletes the news fragments $VERSION used up and adds its section to
+          \`CHANGELOG.md\`.
 
           Opened by [Prepare Release]($run_url).
           BODY
