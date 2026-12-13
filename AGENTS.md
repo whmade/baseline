@@ -22,6 +22,11 @@ The five default role labels, kept in `.github/labels.yml`. See
 Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See
 `docs/agents/domain.md`.
 
+### Releases
+
+An issue on `whmade/baseline` requests a release of this repo. Before
+releasing, read `docs/agents/releases.md`.
+
 ### Repo overrides
 
 These replace the matching step of any plugin skill:
