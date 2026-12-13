@@ -1,5 +1,6 @@
 //! The GitHub port on GitHub's REST API, acting as whoever the token belongs to.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::process;
 use std::time::Duration;
@@ -736,6 +737,39 @@ impl GitHub for RestOrg {
     fn add_labels(&mut self, repo: &Repo, number: u64, labels: &[&str]) -> anyhow::Result<()> {
         let path = format!("{}/issues/{number}/labels", self.repo_path(&repo.name));
         let _: Value = self.send(Method::POST, &path, &json!({"labels": labels}))?;
+        Ok(())
+    }
+
+    fn edit_pull_request(
+        &mut self,
+        repo: &Repo,
+        number: u64,
+        title: Option<&str>,
+        body: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let path = format!("{}/pulls/{number}", self.repo_path(&repo.name));
+        let edited = [("title", title), ("body", body)].into_iter();
+        let edited: BTreeMap<_, _> = edited
+            .filter_map(|(field, text)| Some((field, text?)))
+            .collect();
+        let _: Value = self.send(Method::PATCH, &path, &json!(edited))?;
+        Ok(())
+    }
+
+    fn comment_on_pull_request(
+        &mut self,
+        repo: &Repo,
+        number: u64,
+        text: &str,
+    ) -> anyhow::Result<()> {
+        let path = format!("{}/issues/{number}/comments", self.repo_path(&repo.name));
+        let _: Value = self.send(Method::POST, &path, &json!({"body": text}))?;
+        Ok(())
+    }
+
+    fn close_pull_request(&mut self, repo: &Repo, number: u64) -> anyhow::Result<()> {
+        let path = format!("{}/pulls/{number}", self.repo_path(&repo.name));
+        let _: Value = self.send(Method::PATCH, &path, &json!({"state": "closed"}))?;
         Ok(())
     }
 
