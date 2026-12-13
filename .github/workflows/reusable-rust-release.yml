@@ -52,9 +52,22 @@ jobs:
             echo "unreleased=true" >> "$GITHUB_OUTPUT"
           fi
 
+  targets:
+    if: ${{ !github.event.created }}
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.targets.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          sparse-checkout: .github/baseline.yml
+          sparse-checkout-cone-mode: false
+      - uses: $/.github/actions/rust-targets
+        id: targets
+
   build:
     name: build ${{ matrix.target }}
-    if: ${{ !github.event.created }}
+    needs: targets
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -63,13 +76,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, zig: true }
-          - { target: aarch64-unknown-linux-musl, os: ubuntu-latest, zig: true }
-          - { target: x86_64-apple-darwin, os: macos-latest }
-          - { target: aarch64-apple-darwin, os: macos-latest }
-          - { target: x86_64-pc-windows-msvc, os: windows-latest }
-          - { target: aarch64-pc-windows-msvc, os: windows-latest }
+        include: ${{ fromJSON(needs.targets.outputs.targets) }}
     defaults:
       run:
         shell: bash

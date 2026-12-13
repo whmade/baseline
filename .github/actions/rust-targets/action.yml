@@ -1,0 +1,37 @@
+name: Rust Targets
+description: >-
+  Reads the Rust targets a repo builds for from the checked out
+  .github/baseline.yml. A repo without a list builds for x86_64 Linux only.
+
+outputs:
+  targets:
+    description: The targets as a JSON array for `matrix.include`, each with its runner.
+    value: ${{ steps.targets.outputs.targets }}
+  runners:
+    description: The runners of these targets as a JSON array, each once.
+    value: ${{ steps.targets.outputs.runners }}
+
+runs:
+  using: composite
+  steps:
+    - id: targets
+      shell: bash
+      run: |
+        file=.github/baseline.yml
+        [[ -f $file ]] || file=/dev/null
+        targets=$(yq --output-format json '.targets // ["x86_64-unknown-linux-musl"]' "$file")
+        # `Target` in src/repo_file.rs has the same list, for the check.
+        targets=$(jq --compact-output '
+          {
+            "x86_64-unknown-linux-musl": {os: "ubuntu-latest", zig: true},
+            "aarch64-unknown-linux-musl": {os: "ubuntu-latest", zig: true},
+            "x86_64-apple-darwin": {os: "macos-latest"},
+            "aarch64-apple-darwin": {os: "macos-latest"},
+            "x86_64-pc-windows-msvc": {os: "windows-latest"},
+            "aarch64-pc-windows-msvc": {os: "windows-latest"}
+          } as $supported
+          | unique
+          | map({target: .} + ($supported[.] // error("unsupported target: \(.)")))
+        ' <<< "$targets")
+        echo "targets=$targets" | tee -a "$GITHUB_OUTPUT"
+        echo "runners=$(jq --compact-output 'map(.os) | unique' <<< "$targets")" | tee -a "$GITHUB_OUTPUT"

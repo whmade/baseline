@@ -202,6 +202,7 @@ fn required_checks(
             let has_rust_marker = github.read_file(repo, repo_file::RUST_MARKER)?.is_some();
             RepoBaselineFile {
                 layers: repo_file::detect_layers(has_rust_marker),
+                targets: None,
                 exceptions: Vec::new(),
             }
         }
