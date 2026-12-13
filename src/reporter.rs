@@ -13,7 +13,7 @@ use crate::ruleset;
 
 mod refresh;
 
-pub use refresh::{Changes, OpenPr, paths, refreshes};
+pub use refresh::{Changes, OpenPr, closings, paths, refreshes};
 
 const BUNDLE_PR_TITLE: &str = "Adopt the baseline";
 

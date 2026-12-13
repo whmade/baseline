@@ -265,6 +265,15 @@ fn check_repo(
     let mut new_heads: BTreeMap<u64, String> = BTreeMap::new();
     for mut refresh in refreshes {
         let number = refresh.number;
+        // First: the next run wouldn't comment on a PR it finds refreshed.
+        if let Some(comment) = &refresh.comment {
+            if options.dry_run {
+                writeln!(out, "Would comment on #{number}: {comment}\n")?;
+            } else {
+                github.comment_on_pull_request(repo, number, comment)?;
+                writeln!(out, "Commented on #{number}: {comment}\n")?;
+            }
+        }
         if options.dry_run {
             writeln!(out, "Would refresh #{number}: {refresh}\n")?;
         } else {
@@ -274,6 +283,16 @@ fn check_repo(
             }
             new_heads.insert(number, github.update_branch(repo, &refresh.update)?);
             writeln!(out, "Refreshed #{number}: {refresh}\n")?;
+        }
+    }
+    for closing in reporter::closings(&prs) {
+        let number = closing.number;
+        if options.dry_run {
+            writeln!(out, "Would close #{number}: {closing}\n")?;
+        } else {
+            github.comment_on_pull_request(repo, number, &closing.comment)?;
+            github.close_pull_request(repo, number)?;
+            writeln!(out, "Closed #{number}: {closing}\n")?;
         }
     }
     for action in plan.actions {
@@ -297,7 +316,7 @@ fn check_repo(
     Ok(summary)
 }
 
-/// The `open_prs` of `repo` as refreshing needs them. Of each of the
+/// The `open_prs` of `repo` as refreshing and closing need them. Of each of the
 /// check's not from a fork, it lists the commits, since one stacked on a
 /// PR to refresh must be untouched too. If all are the check's own and the
 /// PR reports drift (`reported`, by number), it reads the files the drift's
@@ -321,6 +340,7 @@ fn inspect<'a>(
             untouched_head: None,
             files: BTreeMap::new(),
             dropped: Changes::new(),
+            nothing_left: false,
             lacked: None,
         };
         if scope.is_some() && !pull_request.from_fork {
@@ -336,6 +356,8 @@ fn inspect<'a>(
                     pr.dropped.insert(path.to_string(), content);
                 }
             }
+            let all_dropped = pr.dropped.len() == marker.check_ids.len();
+            pr.nothing_left = !pr.bundle && all_dropped && !pr.dropped.is_empty();
             let drifts = reported.get(&pull_request.number);
             let fixed = drifts.map(|drifts| reporter::paths(drifts));
             for path in fixed
