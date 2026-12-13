@@ -283,3 +283,87 @@ fn the_bundle_pr_stays_as_is_while_drift_it_lacks_waits_for_it() {
         "{out}"
     );
 }
+
+const CONFIG: &str = "changelogging.toml";
+const CHECK: &str = ".github/workflows/news-fragment-check.yml";
+const COMMENT: &str = ".github/workflows/post-pr-comment.yml";
+
+/// One group of three synced files, the first with `config` as content.
+fn news_group(config: &str) -> DefinitionDir {
+    DefinitionDir::new()
+        .file(&format!("layers/base/synced/{CONFIG}"), config)
+        .file(&format!("layers/base/synced/{CHECK}"), "check\n")
+        .file(&format!("layers/base/synced/{COMMENT}"), "comment\n")
+        .file(
+            "layers/base/groups.yml",
+            &format!("- files: [{CONFIG}, {CHECK}, {COMMENT}]\n"),
+        )
+}
+
+/// An org whose repo `drifted` got the stack #1, #2, #3 for the group.
+fn stacked() -> FakeOrg {
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("drifted"));
+    news_group("config\n").check(&mut org, &[]);
+    org
+}
+
+#[test]
+fn a_refreshed_pr_of_a_stack_is_merged_into_each_untouched_pr_above_it() {
+    let mut org = stacked();
+
+    let out = news_group("config v2\n").check(&mut org, &[]);
+
+    let [config, check, comment] = org.pull_requests("drifted")[..] else {
+        panic!("{out}")
+    };
+    for (pr, path, content) in [
+        (config, CONFIG, "config v2\n"),
+        (check, CHECK, "check\n"),
+        (comment, COMMENT, "comment\n"),
+    ] {
+        let files = org.pull_request_files("drifted", pr.number);
+        assert_eq!(files, [(path.into(), content.into())].into(), "{out}");
+    }
+    for number in [2, 3] {
+        let [_, merge] = &commits(&org, number)[..] else {
+            panic!("{out}")
+        };
+        assert!(merge.is_the_checks(), "{}", merge.message);
+    }
+    assert!(
+        out.contains(&format!(
+            "Refreshed #1: PR for file:{CONFIG} (missing)\n\n\
+             Refreshed #2: PR stacked on #1\n\n\
+             Refreshed #3: PR stacked on #2\n\n"
+        )),
+        "{out}"
+    );
+    assert_eq!(org.stacks("drifted"), [vec![1, 2, 3]]);
+}
+
+#[test]
+fn a_pr_of_a_stack_stays_as_it_is_while_a_pr_above_it_has_someone_elses_commit() {
+    let mut org = stacked();
+    let check = org.pull_requests("drifted")[1].head.clone();
+    org.push("drifted", &check, &[(CHECK, "check, ours\n")]);
+    let before = org.clone();
+
+    let out = news_group("config v2\n").check(&mut org, &[]);
+
+    assert_eq!(org, before, "{out}");
+    assert_eq!(summary_row(&out, "drifted"), Some(row(3, 0, 3)), "{out}");
+}
+
+#[test]
+fn a_pr_from_a_branch_named_main_stacks_no_pr_on_itself() {
+    let repo = adopted("drifted").with_file("LICENSE", "MIT License\n");
+    let repo = repo.with_branch("main", &[]);
+    let repo = repo.with_pull_request("main", "A fork's", "");
+    let mut org = FakeOrg::new("whmade").with_repo(repo);
+    license("Apache License\n").check(&mut org, &[]);
+
+    let out = license("Apache License 2.0\n").check(&mut org, &[]);
+
+    let refreshed = "Refreshed #2: PR for file:LICENSE (differs)";
+    assert!(out.contains(refreshed), "{out}");
+}

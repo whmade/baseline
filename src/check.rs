@@ -255,12 +255,15 @@ fn check_repo(
         writeln!(out)?;
     }
     // Refreshed drift stays counted as already reported.
-    for refresh in &refreshes {
+    let mut new_heads: BTreeMap<u64, String> = BTreeMap::new();
+    for mut refresh in refreshes {
         let number = refresh.number;
         if options.dry_run {
             writeln!(out, "Would refresh #{number}: {refresh}\n")?;
         } else {
-            github.update_branch(repo, &refresh.update)?;
+            // Bottom first: the refresh below is written already.
+            refresh.update.merged = refresh.below.map(|below| new_heads[&below].clone());
+            new_heads.insert(number, github.update_branch(repo, &refresh.update)?);
             writeln!(out, "Refreshed #{number}: {refresh}\n")?;
         }
     }
@@ -279,10 +282,11 @@ fn check_repo(
     Ok(summary)
 }
 
-/// The `open_prs` of `repo` as refreshing needs them. Of each that reports
-/// drift (`reported`, by number), it lists the commits; if all are the
-/// check's own, it reads the files the drift's fix writes or deletes at the
-/// head, the last commit listed.
+/// The `open_prs` of `repo` as refreshing needs them. Of each of the
+/// check's not from a fork, it lists the commits, since one stacked on a
+/// PR to refresh must be untouched too. If all are the check's own and the
+/// PR reports drift (`reported`, by number), it reads the files the drift's
+/// fix writes or deletes at the head, the last commit listed.
 fn inspect<'a>(
     github: &impl GitHub,
     repo: &Repo,
@@ -291,23 +295,24 @@ fn inspect<'a>(
 ) -> anyhow::Result<Vec<OpenPr<'a>>> {
     let mut prs = Vec::new();
     for pull_request in open_prs {
-        let marker = Marker::find(&pull_request.body);
+        let scope = Marker::find(&pull_request.body).map(|marker| marker.scope);
         let mut pr = OpenPr {
             pull_request,
-            bundle: marker.is_some_and(|marker| marker.scope == Scope::Bundle),
+            bundle: scope == Some(Scope::Bundle),
             untouched_head: None,
             files: BTreeMap::new(),
         };
-        if let Some(drifts) = reported.get(&pull_request.number) {
+        if scope.is_some() && !pull_request.from_fork {
             let commits = github.list_pull_request_commits(repo, pull_request.number)?;
             if commits.iter().all(PullRequestCommit::is_the_checks) {
                 pr.untouched_head = commits.last().map(|commit| commit.sha.clone());
             }
-            if let Some(head) = &pr.untouched_head {
-                for path in reporter::paths(drifts) {
-                    if let Some(content) = github.read_file_at(repo, head, &path)? {
-                        pr.files.insert(path, content);
-                    }
+        }
+        let drifts = reported.get(&pull_request.number);
+        if let (Some(head), Some(drifts)) = (&pr.untouched_head, drifts) {
+            for path in reporter::paths(drifts) {
+                if let Some(content) = github.read_file_at(repo, head, &path)? {
+                    pr.files.insert(path, content);
                 }
             }
         }
