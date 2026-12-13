@@ -76,7 +76,7 @@ fn the_real_base_layer_gives_a_new_repo_a_baseline_file_declaring_its_layers() {
     let files = org.pull_request_files("empty", prs[0].number);
     assert_eq!(
         files.get(".github/baseline.yml").map(String::as_str),
-        Some("layers: [base]\n")
+        Some("release: v1.0.0\nlayers: [base]\n")
     );
 }
 

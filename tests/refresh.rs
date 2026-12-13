@@ -12,7 +12,7 @@ const BRANCH: &str = "baseline/file-LICENSE";
 
 /// A repo whose default branch has a baseline file.
 fn adopted(name: &str) -> FakeRepo {
-    FakeRepo::new(name).with_file(".github/baseline.yml", "layers: [base]\n")
+    FakeRepo::new(name).with_file(".github/baseline.yml", "release: v1.0.0\nlayers: [base]\n")
 }
 
 /// A row of a repo with only the base layer, without exceptions or warnings.

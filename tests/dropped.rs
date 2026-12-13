@@ -22,7 +22,7 @@ fn files(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
 
 /// A repo whose default branch has a baseline file.
 fn adopted(name: &str) -> FakeRepo {
-    FakeRepo::new(name).with_file(".github/baseline.yml", "layers: [base]\n")
+    FakeRepo::new(name).with_file(".github/baseline.yml", "release: v1.0.0\nlayers: [base]\n")
 }
 
 /// A definition whose base layer syncs `LICENSE`.
@@ -124,7 +124,7 @@ fn a_retired_file_the_repo_keeps_by_exception_stays_deleted_in_the_pr_open_for_i
     let repo = adopted("keeping").with_file("renovate.json", "{}\n");
     let mut org = FakeOrg::new("whmade").with_repo(repo);
     retired.check(&mut org, &[]);
-    let exception = "layers: [base]\nexceptions:\n  - check: file:renovate.json\n    \
+    let exception = "release: v1.0.0\nlayers: [base]\nexceptions:\n  - check: file:renovate.json\n    \
                      reason: this repo keeps Renovate\n";
     org.commit("keeping", &[(".github/baseline.yml", Some(exception))]);
     let before = org.clone();

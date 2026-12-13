@@ -51,7 +51,9 @@ fn commit(sha: &str, author: Option<&str>, committer: &str, verified: bool) -> P
 
 /// A baseline file with layer `base` and the exception `exception`.
 fn baseline_file(exception: &str) -> String {
-    format!("layers: [base]\nexceptions:\n  - check: ruleset:required_status_checks\n{exception}")
+    format!(
+        "release: v1.0.0\nlayers: [base]\nexceptions:\n  - check: ruleset:required_status_checks\n{exception}"
+    )
 }
 
 /// The run summary's heading and the head of its table.

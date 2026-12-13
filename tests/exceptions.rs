@@ -10,7 +10,7 @@ use common::{DefinitionDir, SummaryRow, summary_row};
 /// A repo whose baseline file declares the base layer and `exceptions`,
 /// the entries of its `exceptions:` key.
 fn adopted(name: &str, exceptions: &str) -> FakeRepo {
-    let file = format!("layers: [base]\nexceptions:\n{exceptions}");
+    let file = format!("release: v1.0.0\nlayers: [base]\nexceptions:\n{exceptions}");
     FakeRepo::new(name).with_file(".github/baseline.yml", &file)
 }
 
@@ -175,7 +175,8 @@ fn pasted_snippets() -> (DefinitionDir, String) {
     let definition = DefinitionDir::new()
         .file("layers/base/synced/LICENSE", "Apache License\n")
         .file("layers/base/settings.yml", "has_wiki: false\n");
-    let repo = FakeRepo::new("plugins").with_file(".github/baseline.yml", "layers: [base]\n");
+    let repo = FakeRepo::new("plugins")
+        .with_file(".github/baseline.yml", "release: v1.0.0\nlayers: [base]\n");
     let mut org = FakeOrg::new("whmade").with_repo(repo.with_file("LICENSE", "MIT License\n"));
     let out = definition.check(&mut org, &[]);
     let ([pr], [issue]) = (&org.pull_requests("plugins")[..], org.issues("plugins")) else {
@@ -184,7 +185,10 @@ fn pasted_snippets() -> (DefinitionDir, String) {
     let (_, wiki) = snippet(&issue.body)
         .split_once("exceptions:\n")
         .expect("an exceptions key");
-    let file = format!("layers: [base]\n{}{wiki}", snippet(&pr.body));
+    let file = format!(
+        "release: v1.0.0\nlayers: [base]\n{}{wiki}",
+        snippet(&pr.body)
+    );
     (definition, file)
 }
 

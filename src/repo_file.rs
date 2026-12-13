@@ -1,5 +1,5 @@
-//! Repo baseline file: the `.github/baseline.yml` declaring a repo's layers,
-//! Rust targets and exceptions.
+//! Repo baseline file: the `.github/baseline.yml` declaring the release a
+//! repo follows, its layers, Rust targets and exceptions.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -8,6 +8,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, de};
 
 use crate::check_id::CheckId;
+use crate::release;
 
 pub const PATH: &str = ".github/baseline.yml";
 
@@ -27,6 +28,10 @@ pub enum RepoStatus {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RepoBaselineFile {
+    /// The baseline release the repo follows, the only place naming it: its
+    /// callers are rendered from it.
+    #[serde(default, deserialize_with = "release_tag")]
+    pub release: Option<String>,
     #[serde(deserialize_with = "explicit_layers")]
     pub layers: Vec<String>,
     /// What the repo builds for; the reusable Rust workflows have the
@@ -90,6 +95,17 @@ const REASON_PLACEHOLDER: &str = "<why this repo differs>";
 /// Reads a baseline file; `Err` says what makes it invalid.
 pub fn parse(text: &str) -> Result<RepoBaselineFile, String> {
     serde_norway::from_str(text).map_err(|error| format!("unreadable: {error}"))
+}
+
+/// Rejects anything but a release tag, such as a branch.
+fn release_tag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    let tag = String::deserialize(deserializer)?;
+    if release::version(&tag).is_none() {
+        return Err(de::Error::custom(format!(
+            "`release: {tag}` names no release of baseline; write one like `release: v1.2.3`"
+        )));
+    }
+    Ok(Some(tag))
 }
 
 /// Rejects a blank `layers:`: serde_norway reads it as `[]`, the opt-out.

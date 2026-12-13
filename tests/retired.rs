@@ -19,7 +19,7 @@ fn files(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
 
 /// A repo whose default branch has a baseline file.
 fn adopted(name: &str) -> FakeRepo {
-    FakeRepo::new(name).with_file(".github/baseline.yml", "layers: [base]\n")
+    FakeRepo::new(name).with_file(".github/baseline.yml", "release: v1.0.0\nlayers: [base]\n")
 }
 
 fn row(drift_found: usize, newly_reported: usize) -> SummaryRow {
@@ -267,7 +267,7 @@ fn an_open_rename_pr_covers_both_files() {
 #[test]
 fn an_exception_for_the_replacement_keeps_the_retired_file() {
     let definition = license_renamed();
-    let file = "layers: [base]\n\
+    let file = "release: v1.0.0\nlayers: [base]\n\
                 exceptions:\n\
                 \x20 - check: file:LICENSE\n\
                 \x20   reason: MIT, matching the Claude plugin ecosystem\n";
@@ -313,7 +313,7 @@ fn a_retired_file_whose_replacement_exists_gets_deleted_on_its_own() {
 #[test]
 fn an_ignore_exception_keeps_a_retired_file() {
     let definition = renovate_retired();
-    let file = "layers: [base]\n\
+    let file = "release: v1.0.0\nlayers: [base]\n\
                 exceptions:\n\
                 \x20 - check: file:renovate.json\n\
                 \x20   reason: Renovate also updates the Nix flake\n";
@@ -336,7 +336,7 @@ fn an_ignore_exception_keeps_a_retired_file() {
 #[test]
 fn ignoring_only_the_old_file_of_a_rename_still_proposes_the_new_one() {
     let definition = license_renamed();
-    let file = "layers: [base]\n\
+    let file = "release: v1.0.0\nlayers: [base]\n\
                 exceptions:\n\
                 \x20 - check: file:LICENSE.txt\n\
                 \x20   reason: Holds the third party notices\n";

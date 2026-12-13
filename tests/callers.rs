@@ -88,11 +88,11 @@ fn a_missing_caller_in_a_new_repos_bundle_is_pinned_to_the_latest_release() {
 }
 
 #[test]
-fn a_caller_with_changed_content_gets_a_drift_pr_pinned_to_the_latest_release() {
+fn a_caller_with_changed_content_gets_a_drift_pr_pinned_to_the_release_the_repo_follows() {
     let definition = DefinitionDir::new().file(CALLER, CALLER_TEMPLATE);
     let mut org = org_with_releases().with_repo(
         FakeRepo::new("stale")
-            .with_file(".github/baseline.yml", "layers: [base]\n")
+            .with_file(".github/baseline.yml", "release: v1.3.0\nlayers: [base]\n")
             .with_file(CALLER_PATH, &caller("v1.3.0", "check")),
     );
 
@@ -101,7 +101,7 @@ fn a_caller_with_changed_content_gets_a_drift_pr_pinned_to_the_latest_release() 
     let prs = org.pull_requests("stale");
     assert_eq!(prs.len(), 1, "{out}");
     let files = org.pull_request_files("stale", prs[0].number);
-    assert_eq!(files.get(CALLER_PATH), Some(&caller("v1.4.0", "lint")));
+    assert_eq!(files.get(CALLER_PATH), Some(&caller("v1.3.0", "lint")));
 }
 
 #[test]

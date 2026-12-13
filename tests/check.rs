@@ -328,13 +328,16 @@ fn a_repo_with_a_baseline_file_uses_its_layers_and_gets_one_pr_per_drifted_file(
     let mut org = FakeOrg::new("whmade")
         .with_repo(
             FakeRepo::new("adopted")
-                .with_file(".github/baseline.yml", "layers: [base, rust]\n")
+                .with_file(
+                    ".github/baseline.yml",
+                    "release: v1.0.0\nlayers: [base, rust]\n",
+                )
                 .with_file("SECURITY.md", "Report privately.\n")
                 .with_file("LICENSE", "MIT License\n"),
         )
         .with_repo(
             FakeRepo::new("adopted-rust-repo-without-rust-layer")
-                .with_file(".github/baseline.yml", "layers: [base]\n")
+                .with_file(".github/baseline.yml", "release: v1.0.0\nlayers: [base]\n")
                 .with_file("Cargo.toml", "[package]\n"),
         );
 

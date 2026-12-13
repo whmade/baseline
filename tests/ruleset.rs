@@ -101,7 +101,7 @@ fn the_bundle_issue_shows_what_each_ruleset_item_expects_and_has() {
 
 /// A repo whose default branch has a baseline file.
 fn adopted(name: &str) -> FakeRepo {
-    FakeRepo::new(name).with_file(".github/baseline.yml", "layers: [base]\n")
+    FakeRepo::new(name).with_file(".github/baseline.yml", "release: v1.0.0\nlayers: [base]\n")
 }
 
 #[test]
@@ -320,7 +320,7 @@ fn the_command_in_the_report_updates_the_repos_ruleset_of_that_name() {
 /// A repo whose baseline file declares the base layer and `exceptions`,
 /// the entries of its `exceptions:` key.
 fn excepting(name: &str, exceptions: &str) -> FakeRepo {
-    let file = format!("layers: [base]\nexceptions:\n{exceptions}");
+    let file = format!("release: v1.0.0\nlayers: [base]\nexceptions:\n{exceptions}");
     FakeRepo::new(name).with_file(".github/baseline.yml", &file)
 }
 

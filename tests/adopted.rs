@@ -19,7 +19,7 @@ fn files(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
 
 /// A repo whose default branch has a baseline file.
 fn adopted(name: &str) -> FakeRepo {
-    FakeRepo::new(name).with_file(".github/baseline.yml", "layers: [base]\n")
+    FakeRepo::new(name).with_file(".github/baseline.yml", "release: v1.0.0\nlayers: [base]\n")
 }
 
 fn row(drift_found: usize, newly_reported: usize, already_reported: usize) -> SummaryRow {
