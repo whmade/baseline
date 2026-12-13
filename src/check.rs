@@ -14,7 +14,7 @@ use crate::github::{
 };
 use crate::marker::{Kind, Marker, OpenReports, Scope};
 use crate::repo_file::{RepoBaselineFile, RepoStatus};
-use crate::reporter::{Action, Changes, OpenPr};
+use crate::reporter::{Action, Changes, OpenPr, Settled};
 use crate::summary::{HIDDEN, PRIVATE_REPO, RepoSummary, RunSummary};
 use crate::{monitoring, repo_file, reporter, ruleset};
 
@@ -206,8 +206,6 @@ fn check_repo(
     }
     let drifted: Vec<CheckId> = drifts.iter().map(Drift::check_id).collect();
     let rendered: Vec<CheckId> = expected.iter().map(|it| CheckId::file(&it.path)).collect();
-    // Retired files too, unless the repo still has them: then they are drift.
-    let dropped = |id: &CheckId| !rendered.contains(id) && !drifted.contains(id);
     let (ignored, drifts): (Vec<Drift>, Vec<Drift>) = drifts.into_iter().partition(|drift| {
         // Deleting the old name of an ignored file would leave the repo with neither.
         let replacement = drift.replaced_by().map(CheckId::file);
@@ -252,8 +250,9 @@ fn check_repo(
         ..RepoSummary::default()
     };
     let plan = reporter::plan(status, drifts, &open, &definition.groups(layers)?);
-    let prs = inspect(github, repo, &open_prs, &plan.already_reported, dropped)?;
-    let refreshes = reporter::refreshes(&plan.already_reported, &plan.waiting, &prs);
+    let reported = &plan.already_reported;
+    let prs = inspect(github, repo, &open_prs, reported, &rendered, &drifted)?;
+    let refreshes = reporter::refreshes(reported, &plan.waiting, &prs);
     for (number, drifts) in &plan.already_reported {
         writeln!(out, "Already reported in #{number}:")?;
         for drift in drifts {
@@ -344,14 +343,16 @@ fn check_repo(
 /// PR to refresh must be untouched too. If all are the check's own and the
 /// PR reports drift (`reported`, by number), it reads the files the drift's
 /// fix writes or deletes at the head, the last commit listed. It also reads
-/// the PR's files the baseline has `dropped`, there and on the default
-/// branch. Then it finds what the PR lacks of the one it is stacked on.
+/// the PR's files that aren't `drifted`, there and on the default branch,
+/// whether the baseline still has them (`rendered`) or not. Then it finds
+/// what the PR lacks of the one it is stacked on.
 fn inspect<'a>(
     github: &impl GitHub,
     repo: &Repo,
     open_prs: &'a [PullRequest],
     reported: &BTreeMap<u64, Vec<Drift>>,
-    dropped: impl Fn(&CheckId) -> bool,
+    rendered: &[CheckId],
+    drifted: &[CheckId],
 ) -> anyhow::Result<Vec<OpenPr<'a>>> {
     let mut prs = Vec::new();
     for pull_request in open_prs {
@@ -362,7 +363,7 @@ fn inspect<'a>(
             bundle: scope == Some(Scope::Bundle),
             untouched_head: None,
             files: BTreeMap::new(),
-            dropped: Changes::new(),
+            settled: BTreeMap::new(),
             nothing_left: false,
             lacked: None,
         };
@@ -373,20 +374,25 @@ fn inspect<'a>(
             }
         }
         if let (Some(head), Some(marker)) = (&pr.untouched_head, &marker) {
-            for id in marker.check_ids.iter().filter(|id| dropped(id)) {
+            for id in marker.check_ids.iter().filter(|id| !drifted.contains(id)) {
                 if let Some(path) = id.path() {
                     let content = github.read_file(repo, path)?;
-                    pr.dropped.insert(path.to_string(), content);
+                    let in_baseline = rendered.contains(id);
+                    let settled = Settled {
+                        content,
+                        in_baseline,
+                    };
+                    pr.settled.insert(path.to_string(), settled);
                 }
             }
-            let all_dropped = pr.dropped.len() == marker.check_ids.len();
-            pr.nothing_left = !pr.bundle && all_dropped && !pr.dropped.is_empty();
+            let all_settled = pr.settled.len() == marker.check_ids.len();
+            pr.nothing_left = !pr.bundle && all_settled && !pr.settled.is_empty();
             let drifts = reported.get(&pull_request.number);
             let fixed = drifts.map(|drifts| reporter::paths(drifts));
             for path in fixed
                 .into_iter()
                 .flatten()
-                .chain(pr.dropped.keys().cloned())
+                .chain(pr.settled.keys().cloned())
             {
                 if let Some(content) = github.read_file_at(repo, head, &path)? {
                     pr.files.insert(path, content);
