@@ -12,8 +12,49 @@ permissions:
   contents: read
 
 jobs:
+  find-unreleased-version:
+    # The push that creates a maintenance branch neither builds nor
+    # releases: its commit is main's, without the version's PR.
+    if: github.event_name == 'push' && !github.event.created
+    runs-on: ubuntu-latest
+    permissions:
+      # Only users with push access see draft releases.
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      unreleased: ${{ steps.version.outputs.unreleased }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          sparse-checkout: Cargo.toml
+          sparse-checkout-cone-mode: false
+      - name: Check if the version in Cargo.toml has a release
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 -c '
+          import sys, tomllib
+          cargo = tomllib.load(open("Cargo.toml", "rb"))
+          version = cargo.get("package", {}).get("version")
+          if not isinstance(version, str):
+              version = cargo.get("workspace", {}).get("package", {}).get("version")
+          if not version:
+              sys.exit("::error::Cargo.toml has no version in [package] or [workspace.package].")
+          print(version)')
+          tag="v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -qxF "$tag" <<< "$tags"; then
+            echo "$tag already has a release." >> "$GITHUB_STEP_SUMMARY"
+            echo "unreleased=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "unreleased=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     name: build ${{ matrix.target }}
+    if: ${{ !github.event.created }}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -85,19 +126,47 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    if: needs.find-unreleased-version.outputs.unreleased == 'true'
+    needs: [find-unreleased-version, build]
     runs-on: ubuntu-latest
+    # With the check below, two runs can't draft the same version twice.
+    concurrency:
+      group: rust-release-${{ needs.find-unreleased-version.outputs.version }}
     permissions:
       contents: write
+    env:
+      VERSION: ${{ needs.find-unreleased-version.outputs.version }}
+      TAG: v${{ needs.find-unreleased-version.outputs.version }}
     steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+      - name: Extract the release notes
+        run: |
+          awk -v version="$VERSION" '
+            /^## / { if (found) exit; found = ($2 == version); next }
+            found
+          ' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::CHANGELOG.md has no section for $VERSION."
+            exit 1
+          fi
       - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
-      - name: Publish
+      # A draft creates no tag; GitHub creates $TAG on publishing.
+      - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >
-          gh release create "$GITHUB_REF_NAME" dist/*
-          --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+        run: |
+          # A re-run, or another push since the first check, may have drafted it.
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -qxF "$TAG" <<< "$tags"; then
+            echo "::error::$TAG already has a release."
+            exit 1
+          fi
+          gh release create "$TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "$TAG" --notes-file notes.md

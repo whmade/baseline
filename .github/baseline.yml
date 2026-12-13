@@ -19,8 +19,8 @@ exceptions:
   - check: file:.github/workflows/release.yml
     reason: >-
       Calls the reusable workflow by local path, so a release is built by
-      the workflow of its own tag; also builds on PRs changing that
-      workflow, and only on semver tags.
+      the workflow of its own commit; also builds on PRs changing that
+      workflow.
   - check: file:.github/workflows/prepare-release.yml
     reason: >-
       Calls the reusable workflow by local path, so a release is prepared
