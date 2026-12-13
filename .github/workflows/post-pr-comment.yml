@@ -1,0 +1,13 @@
+name: Post PR Comment
+
+on:
+  workflow_run:
+    workflows: ["News Fragment Check"]
+    types: [completed]
+
+jobs:
+  post-comment:
+    permissions:
+      actions: read
+      pull-requests: write
+    uses: ./.github/workflows/reusable-sticky-pr-comment.yml
