@@ -1,6 +1,19 @@
-# baseline
-
-The whmade org standard: files, settings and shared workflows, kept in place by a drift check.
+<p align="center">
+  <img src="assets/app-logo.svg" width="100" alt="baseline icon">
+</p>
+<h1 align="center">baseline</h1>
+<p align="center">
+  The whmade org standard: files, settings and shared workflows, kept in place by a drift check.
+</p>
+<p align="center">
+  <b>This repo</b><br>
+  <a href="https://github.com/whmade/baseline/actions/workflows/post-submit.yml"><img src="https://github.com/whmade/baseline/actions/workflows/post-submit.yml/badge.svg" alt="Post-Submit CI"></a>
+</p>
+<p align="center">
+  <b>Workflows for the org</b><br>
+  <a href="https://github.com/whmade/baseline/actions/workflows/check.yml"><img src="https://github.com/whmade/baseline/actions/workflows/check.yml/badge.svg" alt="Drift Check"></a>
+  <a href="https://github.com/whmade/baseline/actions/workflows/automerge.yml"><img src="https://github.com/whmade/baseline/actions/workflows/automerge.yml/badge.svg" alt="Dependabot Automerger"></a>
+</p>
 
 This repo holds:
 
@@ -98,8 +111,8 @@ cargo run --release -- --definition <copy> check --dry-run
 
 | Workflow | Runs | Does |
 | --- | --- | --- |
-| `check.yml` | weekly, Saturday 06:17 UTC | `baseline check`, plus the 60-day reminder |
-| `automerge.yml` | weekly, Saturday 05:41 UTC | `baseline automerge` |
+| Drift Check (`check.yml`) | weekly, Saturday 06:17 UTC | `baseline check`, plus the 60-day reminder |
+| Dependabot Automerger (`automerge.yml`) | weekly, Saturday 05:41 UTC | `baseline automerge` |
 
 The merger runs the morning after Dependabot opens its weekly updates (Friday 18:00 Berlin
 time), so their checks have finished; a PR that isn't ready yet waits for the next week.
@@ -237,6 +250,10 @@ PRs don't cover these; a change to them is first tried after it is merged:
 Pre-submit CI runs the Rust checks and actionlint. The actionlint version in
 `.github/workflows/pre-submit.yml` is pinned by hand: Dependabot can't bump it, so update it
 when actionlint releases.
+
+Post-submit CI runs the Rust checks again on every push to `main`: a PR can merge without
+being up to date with `main`, so its own checks don't cover the merged result. The CI badge
+at the top shows the latest of these runs.
 
 ## Rollout
 
