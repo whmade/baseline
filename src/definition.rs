@@ -346,7 +346,8 @@ fn template_environment() -> anyhow::Result<Environment<'static>> {
     Ok(env)
 }
 
-/// Collects every file below `dir` as (`/` separated path, content).
+/// Collects every file below `dir` as (`/` separated path, content with LF
+/// line endings).
 fn read_tree(dir: &Path, prefix: &str, files: &mut Vec<(String, String)>) -> anyhow::Result<()> {
     for entry in read_dir(dir)? {
         let (name, path) = entry?;
@@ -356,7 +357,8 @@ fn read_tree(dir: &Path, prefix: &str, files: &mut Vec<(String, String)>) -> any
         } else {
             let content =
                 fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-            files.push((relative, content));
+            // A Windows checkout (core.autocrlf) has CRLF; repos get the LF git stores.
+            files.push((relative, content.replace("\r\n", "\n")));
         }
     }
     Ok(())
