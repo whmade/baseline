@@ -303,7 +303,7 @@ fn repo_option_naming_no_repo_of_the_org_fails() {
 
     let error = definition.check_error(&mut org, &["--dry-run", "--repo", "typo"]);
 
-    assert_eq!(error, "the org has no repo typo");
+    assert_eq!(error, "--repo names no repo of the org");
 }
 
 #[test]
@@ -313,7 +313,7 @@ fn repo_option_naming_an_archived_repo_fails() {
 
     let error = definition.check_error(&mut org, &["--dry-run", "--repo", "old"]);
 
-    assert_eq!(error, "the repo old is archived");
+    assert_eq!(error, "--repo names an archived repo");
 }
 
 #[test]

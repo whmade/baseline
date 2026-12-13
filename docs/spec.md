@@ -283,7 +283,7 @@ exceptions:
 
 ### CLI structure
 
-- One Rust binary, `baseline`, with subcommands `check` (optional repo filter, dry run flag) and `automerge`. Locally it uses the maintainer's `gh` login; in CI it uses an App installation token, given as `GH_TOKEN`, which wins whenever it is set and not empty.
+- One Rust binary, `baseline`, with subcommands `check` (optional repo filter, dry run flag) and `automerge`, and for both a flag that hides private repos. Locally it uses the maintainer's `gh` login; in CI it uses an App installation token, given as `GH_TOKEN`, which wins whenever it is set and not empty.
 - Modules:
   - **Baseline definition:** loads layers, file kinds, file groups, retired files, settings and the ruleset, and renders files for a given repo.
   - **Repo baseline file:** parses and validates layers, targets and exceptions.
@@ -297,6 +297,7 @@ exceptions:
 - Check: weekly schedule, plus a manual trigger with an optional repo input.
 - Merger: weekly schedule, the day after Dependabot's weekly updates, plus a manual trigger.
 - In both, the CLI reports to Sentry if the secret `SENTRY_DSN` is set: an error that ends it, a panic, and each PR the merger failed to merge, since the run stays green. Steps that fail before the CLI starts are not reported. Events group by kind of problem and repo. What the Free plan refuses on private repos is expected and not reported.
+- In both, the CLI runs with `--hide-private`, since the log and the job summary of a public repo are public. Of a private repo they show only rows of the run summary, named "private repo": its counts in the check, the status of each Dependabot PR in the merger. An error on one says only that a private repo failed; Sentry gets it in full. The check's manual trigger keeps its repo input out of the log. Local runs show private repos unless given the flag.
 - CI for `baseline` itself: the Rust layer's checks, its own shared workflows by local path, and actionlint.
 - Prepare release: manual trigger with repo, branch and release type inputs. It opens the PRs as the App, so their CI runs, and the App's key stays in `baseline` (Releases of Rust repos).
 - Release of `baseline`: the shared release workflow by local path.

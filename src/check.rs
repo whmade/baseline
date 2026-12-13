@@ -15,7 +15,7 @@ use crate::github::{
 use crate::marker::{Kind, Marker, OpenReports, Scope};
 use crate::repo_file::{RepoBaselineFile, RepoStatus};
 use crate::reporter::{Action, Changes, OpenPr};
-use crate::summary::{RepoSummary, RunSummary};
+use crate::summary::{HIDDEN, PRIVATE_REPO, RepoSummary, RunSummary};
 use crate::{monitoring, repo_file, reporter, ruleset};
 
 /// The org's repo holding the reusable workflows; callers pin one of its
@@ -39,14 +39,15 @@ pub struct Options {
 pub fn run(
     definition: &Definition,
     options: &Options,
+    hide_private: bool,
     github: &mut impl GitHub,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     let repos = github.list_repos()?;
     let selected: Vec<&Repo> = match &options.repo {
         Some(name) => match repos.iter().find(|repo| repo.name == *name) {
-            None => bail!("the org has no repo {name}"),
-            Some(repo) if repo.archived => bail!("the repo {name} is archived"),
+            None => bail!("--repo names no repo of the org"),
+            Some(repo) if repo.archived => bail!("--repo names an archived repo"),
             Some(repo) => vec![repo],
         },
         None => repos.iter().filter(|repo| !repo.archived).collect(),
@@ -58,13 +59,26 @@ pub fn run(
     let baseline_release = baseline_release.as_deref();
     let mut rows = Vec::new();
     for repo in selected {
-        let row = monitoring::on_repo("checking", repo, || {
-            check_repo(definition, baseline_release, options, github, repo, out)
+        let hidden = hide_private && repo.visibility == Visibility::Private;
+        let row = monitoring::on_repo("checking", repo, hidden, out, |mut out| {
+            check_repo(
+                definition,
+                baseline_release,
+                options,
+                github,
+                repo,
+                &mut out,
+            )
         });
         match row {
+            Ok(row) if hidden => rows.push(RepoSummary {
+                repo: PRIVATE_REPO.to_string(),
+                layers: HIDDEN.to_string(),
+                ..row
+            }),
             Ok(row) => rows.push(row),
             Err(error) => {
-                // Best effort: a failed write mustn't replace the error naming the repo.
+                // Best effort: a failed write mustn't replace the error of the repo.
                 let _ = write!(out, "{}", RunSummary(rows));
                 return Err(error);
             }

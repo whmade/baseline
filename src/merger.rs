@@ -9,11 +9,12 @@ use crate::check_id::CheckId;
 use crate::definition::Definition;
 use crate::github::{
     CheckRun, CommitStatus, GitHub, HeadMoved, MOST_LISTED_COMMITS, MergeRefused, PullRequest,
-    PullRequestCommit, Repo,
+    PullRequestCommit, Repo, Visibility,
 };
 use crate::monitoring;
 use crate::repo_file::{self, RepoBaselineFile};
 use crate::ruleset::{self, REQUIRED_STATUS_CHECKS};
+use crate::summary::{HIDDEN, PRIVATE_REPO};
 
 /// The login Dependabot opens its PRs as.
 const DEPENDABOT: &str = "dependabot[bot]";
@@ -81,16 +82,26 @@ pub struct Options {
 pub fn run(
     definition: &Definition,
     options: &Options,
+    hide_private: bool,
     github: &mut impl GitHub,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     let mut summary = RunSummary(Vec::new());
     for repo in github.list_repos()?.iter().filter(|repo| !repo.archived) {
-        let merged = monitoring::on_repo("merging the PRs of", repo, || {
-            merge_repo(definition, options, github, repo, &mut summary.0, out)
+        let hidden = hide_private && repo.visibility == Visibility::Private;
+        let mut rows = Vec::new();
+        let merged = monitoring::on_repo("merging the PRs of", repo, hidden, out, |mut out| {
+            merge_repo(definition, options, github, repo, &mut rows, &mut out)
         });
+        if hidden {
+            for row in &mut rows {
+                row.repo = PRIVATE_REPO.to_string();
+                row.pr = HIDDEN.to_string();
+            }
+        }
+        summary.0.extend(rows);
         if let Err(error) = merged {
-            // Best effort: a failed write mustn't replace the error naming the repo.
+            // Best effort: a failed write mustn't replace the error of the repo.
             let _ = write!(out, "\n{summary}");
             return Err(error);
         }

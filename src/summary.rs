@@ -2,6 +2,12 @@
 
 use std::fmt;
 
+/// Stands for the name of a repo whose row must not identify it.
+pub const PRIVATE_REPO: &str = "private repo";
+
+/// Stands for the details of such a repo.
+pub const HIDDEN: &str = "hidden";
+
 #[derive(Default)]
 pub struct RepoSummary {
     pub repo: String,

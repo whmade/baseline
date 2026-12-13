@@ -121,6 +121,11 @@ Both build the CLI from the commit they run on, authenticate as the App, write t
 output to the log and the job summary, and fail when the CLI fails (drift alone never fails
 the check). Runs of one workflow never overlap.
 
+The log and the job summary are public, so the workflows run the CLI with `--hide-private`:
+a private repo shows only as a "private repo" row in the run summary, with its counts or a
+PR's status. An error on one names it only to Sentry. For the details, dry-run the CLI
+locally without the flag.
+
 Trigger either by hand from the Actions tab or with `gh`:
 
 ```sh
