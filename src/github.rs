@@ -426,6 +426,29 @@ pub trait GitHub {
     /// issue that every PR also is.
     fn add_labels(&mut self, repo: &Repo, number: u64, labels: &[&str]) -> anyhow::Result<()>;
 
+    /// Gives PR `number` of `repo` another `title`, another `body` or both,
+    /// `None` keeping the one it has: `PATCH pulls/{number}`.
+    fn edit_pull_request(
+        &mut self,
+        repo: &Repo,
+        number: u64,
+        title: Option<&str>,
+        body: Option<&str>,
+    ) -> anyhow::Result<()>;
+
+    /// Comments `text` on PR `number` of `repo`: `POST
+    /// issues/{number}/comments`, since every PR also is an issue.
+    fn comment_on_pull_request(
+        &mut self,
+        repo: &Repo,
+        number: u64,
+        text: &str,
+    ) -> anyhow::Result<()>;
+
+    /// Closes PR `number` of `repo` without merging it, keeping its branch:
+    /// `PATCH pulls/{number}` with `"state": "closed"`.
+    fn close_pull_request(&mut self, repo: &Repo, number: u64) -> anyhow::Result<()>;
+
     /// Opens an issue on `repo` and returns its number.
     fn create_issue(&mut self, repo: &Repo, title: &str, body: &str) -> anyhow::Result<u64>;
 

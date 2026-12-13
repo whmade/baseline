@@ -808,6 +808,47 @@ fn adds_labels_to_a_pr_through_its_issue() {
 }
 
 #[test]
+fn edits_only_the_given_texts_of_a_pr() {
+    let request = "PATCH /repos/whmade/cssh-rs/pulls/451";
+    let replay = Replay::default().answer(request, 200, r#"{"number":451,"state":"open"}"#);
+    let sent = replay.sent();
+    let mut org = replay.org();
+    let cssh_rs = repo("cssh-rs", Visibility::Public);
+
+    org.edit_pull_request(&cssh_rs, 451, Some("Delete X"), Some("X is retired."))
+        .unwrap();
+    org.edit_pull_request(&cssh_rs, 451, None, Some("X is retired."))
+        .unwrap();
+
+    let both = json!({"title": "Delete X", "body": "X is retired."});
+    let body = json!({"body": "X is retired."});
+    let expected = [both, body].map(|json| (request.to_string(), json));
+    assert_eq!(writes(&sent), expected);
+}
+
+#[test]
+fn comments_on_a_pr_through_its_issue_and_closes_it() {
+    let comment = "POST /repos/whmade/cssh-rs/issues/451/comments";
+    let close = "PATCH /repos/whmade/cssh-rs/pulls/451";
+    let replay = Replay::default()
+        .answer(comment, 201, r#"{"id":1,"body":"Nothing left."}"#)
+        .answer(close, 200, r#"{"number":451,"state":"closed"}"#);
+    let sent = replay.sent();
+    let mut org = replay.org();
+    let cssh_rs = repo("cssh-rs", Visibility::Public);
+
+    org.comment_on_pull_request(&cssh_rs, 451, "Nothing left.")
+        .unwrap();
+    org.close_pull_request(&cssh_rs, 451).unwrap();
+
+    let expected = [
+        (comment.to_string(), json!({"body": "Nothing left."})),
+        (close.to_string(), json!({"state": "closed"})),
+    ];
+    assert_eq!(writes(&sent), expected);
+}
+
+#[test]
 fn opens_an_issue() {
     let replay = Replay::default().answer(
         "POST /repos/whmade/cssh-rs/issues",
@@ -1040,7 +1081,20 @@ fn a_dry_run_refuses_every_write_without_sending_it() {
     let issue = org.create_issue(&cssh_rs, "Set has_wiki to false", "Body");
     let labels = org.add_labels(&cssh_rs, 451, &["no-news-fragment-needed"]);
     let merge = org.squash_merge(&cssh_rs, 451, HEAD);
+    let edit = org.edit_pull_request(&cssh_rs, 451, Some("Title"), None);
+    let comment = org.comment_on_pull_request(&cssh_rs, 451, "Comment");
+    let close = org.close_pull_request(&cssh_rs, 451);
 
+    for (refused, request) in [
+        (edit, "PATCH /repos/whmade/cssh-rs/pulls/451"),
+        (comment, "POST /repos/whmade/cssh-rs/issues/451/comments"),
+        (close, "PATCH /repos/whmade/cssh-rs/pulls/451"),
+    ] {
+        assert_eq!(
+            format!("{:#}", refused.unwrap_err()),
+            format!("{request}: refused: a dry run changes nothing on GitHub")
+        );
+    }
     assert_eq!(
         format!("{:#}", branch.unwrap_err()),
         "POST /repos/whmade/cssh-rs/git/trees: refused: a dry run changes nothing on GitHub"

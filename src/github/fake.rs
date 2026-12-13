@@ -107,6 +107,8 @@ enum FailedMerge {
 struct FakePullRequest {
     pull_request: PullRequest,
     open: bool,
+    /// The comments on it, oldest first.
+    comments: Vec<String>,
     /// The head it was squash merged at, if it was merged.
     merged_head: Option<String>,
     /// The commit someone pushes when the merger asks for the merge.
@@ -193,6 +195,14 @@ impl FakeOrg {
             .filter(|path| !head.contains_key(*path))
             .cloned()
             .collect()
+    }
+
+    /// The comments on PR `number` of `repo`, oldest first.
+    pub fn comments(&self, repo: &str, number: u64) -> &[String] {
+        let mut prs = self.named(repo).pull_requests.iter();
+        let pr = prs.find(|pr| pr.pull_request.number == number);
+        let pr = pr.unwrap_or_else(|| panic!("{repo} has no PR #{number}"));
+        &pr.comments
     }
 
     /// The stacks of `repo`, each as its PRs' numbers, bottom first.
@@ -623,11 +633,18 @@ impl FakeRepo {
         self.pull_requests.push(FakePullRequest {
             pull_request: pr,
             open: true,
+            comments: Vec::new(),
             merged_head: None,
             push_before_merge: None,
             failed_merge: None,
         });
         self.pull_requests.last_mut().expect("just added")
+    }
+
+    fn pull_request_mut(&mut self, number: u64) -> anyhow::Result<&mut FakePullRequest> {
+        let mut prs = self.pull_requests.iter_mut();
+        let pr = prs.find(|pr| pr.pull_request.number == number);
+        pr.with_context(|| format!("{} has no PR #{number}", self.name))
     }
 
     fn open_issue(&mut self, title: &str, body: &str) -> u64 {
@@ -926,15 +943,41 @@ impl GitHub for FakeOrg {
         if let Some(error) = &fake_repo.failing_labels {
             bail!("{error}");
         }
-        let prs = &mut fake_repo.pull_requests;
-        let pr = prs.iter_mut().find(|pr| pr.pull_request.number == number);
-        let pr = pr.with_context(|| format!("{} has no PR #{number}", repo.name))?;
-        let pr_labels = &mut pr.pull_request.labels;
+        let pr_labels = &mut fake_repo.pull_request_mut(number)?.pull_request.labels;
         for &label in labels {
             if !pr_labels.iter().any(|name| name == label) {
                 pr_labels.push(label.to_string());
             }
         }
+        Ok(())
+    }
+
+    fn edit_pull_request(
+        &mut self,
+        repo: &Repo,
+        number: u64,
+        title: Option<&str>,
+        body: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let pr = &mut self.repo_mut(repo)?.pull_request_mut(number)?.pull_request;
+        pr.title = title.unwrap_or(&pr.title).to_string();
+        pr.body = body.unwrap_or(&pr.body).to_string();
+        Ok(())
+    }
+
+    fn comment_on_pull_request(
+        &mut self,
+        repo: &Repo,
+        number: u64,
+        text: &str,
+    ) -> anyhow::Result<()> {
+        let pr = self.repo_mut(repo)?.pull_request_mut(number)?;
+        pr.comments.push(text.to_string());
+        Ok(())
+    }
+
+    fn close_pull_request(&mut self, repo: &Repo, number: u64) -> anyhow::Result<()> {
+        self.repo_mut(repo)?.pull_request_mut(number)?.open = false;
         Ok(())
     }
 
