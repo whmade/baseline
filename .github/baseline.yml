@@ -1,0 +1,23 @@
+layers: [base, rust]
+exceptions:
+  - check: file:.github/workflows/news-fragment-check.yml
+    reason: >-
+      Calls the reusable workflow by local path, so a PR changing it runs
+      the change instead of a release.
+  - check: file:.github/workflows/post-pr-comment.yml
+    reason: >-
+      Calls the reusable workflow by local path, so the comment is posted
+      by the default branch's workflow instead of a release.
+  - check: file:.github/workflows/sync-labels.yml
+    reason: >-
+      Calls the reusable workflow by local path, so the labels sync with
+      the workflow of the same commit instead of a release.
+  - check: file:.github/workflows/rust-checks.yml
+    reason: >-
+      Calls the reusable workflow by local path, so a PR changing it runs
+      the change instead of a release.
+  - check: file:.github/workflows/release.yml
+    reason: >-
+      Calls the reusable workflow by local path, so a release is built by
+      the workflow of its own tag; also builds on PRs changing that
+      workflow, and only on semver tags.
