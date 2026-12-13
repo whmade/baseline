@@ -295,6 +295,7 @@ exceptions:
 
 - Check: weekly schedule, plus a manual trigger with an optional repo input.
 - Merger: weekly schedule, the day after Dependabot's weekly updates, plus a manual trigger.
+- In both, the CLI reports to Sentry if the secret `SENTRY_DSN` is set: an error that ends it, a panic, and each PR the merger failed to merge, since the run stays green. Steps that fail before the CLI starts are not reported. Events group by kind of problem and repo. What the Free plan refuses on private repos is expected and not reported.
 - CI for `baseline` itself: the Rust layer's checks, its own shared workflows by local path, and actionlint.
 - Prepare release: manual trigger with repo, branch and release type inputs. It opens the PRs as the App, so their CI runs, and the App's key stays in `baseline` (Releases of Rust repos).
 - Release of `baseline`: the shared release workflow by local path.
