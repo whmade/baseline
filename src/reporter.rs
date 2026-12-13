@@ -39,8 +39,6 @@ pub enum Action {
     /// The PRs an adopted repo gets for the drifted files of one file
     /// group, at least two, as one stack in the group's order.
     OpenStack(Vec<FilePr>),
-    /// The PR that moves an adopted repo to the latest release. No drift.
-    OpenUpdatePr(UpdatePr),
     /// The single issue a new repo gets, with every drifted setting.
     OpenBundleIssue(BundleIssue),
     /// The issue an adopted repo gets for one drifted setting.
@@ -193,7 +191,6 @@ impl Action {
             Action::OpenPr(pr) => pr.drifts().count(),
             Action::OpenStack(prs) => prs.iter().map(|pr| pr.drifts().count()).sum(),
             Action::OpenIssue(_) => 1,
-            Action::OpenUpdatePr(_) => 0,
         }
     }
 }
@@ -487,7 +484,6 @@ impl fmt::Display for Action {
                 Ok(())
             }
             Action::OpenIssue(issue) => write!(f, "issue for {}", issue.drift),
-            Action::OpenUpdatePr(update) => write!(f, "{update}"),
         }
     }
 }
