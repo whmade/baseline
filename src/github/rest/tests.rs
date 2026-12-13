@@ -1258,3 +1258,18 @@ fn a_dry_run_refuses_a_stack_at_its_first_write() {
     );
     assert!(writes(&sent).is_empty());
 }
+
+#[test]
+fn a_repo_without_stacked_prs_keeps_the_prs_chained() {
+    // No stacks call was seen answering 404, so this is another call's `Not Found`.
+    let post = |api: &str| format!("POST /repos/whmade/cssh-rs/{api}");
+    let replay = stack_writes().answer(&post("stacks"), 404, NOT_FOUND);
+    let sent = replay.sent();
+    let mut org = replay.org();
+
+    let numbers = org.open_stack(&repo("cssh-rs", Visibility::Public), &stack());
+
+    assert_eq!(numbers.unwrap(), [451, 452]);
+    let link = (post("stacks"), json!({"pull_requests": [451, 452]}));
+    assert_eq!(writes(&sent).last(), Some(&link));
+}
