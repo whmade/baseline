@@ -103,7 +103,7 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 ### Rust layer
 
 56. As the maintainer of a Rust repo, I want formatting, clippy with warnings as errors, and locked tests from one shared workflow, on the operating systems my repo builds for, so that every Rust repo is checked the same way without running on systems it doesn't support.
-57. As the maintainer of a Rust repo, I want shared workflows that prepare a release from `baseline`'s Actions tab and, once I merge the version's PR, draft the release with a binary for each target my repo lists, for me to publish, and then port the published version into `main`, so that releasing is the same in every Rust repo and needs no local tooling.
+57. As the maintainer of a Rust repo, I want shared workflows that prepare a release when I assign the baseline App to an issue in `baseline` and, once I merge the version's PR, draft the release with a binary for each target my repo lists, for me to publish, and then port the published version into `main`, so that releasing is the same in every Rust repo and needs no local tooling.
 58. As the maintainer of a Rust repo, I want starter files for the toolchain, rustfmt, clippy and `.gitignore`, so that a new Rust repo builds from day one.
 59. As the maintainer of cssh-rs, I want my own larger CI to call the shared Rust checks and keep its extra jobs, so that I share what is common without giving up coverage, e2e tests, demos or Windows packaging.
 
@@ -223,9 +223,15 @@ exceptions:
 
 ### Releases of Rust repos
 
-- **Prepare release** is a workflow of `baseline`, started from its Actions tab with the repo, the branch and the release type: minor or major from `main`, patch from `X.Y-maintenance`. Any other combination fails. A repo without a `vX.Y.Z` tag or release (drafts included) releases the version in its `Cargo.toml` as is.
+- **Prepare release** is a workflow of `baseline`, started by assigning the baseline App to an issue of its release form, or from its Actions tab, with the repo, the branch and the release type: minor or major from `main`, patch from `X.Y-maintenance`. Any other combination fails. A repo without a `vX.Y.Z` tag or release (drafts included) releases the version in its `Cargo.toml` as is.
 - It runs in `baseline` for every Rust repo, like the check and the merger, so that the App's key stays there. Were it a secret of every repo or of the org, a leak from any repo's workflows could mint tokens for all of them. Each run's token covers only the repo it releases, and no step runs code of that repo, which could read the key from the job. Private repos need nothing extra, since the App is installed on all repos.
-- In that repo it creates `X.Y-maintenance` from `main` if it is missing and opens the PR "Version X.Y.Z" into it, which sets the version in `Cargo.toml` (`[package]` or `[workspace.package]`) and `Cargo.lock`, and turns the news fragments into the version's `CHANGELOG.md` section.
+- **The release issue** lives in `baseline`, not in the released repo (maintainer's decision, 2026-12-13). GitHub runs an issue's workflows only in the issue's repo, so one elsewhere would need a credential in that repo that can start releases of every repo, a webhook server, or polling.
+  - Opening the issue starts nothing; assigning the App to it does (maintainer's decision, 2026-12-13). GitHub lets an App be assigned only to an issue it has commented on, so the App comments on each new release issue of the maintainer, saying how to start. Seen on 2026-12-13 for the bots of three other Apps: assignable on an issue they had commented on in all 12 public repos tried, refused on one they hadn't in the 9 that had such an issue.
+  - Only open issues that the maintainer (`whme`) opened count (maintainer's decision, 2026-12-13). Anyone can open an issue in a public repo, so every job of the workflow is skipped for anyone else's, whether it is opened or the App is assigned to it. That the App can't be assigned to such an issue isn't relied on. The workflow compares the user id, the one the ruleset lets bypass, since a login can change hands.
+  - The triage role can assign an issue, so whoever assigns the App needs write access to `baseline`, which running Prepare release by hand needs too. Only after both checks does a job get the App's key.
+  - The values are read from the issue as it is when the App is assigned. Until then the Moderate role, which is below write, can edit them too, so check them before assigning. A changed value can only prepare another release, which starts no sooner than its PR is merged. The form leaves no trace on an issue, so any issue whose text starts like the form's counts as one. That lets agents open it with `gh`.
+  - The workflow links the PR on the issue and closes it. If preparing fails, it links the run and leaves the issue open; unassigning the App and assigning it again tries again.
+- In the released repo it creates `X.Y-maintenance` from `main` if it is missing and opens the PR "Version X.Y.Z" into it, which sets the version in `Cargo.toml` (`[package]` or `[workspace.package]`) and `Cargo.lock`, and turns the news fragments into the version's `CHANGELOG.md` section.
 - A minor or major version always starts from `main`, also when its `X.Y-maintenance` exists: preparing it again after `main` moved on would otherwise release the old state, since the ruleset keeps the branch from being deleted. The PR then also brings the branch up to `main`.
 - Prepare release passes changelogging the version in a temporary copy of `changelogging.toml`, so the synced file keeps `version = "unreleased"` and a release leaves no drift.
 - It pushes and opens the PR as the baseline App, because the CI of a PR opened with `GITHUB_TOKEN` waits for an approval.
@@ -286,7 +292,7 @@ exceptions:
 
 - Owned by whmade, installed on all repos.
 - Permissions: Administration read, Contents write, Pull requests write, Issues write, Workflows write, Checks read, Commit statuses read, Metadata read.
-- Its client ID is an Actions variable and its private key an Actions secret of `baseline` only. The check, the merger and prepare release use them there.
+- Its client ID is an Actions variable and its private key an Actions secret of `baseline` only. The check, the merger, prepare release and the comment on release issues use them there.
 
 ### CLI structure
 
@@ -307,7 +313,7 @@ exceptions:
 - In both, the CLI reports to Sentry if the secret `SENTRY_DSN` is set: an error that ends it, a panic, and each PR the merger failed to merge, since the run stays green. Steps that fail before the CLI starts are not reported. Events group by kind of problem and repo. What the Free plan refuses on private repos is expected and not reported.
 - In both, the CLI runs with `--hide-private`, since the log and the job summary of a public repo are public. Of a private repo they show only rows of the run summary, named "private repo": its counts in the check, the status of each update PR in the merger. An error on one says only that a private repo failed; Sentry gets it in full. The check's manual trigger keeps its repo input out of the log. Local runs show private repos unless given the flag.
 - CI for `baseline` itself: the Rust layer's checks, its own shared workflows by local path, and actionlint.
-- Prepare release: manual trigger with repo, branch and release type inputs. It opens the PR as the App, so its CI runs, and the App's key stays in `baseline` (Releases of Rust repos).
+- Prepare release: manual trigger with repo, branch and release type inputs, and a call by the workflow that runs when the App is assigned to an issue of the release form. It opens the PR as the App, so its CI runs, and the App's key stays in `baseline` (Releases of Rust repos).
 - Release of `baseline` and its port into `main`: the shared workflows by local path.
 - Reusable workflows: news fragment check, sticky PR comment, label sync, Rust checks, Rust release and release port.
 
@@ -327,7 +333,7 @@ exceptions:
   - private repos: refused calls become warnings and open nothing;
   - opt out with no layers; archived repos skipped; dry run writes nothing;
   - merger: guards respected; merges Dependabot's PRs and the check's updates, no other PR of the check; refuses PRs with any commit not made by their author or not verified, and PRs from forks; merges only the head commit it checked; merges only with all required checks of the release the repo follows passed; verifies checks itself on private repos; never merges failing or pending PRs.
-- **Workflow YAML** has no unit tests. It is covered by `baseline` running its own workflows in its CI, plus actionlint. No PR exercises a change to the sticky PR comment and label sync, which run only once it is on `main`, or to prepare release, the release's draft step and the release port, which only a real release runs. `baseline` builds for x86_64 Linux only, so none exercises the Rust checks and the release's builds on ARM, macOS and Windows runners either.
+- **Workflow YAML** has unit tests only for matching the files it relies on, such as the release form. It is otherwise covered by `baseline` running its own workflows in its CI, plus actionlint. No PR exercises a change to the sticky PR comment and label sync, which run only once it is on `main`, or to prepare release, the release issue, the release's draft step and the release port, which only a real release runs. `baseline` builds for x86_64 Linux only, so none exercises the Rust checks and the release's builds on ARM, macOS and Windows runners either.
 - **Prior art:** cssh-rs `xtask`, which keeps side effects behind traits and tests them against one mock "plus fakes that give it state". This spec leans fully on the stateful fake.
 
 ## Out of Scope

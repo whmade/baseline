@@ -26,7 +26,8 @@ This repo holds:
   baseline and opens PRs and issues for the drift, `automerge` merges Dependabot PRs and
   updates to a release of the baseline whose required checks passed;
 - the workflows that run both on a schedule, as a GitHub App;
-- `prepare-release.yml`, which prepares a release of any Rust repo as the same App.
+- `prepare-release.yml`, which prepares a release of any Rust repo as the same App, and
+  `release-on-issue.yml`, which runs it when the App is assigned to an issue of the release form.
 
 `docs/spec.md` is the full specification.
 
@@ -170,9 +171,19 @@ without local tooling. Preparing a release runs in this repo for all of them, pr
 included, so that the App's key stays here. These are the steps; the spec has the reasons,
 under [Releases of Rust repos](docs/spec.md#releases-of-rust-repos).
 
-1. **Prepare.** In the Actions tab of whmade/baseline, run "Prepare Release" with the repo to
-   release, the branch and the release type: `main` for a minor or major version,
-   `X.Y-maintenance` for a patch. Or with `gh`:
+1. **Prepare.** Open an issue in whmade/baseline with the
+   [release form](https://github.com/whmade/baseline/issues/new?template=release.yml): the repo
+   to release, the branch and the release type, `main` for a minor or major version,
+   `X.Y-maintenance` for a patch.
+
+   Opening the issue starts nothing: the App only comments on it, which makes it assignable.
+   Assign `whmade-baseline[bot]` to prepare the release. The issue then gets a link to the PR and
+   is closed, or a link to the run that failed; to try again, unassign the App and assign it
+   again. Only open release issues of the maintainer (`whme`) count: the workflow ignores anyone
+   else's, even with the App assigned. Whoever assigns the App needs write access to
+   whmade/baseline. The issue is public.
+
+   Without an issue, run "Prepare Release" in the Actions tab of whmade/baseline, or with `gh`:
 
    ```sh
    gh workflow run prepare-release.yml --repo whmade/baseline \
