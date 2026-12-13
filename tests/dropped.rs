@@ -370,3 +370,45 @@ fn a_file_the_untouched_bundle_pr_changed_is_restored_once_the_baseline_has_the_
     );
     assert_eq!(open_prs(&org), [1], "{out}");
 }
+
+#[test]
+fn an_untouched_bundle_pr_with_nothing_left_to_change_is_closed() {
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("drifted"));
+    let opened_by = license_and_security().file("layers/base/synced/X", "x\n");
+    let opened_by = opened_by.file("layers/base/synced/Y", "y\n");
+    opened_by.check(&mut org, &[]);
+    org.commit("drifted", &[("LICENSE", Some("Apache License\n"))]);
+    let before = org.clone();
+    let closed = "#1: bundle PR \"Adopt the baseline\"\n\n";
+
+    let dry = license().check(&mut org, &["--dry-run"]);
+
+    assert_eq!(org, before, "{dry}");
+    assert!(dry.contains(&format!("Would close {closed}")), "{dry}");
+
+    let out = license().check(&mut org, &[]);
+
+    assert!(out.contains(&format!("Closed {closed}")), "{out}");
+    assert!(open_prs(&org).is_empty(), "{out}");
+    let reason = "The baseline no longer has `SECURITY.md`, `X` and `Y` for this repo and \
+                  accepts the default branch's `LICENSE`, so this PR has nothing left to change. ";
+    assert!(
+        org.comments("drifted", 1)[0].starts_with(reason),
+        "{:?}",
+        org.comments("drifted", 1)
+    );
+}
+
+#[test]
+fn drift_that_waited_for_a_bundle_pr_with_nothing_left_goes_into_the_next_one() {
+    let mut org = FakeOrg::new("whmade").with_repo(FakeRepo::new("drifted"));
+    syncing_x("baseline\n").check(&mut org, &[]);
+
+    let closed = license().check(&mut org, &[]);
+    assert!(open_prs(&org).is_empty(), "{closed}");
+    let out = license().check(&mut org, &[]);
+
+    assert_eq!(open_prs(&org), [2], "{closed}{out}");
+    let file = [("LICENSE", "Apache License\n")];
+    assert_eq!(org.pull_request_files("drifted", 2), files(&file), "{out}");
+}

@@ -26,7 +26,7 @@ pub struct OpenPr<'a> {
     pub files: BTreeMap<String, String>,
     /// The files it was opened for that are no drift anymore, by path.
     pub settled: BTreeMap<String, Settled>,
-    /// Whether all files it was opened for are `settled`; never for a bundle PR.
+    /// Whether all files it was opened for are `settled`.
     pub nothing_left: bool,
     /// What its branch lacks of the head of the PR it is stacked on, as a run
     /// leaves it that fails between the two; `None` if it has that head.
@@ -78,8 +78,8 @@ pub struct Refresh<'a> {
 /// anymore.
 pub struct Closing {
     pub number: u64,
-    /// Its files, as the output lists them.
-    files: Vec<String>,
+    /// The PR as the output names it, such as `PR for file:X (no drift anymore)`.
+    pr: String,
     pub comment: String,
 }
 
@@ -96,8 +96,8 @@ pub fn paths(drifts: &[Drift]) -> Vec<String> {
 /// covers, by number (`reported`); in a stack, bottom first, so that each
 /// PR above a refreshed one can merge it and still show only its own files.
 /// A PR that lacks the head of the one below is refreshed with those above.
-/// A bundle PR that drift waits for (`waiting`) stays as it is:
-/// refreshed without it, its CI could call a workflow it lacks.
+/// A bundle PR that drift waits for (`waiting`) isn't refreshed: without
+/// that drift, its CI could call a workflow it lacks.
 pub fn refreshes<'a>(
     reported: &'a BTreeMap<u64, Vec<Drift>>,
     waiting: &BTreeMap<u64, Vec<Drift>>,
@@ -115,9 +115,16 @@ pub fn refreshes<'a>(
 /// The PRs among `prs` to close instead of refreshing them.
 pub fn closings(prs: &[OpenPr]) -> Vec<Closing> {
     let closed = prs.iter().filter(|pr| closes(prs, pr));
+    let named = |pr: &OpenPr| {
+        if pr.bundle {
+            return format!("bundle PR \"{}\"", pr.pull_request.title);
+        }
+        let files: Vec<String> = pr.settled.iter().map(listed).collect();
+        format!("PR for {}", files.join(" and "))
+    };
     let closing = |pr: &OpenPr| Closing {
         number: pr.pull_request.number,
-        files: pr.settled.iter().map(listed).collect(),
+        pr: named(pr),
         comment: format!(
             "{} The check closes it and keeps its branch `{}`, which you can delete.",
             reason(pr),
@@ -141,7 +148,11 @@ fn reason(pr: &OpenPr) -> String {
         let files = pr.settled.iter();
         let files = files.filter(move |(_, file)| file.in_baseline == in_baseline);
         let files: Vec<String> = files.map(|(path, _)| format!("`{path}`")).collect();
-        (!files.is_empty()).then(|| files.join(" and "))
+        let (last, others) = files.split_last()?;
+        Some(match others {
+            [] => last.clone(),
+            _ => format!("{} and {last}", others.join(", ")),
+        })
     };
     let dropped = files(false).map(|files| format!("no longer has {files} for this repo"));
     let accepted = files(true).map(|files| format!("accepts the default branch's {files}"));
@@ -308,7 +319,7 @@ impl fmt::Display for Refresh<'_> {
 /// The text after "Would close #<n>: " or "Closed #<n>: ".
 impl fmt::Display for Closing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "PR for {}", self.files.join(" and "))
+        f.write_str(&self.pr)
     }
 }
 

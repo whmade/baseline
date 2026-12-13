@@ -386,7 +386,7 @@ fn inspect<'a>(
                 }
             }
             let all_settled = pr.settled.len() == marker.check_ids.len();
-            pr.nothing_left = !pr.bundle && all_settled && !pr.settled.is_empty();
+            pr.nothing_left = all_settled && !pr.settled.is_empty();
             let drifts = reported.get(&pull_request.number);
             let fixed = drifts.map(|drifts| reporter::paths(drifts));
             for path in fixed
