@@ -15,7 +15,7 @@ A new public repo, `whmade/baseline`, defines the org standard (the baseline) an
 - A Rust CLI, `baseline`, with two jobs:
   - `baseline check` compares every repo against the baseline and reports each drift as a GitHub PR (for files) or a GitHub issue (for settings). It never changes anything by itself. Every report offers two ways out: comply with the baseline, or diverge and document why in the repo's own baseline file.
   - `baseline automerge` merges green Dependabot PRs across all repos, replacing today's per repo workflow and its personal access token.
-- Scheduled workflows that run both: the check daily, the merger hourly, both also on demand.
+- Scheduled workflows that run both: the check weekly, the merger hourly, both also on demand.
 
 A new repo needs nothing but a README. On the next run (or right away, if I trigger the check by hand) it gets one PR with every missing file and one issue listing every setting to change. After that PR merges, every later drift is reported one item at a time, and each repo records its intentional differences next to its own code.
 
@@ -24,7 +24,7 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 ### Starting a new repo
 
 1. As the maintainer, I want to create a repo in the GitHub UI with only a README and have the full setup proposed to me, so that starting a repo needs no local tooling.
-2. As the maintainer, I want to trigger the check by hand for one repo right after creating it, so that I don't wait for the daily run.
+2. As the maintainer, I want to trigger the check by hand for one repo right after creating it, so that I don't wait for the weekly run.
 3. As the maintainer, I want a new repo to get one bundled PR containing every missing starter file and synced file, so that the first setup is a single review.
 4. As the maintainer, I want a new repo to get one bundled issue listing every setting that differs from the baseline, so that I can work through the settings in one sitting.
 5. As the maintainer, I want an empty new repo to get only the `base` layer, so that a repo that won't be Rust doesn't receive Rust files I'd have to delete.
@@ -132,7 +132,7 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 
 ### Operation
 
-74. As the maintainer, I want the check to run daily and the merger hourly in the public `baseline` repo, so that they don't consume the org's exhausted private Actions minutes.
+74. As the maintainer, I want the check to run weekly and the merger hourly in the public `baseline` repo, so that they don't consume the org's exhausted private Actions minutes.
 75. As the maintainer, I want both to authenticate as a GitHub App owned by whmade whose key lives only in `baseline`, so that no credential expires and nothing personal is involved.
 76. As the maintainer, I want to run the check locally as a dry run that prints all drift without opening anything, so that I can preview the effect of a baseline change.
 77. As the maintainer, I want each run to end with a summary per repo (drift found, reported, already reported, warnings), so that I can see the state of the org at a glance.
@@ -276,7 +276,7 @@ exceptions:
 
 ### Workflows in `baseline`
 
-- Check: daily schedule, plus a manual trigger with an optional repo input.
+- Check: weekly schedule, plus a manual trigger with an optional repo input.
 - Merger: hourly schedule, plus a manual trigger.
 - CI for `baseline` itself: the Rust layer's checks, its own shared workflows by local path, and actionlint.
 - Release of `baseline`: semver tags.
