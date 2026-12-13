@@ -11,6 +11,10 @@ use crate::marker::{Kind, Marker, OpenReports, Scope};
 use crate::repo_file::{self, RepoBaselineFile, RepoStatus};
 use crate::ruleset;
 
+mod refresh;
+
+pub use refresh::{OpenPr, paths, refreshes};
+
 const BUNDLE_PR_TITLE: &str = "Adopt the baseline";
 
 /// The branch a bundle PR comes from.

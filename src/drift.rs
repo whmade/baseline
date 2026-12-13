@@ -256,7 +256,7 @@ fn differs(file: &ExpectedFile, actual: &str) -> bool {
 }
 
 /// Treats CRLF and LF line endings as equal.
-fn same_text(actual: &str, expected: &str) -> bool {
+pub fn same_text(actual: &str, expected: &str) -> bool {
     actual.replace("\r\n", "\n") == expected.replace("\r\n", "\n")
 }
 
