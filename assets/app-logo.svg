@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  baseline - GitHub App logo. A section sign, the typographic mark for a
+  section of a rulebook: baseline is the rulebook every whmade repo
+  follows. Same system as whmade's mark-avatar.svg: flat ink square
+  (GitHub crops App avatars itself), banded orange glyph drawn with the
+  percontation's 13-unit round stroke, ink sub-background halo, and a
+  safe area so the section sign still reads at 20x20 in PR timelines.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200">
+  <defs>
+    <linearGradient id="gInk" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%"   stop-color="#1F1F22"/>
+      <stop offset="100%" stop-color="#08080A"/>
+    </linearGradient>
+    <linearGradient id="topSheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%"   stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="50%"  stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="bevelOrange" x1="20" y1="10" x2="70" y2="90"
+                    gradientUnits="userSpaceOnUse">
+      <stop offset="0%"   stop-color="#FFA94D"/>
+      <stop offset="10%"  stop-color="#FFA94D"/>
+      <stop offset="10%"  stop-color="#F99E45"/>
+      <stop offset="20%"  stop-color="#F99E45"/>
+      <stop offset="20%"  stop-color="#F3933D"/>
+      <stop offset="30%"  stop-color="#F3933D"/>
+      <stop offset="30%"  stop-color="#ED8935"/>
+      <stop offset="40%"  stop-color="#ED8935"/>
+      <stop offset="40%"  stop-color="#E67E2D"/>
+      <stop offset="50%"  stop-color="#E67E2D"/>
+      <stop offset="50%"  stop-color="#E07325"/>
+      <stop offset="60%"  stop-color="#E07325"/>
+      <stop offset="60%"  stop-color="#DA681C"/>
+      <stop offset="70%"  stop-color="#DA681C"/>
+      <stop offset="70%"  stop-color="#D45D14"/>
+      <stop offset="80%"  stop-color="#D45D14"/>
+      <stop offset="80%"  stop-color="#CE520C"/>
+      <stop offset="90%"  stop-color="#CE520C"/>
+      <stop offset="90%"  stop-color="#C84804"/>
+      <stop offset="100%" stop-color="#C84804"/>
+    </linearGradient>
+    <filter id="inkSubBgHalo" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="3.5" result="b"/>
+      <feFlood flood-color="#000000" flood-opacity="0.9" result="c"/>
+      <feComposite in="c" in2="b" operator="in" result="h"/>
+      <feMerge>
+        <feMergeNode in="h"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <rect x="0" y="0" width="200" height="200" fill="url(#gInk)"/>
+  <rect x="0" y="0" width="200" height="200" fill="url(#topSheen)" opacity="0.5"/>
+
+  <g transform="translate(30, 30) scale(1.4)" filter="url(#inkSubBgHalo)">
+    <path d="M 63 20 A 15 12 0 1 0 50 38 A 15 12 0 0 1 50 62" stroke="url(#bevelOrange)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <path d="M 50 38 A 15 12 0 0 0 50 62 A 15 12 0 1 1 37 80" stroke="url(#bevelOrange)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </g>
+</svg>
