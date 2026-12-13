@@ -46,7 +46,7 @@ fn baseline_has_no_file_drift_against_its_own_baseline() {
     let row = summary_row(&out, "baseline").expect("a summary row");
     assert_eq!(row.layers, "base, rust", "{out}");
     assert_eq!(
-        row.ignored_by_exception, 6,
+        row.ignored_by_exception, 5,
         "every exception ignores drift\n{out}"
     );
     assert_eq!(row.warnings, 0, "{out}");

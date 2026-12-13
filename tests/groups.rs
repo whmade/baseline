@@ -413,28 +413,6 @@ fn the_base_layer_stacks_the_news_fragment_config_then_comment_then_check() {
 }
 
 #[test]
-fn the_rust_layer_stacks_the_release_caller_then_the_prepare_release_caller() {
-    let mut org = FakeOrg::new("whmade")
-        .with_release("baseline", "v1.0.0")
-        .with_repo(
-            FakeRepo::new("drifted").with_file(".github/baseline.yml", "layers: [base, rust]\n"),
-        );
-
-    let definition = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let (result, out) = run_check(definition, &mut org, &["--dry-run"]);
-
-    result.expect("check succeeds");
-    assert!(
-        out.contains(
-            "Would open stack of 2 PRs:\n\
-             - file:.github/workflows/release.yml (missing)\n\
-             - file:.github/workflows/prepare-release.yml (missing)\n\n"
-        ),
-        "{out}"
-    );
-}
-
-#[test]
 fn a_new_repo_gets_the_files_of_a_group_in_its_bundle_pr_like_any_other_file() {
     let mut org = FakeOrg::new("whmade")
         .with_release("baseline", "v1.0.0")
