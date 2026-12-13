@@ -34,15 +34,28 @@ Generate a private key on the App's page and note its **Client ID** (not the App
 
 ### The variable and the secret
 
-Both live in whmade/baseline only, nowhere else:
+Both live at org level, visible to all repos, since Rust repos prepare their releases
+as the App (see [Release](#release)):
 
 ```sh
-gh variable set BASELINE_APP_CLIENT_ID --repo whmade/baseline --body <client-id>
-gh secret set BASELINE_APP_PRIVATE_KEY --repo whmade/baseline < <app>.private-key.pem
+gh auth refresh -s admin:org
+gh variable set BASELINE_APP_CLIENT_ID --org whmade --visibility all --body <client-id>
+gh secret set BASELINE_APP_PRIVATE_KEY --org whmade --visibility all < <app>.private-key.pem
 ```
 
-The workflows mint a short-lived installation token for whmade from them on every run
-(`actions/create-github-app-token`). Delete the key file afterwards.
+On the Free plan, private repos don't get org variables and secrets. A private Rust repo
+sets both itself:
+
+```sh
+gh variable set BASELINE_APP_CLIENT_ID --repo whmade/<repo> --body <client-id>
+gh secret set BASELINE_APP_PRIVATE_KEY --repo whmade/<repo> < <app>.private-key.pem
+```
+
+A repo's own value wins over the org's, so delete the ones a public repo still has, or a new
+key at org level won't reach it. Delete the key file afterwards.
+
+The workflows mint a short-lived installation token from the variable and the secret on
+every run (`actions/create-github-app-token`).
 
 ### This repo's settings
 
@@ -123,26 +136,78 @@ gh workflow enable automerge.yml --repo whmade/baseline
 
 ## Release
 
-Releases are `vX.Y.Z` tags. On such a tag, `release.yml` builds the CLI for six targets and
-publishes a GitHub release with generated notes. Only tags of the form
-`v<major>.<minor>.<patch>` release; a PR that changes the release workflows, or a manual
-run, builds without publishing.
+Every repo with the rust layer's release callers, this one included, releases the same way,
+without local tooling. These are the steps; the spec has the reasons, under
+[Releases of Rust repos](docs/spec.md#releases-of-rust-repos).
 
-The first release, `v0.1.0`, waits for the shared release workflows of
-[#158](https://github.com/whmade/baseline/issues/158), which prepare each release from the
-Actions tab instead of a tag pushed by hand.
+1. **Prepare.** In the Actions tab, run "Prepare Release" on `main` for a minor or major
+   version, or on `X.Y-maintenance` for a patch. Or with `gh`:
+
+   ```sh
+   gh workflow run prepare-release.yml --repo whmade/<repo> --ref main -f release-type=minor
+   gh workflow run prepare-release.yml --repo whmade/<repo> --ref 0.1-maintenance -f release-type=patch
+   ```
+
+   It opens two PRs named "Version X.Y.Z" and creates `X.Y-maintenance` from `main` if it is
+   missing. A repo without any `vX.Y.Z` tag or release, drafts included, releases the version
+   in its `Cargo.toml` as is.
+2. **Merge both PRs.**
+   - The one into `X.Y-maintenance` sets the version and turns the news fragments into the
+     version's `CHANGELOG.md` section. Merging it starts the release.
+   - The one into `main` ports the release: it raises the version if it is lower, deletes the
+     used-up news fragments and adds the changelog section. Merge it before preparing the next
+     release from `main`. It carries no fixes: a fix made on a maintenance branch needs its own
+     PR into `main`.
+3. **Publish the draft.** `release.yml` builds six targets and drafts the release `vX.Y.Z`
+   with an archive and its `.sha256` per target, and the changelog section as notes. Review it
+   on the Releases page and publish it. For a patch of an older minor version, untick "Set as
+   the latest release"; in baseline the check would otherwise pin callers to that patch.
+
+Publishing creates the tag `vX.Y.Z`, and only then does Dependabot see the release. Never push
+such a tag by hand: it starts no release, but Dependabot and "Prepare Release" take the
+version as released.
+
+To prepare a version again while neither of its PRs is merged, close both and delete the
+branches `release-X.Y.Z` and `release-X.Y.Z-main` first. If one is merged, merge the other.
+A minor or major version starts from `main` again, so its new PR also updates the
+`X.Y-maintenance` of the first attempt to `main`.
+
+A PR that changes `release.yml`, or a manual run of it, builds without releasing.
+
+To verify a downloaded archive (only public repos have the attestation):
+
+```sh
+sha256sum -c <archive>.sha256
+gh attestation verify <archive> --repo whmade/<repo> --signer-repo whmade/baseline
+```
+
+### What a release of baseline changes in the other repos
 
 Callers pin an exact release. An older pin alone isn't drift: on its next weekly run after
 a release, Dependabot opens one grouped PR per repo that moves the pins, and the merger
 merges it the next morning once its checks pass. When a caller's content changes, the
 check's PR pins the latest release with it.
 
+If a release's workflow needs a new permission, a repo's caller must grant it before or
+together with the new pin (the spec says why, under [Callers and
+versions](docs/spec.md#callers-and-versions)). The check's PR does that; Dependabot's PR
+moves only the pin. The synced `release.yml` grants `contents: write`, `id-token: write` and
+`attestations: write` from `v0.1.0` on; a repo with its own `release.yml` that calls the
+reusable workflow must grant them too.
+
 ## This repo's CI
 
 This repo runs its own reusable workflows by local path
-(`uses: ./.github/workflows/reusable-<name>.yml`), so its PRs exercise a workflow change
-before it is released. Its callers therefore differ from the ones the check syncs, and
+(`uses: ./.github/workflows/reusable-<name>.yml`), so its PRs exercise most workflow
+changes before they are released. Its callers therefore differ from the ones the check syncs, and
 `.github/baseline.yml` declares one ignore exception for each of them.
+
+PRs don't cover these; a change to them is first tried after it is merged:
+
+- preparing and drafting a release, by the next release: a PR that changes the release
+  workflow only builds the archives;
+- the sticky PR comment, by the next PR: `post-pr-comment.yml` always runs as it is on `main`;
+- the label sync, by the next change to `.github/labels.yml` on `main` or a manual run.
 
 Pre-submit CI runs the Rust checks and actionlint. The actionlint version in
 `.github/workflows/pre-submit.yml` is pinned by hand: Dependabot can't bump it, so update it
@@ -151,8 +216,8 @@ when actionlint releases.
 ## Rollout
 
 1. Set up the App, the variable and the secret (above).
-2. Cut `v0.1.0` with the release workflows of #158 once they land (see [Release](#release));
-   the check fails until a release exists.
+2. Cut `v0.1.0` (see [Release](#release)): prepare a minor release from `main`, merge the two
+   "Version 0.1.0" PRs and publish the draft. The check fails until the release is published.
 3. Run the check by hand once, as a dry run first if you like.
 
 On the first run every repo without `.github/baseline.yml` is new: it gets one bundle PR,
