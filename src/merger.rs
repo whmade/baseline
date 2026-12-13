@@ -218,7 +218,8 @@ fn required_checks(
             };
             // An unknown check id can't loosen the required checks.
             let exception_problems = file.exception_problems(|_| true);
-            if file.release_problem(repo).is_some() || !exception_problems.is_empty() {
+            let release_problem = file.release_problem(repo, |release| releases.may_have(release));
+            if release_problem.is_some() || !exception_problems.is_empty() {
                 return Ok(None);
             }
             file

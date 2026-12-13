@@ -100,6 +100,20 @@ fn a_new_repo_is_compared_with_the_latest_release() {
 }
 
 #[test]
+fn a_repo_following_a_release_baseline_does_not_have_gets_an_issue() {
+    let mut org = org_with(repo_following("v1.11.0"));
+
+    let out = check(&mut org, &[]);
+
+    let [issue] = org.issues("app") else {
+        panic!("{out}")
+    };
+    let problem = "- baseline has no release `v1.11.0`\n";
+    assert!(issue.body.contains(problem), "{}", issue.body);
+    assert!(org.pull_requests("app").is_empty(), "{out}");
+}
+
+#[test]
 fn baseline_itself_is_compared_with_its_unreleased_definition() {
     let repo = FakeRepo::new("baseline").with_file(".github/baseline.yml", "layers: [base]\n");
     let mut org = org_with(repo);

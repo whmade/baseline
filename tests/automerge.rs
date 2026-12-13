@@ -157,6 +157,10 @@ fn a_repo_with_an_invalid_baseline_file_requires_unknown_checks() {
         .with_repo(
             FakeRepo::new("no-release").with_file(".github/baseline.yml", "layers: [base]\n"),
         )
+        .with_repo(
+            FakeRepo::new("unknown-release")
+                .with_file(".github/baseline.yml", "release: v9.9.9\nlayers: [base]\n"),
+        )
         .with_repo(FakeRepo::new("wrong-value").with_file(
             ".github/baseline.yml",
             &baseline_file("    expected: true\n    reason: no CI here\n"),
@@ -172,6 +176,7 @@ fn a_repo_with_an_invalid_baseline_file_requires_unknown_checks() {
         "unreadable",
         "unknown-layer",
         "no-release",
+        "unknown-release",
         "wrong-value",
         "no-reason",
     ] {
