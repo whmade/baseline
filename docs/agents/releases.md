@@ -11,9 +11,9 @@ maintainer's account opens it, and whoever assigns the bot needs write access to
 `whmade/baseline`. `gh api user --jq .login` shows the account you use; if it
 isn't the maintainer's, stop and tell the user.
 
-The user can also open it with the
-[release form](https://github.com/whmade/baseline/issues/new?template=release.yml&title=Release%20baseline&repo-to-release=baseline).
-Then continue with step 3.
+If the
+[release form](https://github.com/whmade/baseline/issues/new?template=release.yml&title=Release%20baseline&repo-to-release=baseline)
+lists `baseline`, the user can also open the issue there. Then continue with step 3.
 
 1. Write the body to `.scratch/release/issue.md`, keeping the headings and
    their order, since the workflow reads the values below them:
