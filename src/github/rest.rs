@@ -174,12 +174,13 @@ impl RestOrg {
     }
 
     /// Writes `commit`, which also deletes `deleted`, on `head` in the repo at
-    /// `path`, marked as the check's ([`marked_message`]); returns its sha
-    /// and moves no branch.
+    /// `path`, with `merged` as its second parent if given, marked as the
+    /// check's ([`marked_message`]); returns its sha and moves no branch.
     fn write_commit(
         &self,
         path: &str,
         head: &str,
+        merged: Option<&str>,
         commit: &Commit,
         deleted: &[String],
     ) -> anyhow::Result<String> {
@@ -195,7 +196,8 @@ impl RestOrg {
         let tree: Sha = self.send(Method::POST, &format!("{path}/git/trees"), &tree)?;
         let message = marked_message(&commit.message, &tree.sha);
         // Without author and committer, an App's commit is signed by GitHub.
-        let new_commit = json!({"message": message, "tree": tree.sha, "parents": [head]});
+        let parents: Vec<&str> = std::iter::once(head).chain(merged).collect();
+        let new_commit = json!({"message": message, "tree": tree.sha, "parents": parents});
         let new_commit: Sha =
             self.send(Method::POST, &format!("{path}/git/commits"), &new_commit)?;
         Ok(new_commit.sha)
@@ -546,7 +548,7 @@ impl GitHub for RestOrg {
         let path = self.repo_path(&repo.name);
         let default_branch = &repo.default_branch;
         let head: RefJson = self.get(&format!("{path}/git/ref/heads/{default_branch}"))?;
-        let new_commit = self.write_commit(&path, &head.object.sha, commit, deleted)?;
+        let new_commit = self.write_commit(&path, &head.object.sha, None, commit, deleted)?;
         let branch = json!({"ref": format!("refs/heads/{name}"), "sha": new_commit});
         let _: Value = self.send(Method::POST, &format!("{path}/git/refs"), &branch)?;
         Ok(())
@@ -556,7 +558,9 @@ impl GitHub for RestOrg {
     /// to it without force.
     fn update_branch(&mut self, repo: &Repo, update: &BranchUpdate) -> anyhow::Result<String> {
         let path = self.repo_path(&repo.name);
-        let new_commit = self.write_commit(&path, &update.head, &update.commit, &update.deleted)?;
+        let merged = update.merged.as_deref();
+        let new_commit =
+            self.write_commit(&path, &update.head, merged, &update.commit, &update.deleted)?;
         let branch = format!("{path}/git/refs/heads/{}", update.branch);
         let moved = json!({"sha": new_commit, "force": false});
         let _: Value = self.send(Method::PATCH, &branch, &moved)?;

@@ -58,6 +58,11 @@ pub struct BranchUpdate {
     /// The commit the check found at the head of `branch`, which becomes the
     /// new commit's parent.
     pub head: String,
+    /// The commit the new one merges, its second parent: in a stack, the
+    /// refreshed head of the branch below. No files are merged: the new tree
+    /// is `head`'s with `commit` and `deleted` applied, so these must also
+    /// make each change `merged` has over `head`, or the merge reverts it.
+    pub merged: Option<String>,
     pub commit: Commit,
     /// The files `commit` deletes, each of which must exist at `head`.
     pub deleted: Vec<String>,
@@ -317,12 +322,13 @@ pub trait GitHub {
         deleted: &[String],
     ) -> anyhow::Result<()>;
 
-    /// Adds `update.commit` to its branch on top of `update.head` and returns
-    /// the new commit's sha. Moves the branch without force (`PATCH
-    /// git/refs/heads/<branch>` with `"force": false`), which GitHub refuses
-    /// unless the move is a fast forward: if anyone pushed commits to the
-    /// branch since the check found `update.head` there, the update fails
-    /// instead of dropping them. The only write that moves an existing branch.
+    /// Adds `update.commit` to its branch on top of `update.head`, merging
+    /// `update.merged` if given, and returns the new commit's sha. Moves the
+    /// branch without force (`PATCH git/refs/heads/<branch>` with `"force":
+    /// false`), which GitHub refuses unless the move is a fast forward: if
+    /// anyone pushed commits to the branch since the check found
+    /// `update.head` there, the update fails instead of dropping them. The
+    /// only write that moves an existing branch.
     fn update_branch(&mut self, repo: &Repo, update: &BranchUpdate) -> anyhow::Result<String>;
 
     /// Opens `pr` into `repo`'s default branch and returns its number.
