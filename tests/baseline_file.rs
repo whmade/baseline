@@ -234,6 +234,21 @@ fn an_exception_expecting_a_file_content_gets_an_issue() {
 }
 
 #[test]
+fn an_exception_expecting_a_release_gets_an_issue() {
+    let body = invalid_file_issue(&with_exceptions(
+        "release:v1.1.0\n    expected: v1.0.0\n    reason: why",
+    ));
+
+    assert!(
+        body.contains(
+            ":\n\n- the exception for `release:v1.1.0` has an `expected` value, \
+             but a release can only be ignored\n\n"
+        ),
+        "{body}"
+    );
+}
+
+#[test]
 fn an_exception_with_a_misspelled_key_gets_an_issue() {
     let body = invalid_file_issue(&with_exceptions(
         "setting:has_wiki\n    expectd: true\n    reason: why",

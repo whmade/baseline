@@ -119,12 +119,18 @@ impl UpdatePr {
              \n\
              ## Diverge\n\
              \n\
-             To stay on {from}, leave this PR open. The check offers no other \
-             update until the next release.\n\
+             To stay on {from} until the next release, close this PR and add \
+             this exception with your reason to `{file}`, under its \
+             `exceptions:` key if it already has one:\n\
+             \n\
+             ```yaml\n\
+             {snippet}\
+             ```\n\
              \n\
              {marker}",
             id = self.check_id(),
             file = repo_file::PATH,
+            snippet = repo_file::exceptions_snippet(&[(self.check_id(), None)]),
         )
     }
 }
