@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use super::{file_deletion, file_write};
+use crate::check_id::CheckId;
 use crate::drift::{self, Drift};
 use crate::github::{BranchUpdate, Commit, PullRequest};
 
@@ -20,8 +21,11 @@ pub struct OpenPr<'a> {
     /// once anyone else committed to it, and for a PR the check didn't open.
     pub untouched_head: Option<String>,
     /// The files at its head that the fix of its drift writes or deletes,
-    /// and those among `lacked`, by path, where they exist.
+    /// and those among `dropped` and `lacked`, by path, where they exist.
     pub files: BTreeMap<String, String>,
+    /// The files it was opened for that the baseline no longer has, retired
+    /// ones included unless they are drift, as the default branch has them.
+    pub dropped: Changes,
     /// What its branch lacks of the head of the PR it is stacked on, as a run
     /// leaves it that fails between the two; `None` if it has that head.
     pub lacked: Option<Changes>,
@@ -40,8 +44,9 @@ impl OpenPr<'_> {
 }
 
 /// One commit to an untouched PR whose files no longer fix its drift the
-/// way the baseline now renders it, or whose branch lacks the head of the PR
-/// it is stacked on, as after a refresh of that one.
+/// way the baseline now renders it, which changes a file the baseline
+/// dropped, or whose branch lacks the head of the PR it is stacked on, as
+/// after a refresh of that one.
 pub struct Refresh<'a> {
     pub number: u64,
     /// The PR's title, if it is the bundle PR.
@@ -51,6 +56,9 @@ pub struct Refresh<'a> {
     pub below: Option<u64>,
     /// The drift whose fix the refresh updates.
     drifts: Vec<&'a Drift>,
+    /// The paths of the files it restores to the default branch's, since the
+    /// baseline no longer has them.
+    dropped: Vec<String>,
     pub update: BranchUpdate,
 }
 
@@ -101,9 +109,9 @@ fn stack<'a>(
     refreshes.extend(above);
 }
 
-/// The refresh of `pr`, if it needs one: for its outdated files, or to merge
-/// the PR below, whose changes it then writes too: those `pr` lacks, and
-/// those of `below`, its refresh.
+/// The refresh of `pr`, if it needs one: for its outdated or dropped files,
+/// or to merge the PR below, whose changes it then writes too: those `pr`
+/// lacks, and those of `below`, its refresh.
 fn refresh<'a>(
     reported: &'a BTreeMap<u64, Vec<Drift>>,
     prs: &[OpenPr],
@@ -117,13 +125,20 @@ fn refresh<'a>(
     let drifts: Vec<&Drift> = file_drifts(drifts)
         .filter(|d| outdated(d, &pr.files))
         .collect();
-    let outdated = !drifts.is_empty() || pr.lacked.is_some();
+    let dropped = pr.dropped.iter();
+    let restored: Changes = dropped
+        .filter(|(path, content)| pr.files.get(*path) != content.as_ref())
+        .map(|(path, content)| (path.clone(), content.clone()))
+        .collect();
+    let outdated = !drifts.is_empty() || !restored.is_empty() || pr.lacked.is_some();
     if below.is_none() && !(outdated && untouched(prs, pr)) {
         return None;
     }
     let mut changes = pr.lacked.clone().unwrap_or_default();
     changes.extend(below.map(changes_of).unwrap_or_default());
     changes.extend(drifts.iter().filter_map(|drift| fix(drift)));
+    let dropped = restored.keys().cloned().collect();
+    changes.extend(restored);
     let merges = below.is_some() || pr.lacked.is_some();
     let below = prs.iter().find(|below| merges && pr.is_on(below));
     let deletions = changes.iter().filter(|(_, content)| content.is_none());
@@ -145,6 +160,7 @@ fn refresh<'a>(
         bundle_title: pr.bundle.then(|| pr.pull_request.title.clone()),
         below: below.map(|below| below.pull_request.number),
         drifts,
+        dropped,
         update,
     })
 }
@@ -192,18 +208,22 @@ fn outdated(drift: &Drift, files: &BTreeMap<String, String>) -> bool {
 /// The text after "Would refresh #<n>: " or "Refreshed #<n>: ".
 impl fmt::Display for Refresh<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let (true, Some(below)) = (self.drifts.is_empty(), self.below) {
+        let drifts = self.drifts.iter().map(ToString::to_string);
+        let dropped = self.dropped.iter();
+        let dropped =
+            dropped.map(|path| format!("{} (no longer in the baseline)", CheckId::file(path)));
+        let files: Vec<String> = drifts.chain(dropped).collect();
+        if let (true, Some(below)) = (files.is_empty(), self.below) {
             return write!(f, "PR stacked on #{below}");
         }
         let Some(title) = &self.bundle_title else {
-            let drifts: Vec<String> = self.drifts.iter().map(ToString::to_string).collect();
-            return write!(f, "PR for {}", drifts.join(" and "));
+            return write!(f, "PR for {}", files.join(" and "));
         };
-        let count = self.drifts.len();
-        let files = if count == 1 { "file" } else { "files" };
-        write!(f, "bundle PR \"{title}\", updating {count} {files}:")?;
-        for drift in &self.drifts {
-            write!(f, "\n- {drift}")?;
+        let count = files.len();
+        let label = if count == 1 { "file" } else { "files" };
+        write!(f, "bundle PR \"{title}\", updating {count} {label}:")?;
+        for file in files {
+            write!(f, "\n- {file}")?;
         }
         Ok(())
     }

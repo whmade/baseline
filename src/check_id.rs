@@ -41,7 +41,12 @@ impl CheckId {
 
     /// Whether the id names a file.
     pub fn is_file(&self) -> bool {
-        self.0.starts_with("file:")
+        self.path().is_some()
+    }
+
+    /// The path of the file the id names, if it names one.
+    pub fn path(&self) -> Option<&str> {
+        self.0.strip_prefix("file:")
     }
 }
 
