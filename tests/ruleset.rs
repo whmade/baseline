@@ -683,11 +683,11 @@ fn the_ruleset_requires_the_checks_the_ci_and_the_news_fragment_check_report() {
         .into_iter()
         .filter(|(_, job)| {
             let uses = job["uses"].as_str().unwrap_or_default();
-            uses.starts_with("whmade/baseline/.github/workflows/news-fragment-check.yml@")
+            uses.starts_with("whmade/baseline/.github/workflows/reusable-news-fragment-check.yml@")
         })
         .map(|(name, _)| name)
         .collect();
-    let called = yaml(".github/workflows/news-fragment-check.yml");
+    let called = yaml(".github/workflows/reusable-news-fragment-check.yml");
     let [caller_job] = caller_jobs[..] else {
         panic!("one job calls the news fragment check: {caller_jobs:?}")
     };
