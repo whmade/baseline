@@ -69,11 +69,12 @@ pub struct FakeRepo {
     has_stacked_prs: bool,
 }
 
-/// A PR as Dependabot opens one, for `FakeRepo::with_dependabot_pull_request`.
+/// A PR as Dependabot or the check opens one, for `FakeRepo::with_dependabot_pull_request`.
 /// Each method changes one thing the merger checks.
 #[derive(Clone, Debug)]
 pub struct DependabotPr {
     title: String,
+    body: String,
     author: String,
     base: String,
     labels: Vec<String>,
@@ -561,7 +562,7 @@ impl FakeRepo {
             head,
             base: pr.base,
             title: pr.title,
-            body: String::new(),
+            body: pr.body,
             author: pr.author,
             draft: pr.draft,
             labels: pr.labels,
@@ -697,6 +698,7 @@ impl DependabotPr {
     pub fn new(title: &str, head_sha: &str) -> Self {
         Self {
             title: title.to_string(),
+            body: String::new(),
             author: "dependabot[bot]".to_string(),
             base: DEFAULT_BRANCH.to_string(),
             labels: vec![
@@ -709,6 +711,23 @@ impl DependabotPr {
             push_before_merge: None,
             failed_merge: None,
         }
+    }
+
+    /// As the check opens one in CI: by the baseline App, with its commit
+    /// `head_sha`, its label and the report marker for `check_id`.
+    pub fn of_the_check(title: &str, head_sha: &str, check_id: &str) -> Self {
+        let app = "whmade-baseline[bot]";
+        let commit = PullRequestCommit {
+            author: Some(app.to_string()),
+            ..dependabot_commit(head_sha)
+        };
+        Self {
+            body: format!("<!-- baseline-report item\n{check_id}\n-->\n"),
+            commits: vec![commit],
+            ..Self::new(title, head_sha)
+        }
+        .by(app)
+        .labeled(&["no-news-fragment-needed"])
     }
 
     /// Opened by `login` instead.

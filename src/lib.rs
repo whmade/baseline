@@ -41,7 +41,8 @@ pub struct Cli {
 pub enum Command {
     /// Compare repos with the baseline and report the drift.
     Check(check::Options),
-    /// Merge the Dependabot PRs whose required checks passed.
+    /// Merge the update PRs whose required checks passed: Dependabot's and the
+    /// check's, which move a repo to another release of the baseline.
     Automerge(merger::Options),
 }
 

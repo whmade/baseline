@@ -30,7 +30,7 @@ jobs:
           client-id: ${{ vars.BASELINE_APP_CLIENT_ID }}
           private-key: ${{ secrets.BASELINE_APP_PRIVATE_KEY }}
           owner: whmade
-      - name: Merge the green Dependabot PRs of whmade
+      - name: Merge the green update PRs of whmade
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
