@@ -29,6 +29,8 @@ jobs:
       - name: Merge the green Dependabot PRs of whmade
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          SENTRY_ENVIRONMENT: github-actions
         run: |
           set -o pipefail
           target/release/baseline automerge 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"

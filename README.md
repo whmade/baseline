@@ -33,17 +33,25 @@ Install it on whmade with "All repositories", which also covers repos created la
 
 Generate a private key on the App's page and note its **Client ID** (not the App ID).
 
-### The variable and the secret
+### The variable and the secrets
 
-Both live in whmade/baseline only, nowhere else:
+They live in whmade/baseline only, nowhere else:
 
 ```sh
 gh variable set BASELINE_APP_CLIENT_ID --repo whmade/baseline --body <client-id>
 gh secret set BASELINE_APP_PRIVATE_KEY --repo whmade/baseline < <app>.private-key.pem
+gh secret set SENTRY_DSN --repo whmade/baseline  # optional, asks for the value
 ```
 
-The workflows mint a short-lived installation token from them on every run
+The workflows mint a short-lived installation token from the first two on every run
 (`actions/create-github-app-token`). Delete the key file afterwards.
+
+`SENTRY_DSN` is the DSN of a Sentry project. With it, the CLI sends Sentry an event for an
+error that ends the check or the merger, a panic and each PR the merger failed to merge.
+Without it nothing is sent. A workflow step that fails before the CLI starts, such as the
+build or minting the token, isn't reported. The workflows set the Sentry environment
+`github-actions`; a local run with `SENTRY_DSN` set reports as `production` unless you set
+`SENTRY_ENVIRONMENT`.
 
 ### This repo's settings
 
@@ -232,7 +240,7 @@ when actionlint releases.
 
 ## Rollout
 
-1. Set up the App, the variable and the secret (above).
+1. Set up the App, the variable and the secrets (above).
 2. Cut `v0.1.0` (see [Release](#release)): prepare a minor release of `baseline` from `main`,
    merge the two "Version 0.1.0" PRs and publish the draft. The check fails until the release
    is published.
