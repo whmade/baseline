@@ -39,3 +39,11 @@ These replace the matching step of any plugin skill:
   command as plain text, and the Skill tool refuses them.
 - **Research findings**: issue comments only, no file in the repo, as
   described in `docs/agents/issue-tracker.md`.
+
+## Pull requests
+
+PRs that build on each other form a **native GitHub PR stack**. Open each
+on the branch of the PR below it, then link them, bottom first, with
+`gh stack link <pr> <pr>...`; the base branches alone don't make a stack.
+Done when `gh api repos/whmade/baseline/stacks` lists all of them, in
+order, under one open stack.
