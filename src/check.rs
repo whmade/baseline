@@ -9,8 +9,8 @@ use crate::check_id::CheckId;
 use crate::definition::Definition;
 use crate::drift::{self, Drift, RepoState};
 use crate::github::{
-    GitHub, Opened, PullRequest, PullRequestCommit, RefusedByPlan, Repo, Setting, SettingValue,
-    StackedPullRequest, Visibility, numbered,
+    Commit, GitHub, NewPullRequest, Opened, PullRequest, PullRequestCommit, RefusedByPlan, Repo,
+    Setting, SettingValue, StackedPullRequest, Visibility, numbered,
 };
 use crate::marker::{Kind, Marker, OpenReports, Scope};
 use crate::repo_file::{RepoBaselineFile, RepoStatus};
@@ -387,13 +387,13 @@ fn execute(
     let prs = match action {
         Action::OpenBundlePr(bundle) => {
             let branch = free_branch(github, repo, reporter::BUNDLE_BRANCH)?;
-            github.create_branch_deleting(repo, &branch, &bundle.commit(), &bundle.deleted())?;
-            Opened::one(github.open_pull_request(repo, &bundle.pull_request(branch))?)
+            let pr = bundle.pull_request(branch);
+            open_pr(github, repo, &pr, &bundle.commit(), &bundle.deleted())?
         }
         Action::OpenPr(pr) => {
             let branch = free_branch(github, repo, &pr.branch())?;
-            github.create_branch_deleting(repo, &branch, &pr.commit(), &pr.deleted())?;
-            Opened::one(github.open_pull_request(repo, &pr.pull_request(branch))?)
+            let pull_request = pr.pull_request(branch);
+            open_pr(github, repo, &pull_request, &pr.commit(), &pr.deleted())?
         }
         Action::OpenBundleIssue(bundle) => {
             let body = bundle.body(repo, expected_settings);
@@ -434,6 +434,24 @@ fn execute(
         })?;
     }
     Ok(prs)
+}
+
+/// Opens `pr` from its new branch, which holds `commit` without `deleted`.
+/// If only the PR fails, the error names the branch: the check never deletes
+/// one.
+fn open_pr(
+    github: &mut impl GitHub,
+    repo: &Repo,
+    pr: &NewPullRequest,
+    commit: &Commit,
+    deleted: &[String],
+) -> anyhow::Result<Opened> {
+    let branch = &pr.head;
+    github.create_branch_deleting(repo, branch, commit, deleted)?;
+    let number = github.open_pull_request(repo, pr).with_context(|| {
+        format!("created the branch `{branch}`, but opening its PR failed; delete the branch")
+    })?;
+    Ok(Opened::one(number))
 }
 
 /// `name`, or `name-2`, `name-3`, ... if taken: the branch of an earlier,

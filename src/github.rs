@@ -68,6 +68,34 @@ pub fn numbered(numbers: &[u64]) -> String {
     numbers.join(", ")
 }
 
+/// `error`, which ended opening a stack of `prs`, with what is left on
+/// GitHub: the `opened` PRs, by number, and the branches of the first
+/// `branches` PRs.
+pub fn partway(
+    error: anyhow::Error,
+    prs: &[StackedPullRequest],
+    opened: &[u64],
+    branches: usize,
+) -> anyhow::Error {
+    let heads = prs[..branches].iter().map(|pr| &pr.pull_request.head);
+    let heads: Vec<String> = heads.map(|head| format!("`{head}`")).collect();
+    let label = match branches {
+        0 => return error,
+        1 => "branch",
+        _ => "branches",
+    };
+    let opened = match opened {
+        [] => "none".to_string(),
+        opened => numbered(opened),
+    };
+    error.context(format!(
+        "opened {opened} of the stack's {} PRs and created the {label} {}; finish the stack by \
+         hand or delete the branches without a PR",
+        prs.len(),
+        heads.join(", "),
+    ))
+}
+
 /// What the check opened: a PR, an issue, or a stack's PRs bottom first.
 #[derive(Debug)]
 pub struct Opened {
@@ -374,7 +402,8 @@ pub trait GitHub {
     /// below (the default branch for the bottom one), and merges into it.
     /// Then links them (`POST /repos/{owner}/{repo}/stacks`), or leaves them
     /// chained where the repo has no stacked PRs, and says which. Fails if a
-    /// head branch exists.
+    /// head branch exists; an error partway names the PRs it opened and the
+    /// branches it created ([`partway`]).
     fn open_stack(&mut self, repo: &Repo, prs: &[StackedPullRequest]) -> anyhow::Result<Opened>;
 
     /// Adds `labels` to PR `number` of `repo`, keeping the labels it has:
