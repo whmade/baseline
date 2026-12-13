@@ -673,8 +673,17 @@ impl GitHub for RestOrg {
             base = branch;
         }
         let body = json!({"pull_requests": numbers});
-        let linked: anyhow::Result<Value> =
-            self.send(Method::POST, &format!("{path}/stacks"), &body);
+        // The PRs were just opened, so the repo exists: a 404 means it has no stacked PRs.
+        let linked = self.request(
+            Method::POST,
+            &format!("{path}/stacks"),
+            JSON,
+            Some(&body),
+            |response| match response.status {
+                404 => Ok(()),
+                _ => success(response).map(drop),
+            },
+        );
         linked.with_context(|| {
             let opened = numbered(&numbers);
             format!("opened {opened}, but linking them failed; finish the stack by hand")
