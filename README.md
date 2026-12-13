@@ -181,29 +181,35 @@ under [Releases of Rust repos](docs/spec.md#releases-of-rust-repos).
      -f repo=<repo> -f branch=0.1-maintenance -f release-type=patch
    ```
 
-   It opens two PRs named "Version X.Y.Z" in that repo and creates `X.Y-maintenance` from
-   `main` if it is missing. A repo without any `vX.Y.Z` tag or release, drafts included,
+   It opens the PR "Version X.Y.Z" into `X.Y-maintenance` in that repo, and creates that branch
+   from `main` if it is missing. A repo without any `vX.Y.Z` tag or release, drafts included,
    releases the version in its `Cargo.toml` as is. The run's log is public, also for a
    private repo.
-2. **Merge both PRs.**
-   - The one into `X.Y-maintenance` sets the version and turns the news fragments into the
-     version's `CHANGELOG.md` section. Merging it starts the release.
-   - The one into `main` ports the release: it raises the version if it is lower, deletes the
-     used-up news fragments and adds the changelog section. Merge it before preparing the next
-     release from `main`. It carries no fixes: a fix made on a maintenance branch needs its own
-     PR into `main`.
+2. **Merge the PR.** It sets the version and turns the news fragments into the version's
+   `CHANGELOG.md` section. Merging it starts the release.
 3. **Publish the draft.** `release.yml` builds the repo's targets and drafts the release `vX.Y.Z`
    with an archive and its `.sha256` per target, and the changelog section as notes. Review it
    on the Releases page and publish it. For a patch of an older minor version, untick "Set as
    the latest release"; in baseline the check would otherwise give new repos that patch.
+4. **Merge the port.** Publishing starts `port-release.yml`, which opens a second PR "Version
+   X.Y.Z", from the maintenance branch's release into `main`: it raises the version if it is
+   lower, deletes the used-up news fragments and adds the changelog section. Select "Approve
+   workflows to run" on it to start its CI, and merge it before preparing the next release from
+   `main`. It carries no fixes: a fix made on a maintenance branch needs its own PR into `main`.
+
+   A release whose tag has no `port-release.yml` yet, like a patch of an older maintenance
+   branch, starts no port. Start it by hand:
+
+   ```sh
+   gh workflow run port-release.yml --repo whmade/<repo> -f tag=vX.Y.Z
+   ```
 
 Publishing creates the tag `vX.Y.Z`. Never push such a tag by hand: it starts no release, but
 "Prepare Release" takes the version as released.
 
-To prepare a version again while neither of its PRs is merged, close both and delete the
-branches `release-X.Y.Z` and `release-X.Y.Z-main` first. If one is merged, merge the other.
-A minor or major version starts from `main` again, so its new PR also updates the
-`X.Y-maintenance` of the first attempt to `main`.
+To prepare a version again while its PR isn't merged, close the PR and delete the branch
+`release-X.Y.Z` first. A minor or major version starts from `main` again, so its new PR also
+updates the `X.Y-maintenance` of the first attempt to `main`.
 
 A PR that changes `release.yml` or `.github/baseline.yml`, or a manual run of `release.yml`,
 builds without releasing.
@@ -297,8 +303,8 @@ at the top shows the latest of these runs.
 
 1. Set up the App, the variable and the secrets (above).
 2. Cut `v0.1.0` (see [Release](#release)): prepare a minor release of `baseline` from `main`,
-   merge the two "Version 0.1.0" PRs and publish the draft. The check fails until the release
-   is published.
+   merge the "Version 0.1.0" PR, publish the draft and merge its port into `main`. The check
+   fails until the release is published.
 3. Run the check by hand once, as a dry run first if you like.
 
 On the first run every repo without `.github/baseline.yml` is new: it gets one bundle PR,
