@@ -182,3 +182,20 @@ fn an_issue_that_looks_like_the_update_pr_does_not_hold_it_back() {
     let opened = "Opened #2: PR to update baseline from v1.0.0 to v1.1.0\n";
     assert!(out.contains(opened), "{out}");
 }
+
+#[test]
+fn an_update_pr_is_replaced_once_the_repo_changed_one_of_its_files() {
+    let mut org = org_with("v1.1.0", repo());
+    check(&mut org, &[]);
+    let edited = BASELINE_FILE.replace("[base]", "[base] # more to come");
+    org.commit("app", &[(FILE, Some(&edited))]);
+
+    let out = check(&mut org, &[]);
+
+    assert!(out.contains("Closed #1: superseded by #2\n"), "{out}");
+    let files = org.pull_request_files("app", 2);
+    assert_eq!(files[FILE], edited.replace("v1.0.0", "v1.1.0"));
+    let before = org.clone();
+    let out = check(&mut org, &[]);
+    assert_eq!(org, before, "{out}");
+}
