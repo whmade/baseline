@@ -60,6 +60,8 @@ pub struct FakeRepo {
     statuses: BTreeMap<String, Vec<CommitStatus>>,
     /// The error reading its check runs fails with, if any.
     failing_check_runs: Option<String>,
+    /// The error adding labels fails with, if any.
+    failing_labels: Option<String>,
 }
 
 /// A PR as Dependabot opens one, for `FakeRepo::with_dependabot_pull_request`.
@@ -301,6 +303,7 @@ impl FakeRepo {
             check_runs: BTreeMap::new(),
             statuses: BTreeMap::new(),
             failing_check_runs: None,
+            failing_labels: None,
         }
     }
 
@@ -340,6 +343,12 @@ impl FakeRepo {
     /// Makes reading the check runs of any commit fail with `error`.
     pub fn failing_check_runs(mut self, error: &str) -> Self {
         self.failing_check_runs = Some(error.to_string());
+        self
+    }
+
+    /// Makes adding labels to any PR fail with `error`.
+    pub fn failing_labels(mut self, error: &str) -> Self {
+        self.failing_labels = Some(error.to_string());
         self
     }
 
@@ -871,6 +880,23 @@ impl GitHub for FakeOrg {
         }
         fake.stacks.push(numbers.clone());
         Ok(numbers)
+    }
+
+    fn add_labels(&mut self, repo: &Repo, number: u64, labels: &[&str]) -> anyhow::Result<()> {
+        let fake_repo = self.repo_mut(repo)?;
+        if let Some(error) = &fake_repo.failing_labels {
+            bail!("{error}");
+        }
+        let prs = &mut fake_repo.pull_requests;
+        let pr = prs.iter_mut().find(|pr| pr.pull_request.number == number);
+        let pr = pr.with_context(|| format!("{} has no PR #{number}", repo.name))?;
+        let pr_labels = &mut pr.pull_request.labels;
+        for &label in labels {
+            if !pr_labels.iter().any(|name| name == label) {
+                pr_labels.push(label.to_string());
+            }
+        }
+        Ok(())
     }
 
     fn create_issue(&mut self, repo: &Repo, title: &str, body: &str) -> anyhow::Result<u64> {

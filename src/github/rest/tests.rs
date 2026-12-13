@@ -671,6 +671,29 @@ fn opens_a_pr_into_the_default_branch() {
     );
 }
 
+/// GitHub's answer to adding `no-news-fragment-needed`: every label the PR
+/// has now, shaped after the docs' example.
+const LABELS: &str =
+    r#"[{"id":1,"name":"no-news-fragment-needed","color":"7bb344","default":false}]"#;
+
+#[test]
+fn adds_labels_to_a_pr_through_its_issue() {
+    let request = "POST /repos/whmade/cssh-rs/issues/451/labels";
+    let replay = Replay::default().answer(request, 200, LABELS);
+    let sent = replay.sent();
+    let mut org = replay.org();
+
+    let labeled = org.add_labels(
+        &repo("cssh-rs", Visibility::Public),
+        451,
+        &["no-news-fragment-needed"],
+    );
+
+    labeled.unwrap();
+    let labels = json!({"labels": ["no-news-fragment-needed"]});
+    assert_eq!(*sent.borrow(), [(request.to_string(), Some(labels))]);
+}
+
 #[test]
 fn opens_an_issue() {
     let replay = Replay::default().answer(
@@ -899,6 +922,7 @@ fn a_dry_run_refuses_every_write_without_sending_it() {
     let update = org.update_branch(&cssh_rs, &branch_update());
     let pr = org.open_pull_request(&cssh_rs, &new_pull_request());
     let issue = org.create_issue(&cssh_rs, "Set has_wiki to false", "Body");
+    let labels = org.add_labels(&cssh_rs, 451, &["no-news-fragment-needed"]);
 
     assert_eq!(
         format!("{:#}", branch.unwrap_err()),
@@ -915,6 +939,10 @@ fn a_dry_run_refuses_every_write_without_sending_it() {
     assert_eq!(
         format!("{:#}", issue.unwrap_err()),
         "POST /repos/whmade/cssh-rs/issues: refused: a dry run changes nothing on GitHub"
+    );
+    assert_eq!(
+        format!("{:#}", labels.unwrap_err()),
+        "POST /repos/whmade/cssh-rs/issues/451/labels: refused: a dry run changes nothing on GitHub"
     );
     let reads = [
         "GET /repos/whmade/cssh-rs/git/ref/heads/main".to_string(),

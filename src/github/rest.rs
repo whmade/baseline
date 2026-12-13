@@ -583,6 +583,12 @@ impl GitHub for RestOrg {
         bail!("the REST port can't open stacks of PRs yet")
     }
 
+    fn add_labels(&mut self, repo: &Repo, number: u64, labels: &[&str]) -> anyhow::Result<()> {
+        let path = format!("{}/issues/{number}/labels", self.repo_path(&repo.name));
+        let _: Value = self.send(Method::POST, &path, &json!({"labels": labels}))?;
+        Ok(())
+    }
+
     fn create_issue(&mut self, repo: &Repo, title: &str, body: &str) -> anyhow::Result<u64> {
         let path = format!("{}/issues", self.repo_path(&repo.name));
         let created: Created =

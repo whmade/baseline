@@ -341,6 +341,11 @@ pub trait GitHub {
     /// chained where the repo has no stacked PRs. Fails if a head branch exists.
     fn open_stack(&mut self, repo: &Repo, prs: &[StackedPullRequest]) -> anyhow::Result<Vec<u64>>;
 
+    /// Adds `labels` to PR `number` of `repo`, keeping the labels it has:
+    /// `POST issues/{number}/labels`, since GitHub keeps a PR's labels on the
+    /// issue that every PR also is.
+    fn add_labels(&mut self, repo: &Repo, number: u64, labels: &[&str]) -> anyhow::Result<()>;
+
     /// Opens an issue on `repo` and returns its number.
     fn create_issue(&mut self, repo: &Repo, title: &str, body: &str) -> anyhow::Result<u64>;
 

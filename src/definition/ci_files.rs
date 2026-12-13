@@ -10,6 +10,7 @@ use serde_norway::Value;
 
 use super::{Definition, ExpectedFile, FileKind};
 use crate::github::{Repo, Visibility};
+use crate::reporter;
 
 /// The latest `baseline` release the files are rendered with.
 const RELEASE: &str = "v1.2.3";
@@ -246,6 +247,15 @@ fn the_labels_file_defines_every_label_the_baseline_applies() {
         missing.is_empty(),
         "labels missing from labels.yml: {missing:?}"
     );
+}
+
+#[test]
+fn the_news_fragment_check_accepts_the_label_of_the_checks_prs_instead_of_a_fragment() {
+    let news_check = reusable_workflow("news-fragment-check.yml");
+
+    let override_label = news_check["env"]["OVERRIDE_LABEL"].as_str();
+
+    assert_eq!(override_label, Some(reporter::PR_LABEL));
 }
 
 #[test]
