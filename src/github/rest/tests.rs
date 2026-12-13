@@ -1,7 +1,8 @@
 //! The REST port against answers recorded from the whmade org
 //! (`fixtures/`, trimmed to what the port reads; `release.json` is
-//! cli/cli's, since no whmade repo has a release yet; the bodies of PR 445
-//! and issue 373 are set to `null`, GitHub's value for an empty one).
+//! cli/cli's, since no whmade repo has a release yet; `statuses.json` is
+//! kubernetes/kubernetes', since no whmade commit has a status; the bodies of
+//! PR 445 and issue 373 are set to `null`, GitHub's value for an empty one).
 //! Answers to writes are shaped after GitHub's REST docs: a dry run can't
 //! record them.
 
@@ -14,8 +15,8 @@ use ureq::http::Method;
 
 use super::{JSON, RAW, Response, RestOrg, Transport, next_page};
 use crate::github::{
-    BranchUpdate, Commit, GitHub, HeadMoved, Issue, MergeRefused, NewPullRequest, PullRequest,
-    PullRequestCommit, RefusedByPlan, Repo, Setting, SettingValue, Visibility,
+    BranchUpdate, Commit, CommitStatus, GitHub, HeadMoved, Issue, MergeRefused, NewPullRequest,
+    PullRequest, PullRequestCommit, RefusedByPlan, Repo, Setting, SettingValue, Visibility,
 };
 use Setting::*;
 
@@ -31,6 +32,7 @@ const PULL_COMMITS: &str = include_str!("fixtures/pull-commits.json");
 const ISSUES: &str = include_str!("fixtures/issues.json");
 const REF: &str = include_str!("fixtures/ref.json");
 const COMMIT: &str = include_str!("fixtures/commit.json");
+const STATUSES: &str = include_str!("fixtures/statuses.json");
 const NOT_FOUND: &str = include_str!("fixtures/not-found.json");
 
 /// Answers each request (`GET /orgs/whmade/repos`, plus ` as <type>` unless
@@ -639,6 +641,31 @@ fn a_branch_exists_if_its_ref_does() {
 
     assert!(org.branch_exists(&cssh_rs, "main").unwrap());
     assert!(!org.branch_exists(&cssh_rs, "baseline/adopt").unwrap());
+}
+
+#[test]
+fn lists_the_statuses_of_a_commit_page_by_page_newest_first() {
+    let first = format!("/repos/whmade/cssh-rs/commits/{HEAD}/statuses?per_page=100");
+    let next = format!("/repositories/1/commits/{HEAD}/statuses?per_page=100&page=2");
+    // An earlier status of a context, on the next page (made up after the REST docs).
+    let older = json!([{"context": "tide", "state": "success"}]);
+    let org = Replay::default()
+        .answer_page(&format!("GET {first}"), 200, STATUSES, Some(&next))
+        .answer(&format!("GET {next}"), 200, &older.to_string())
+        .org();
+
+    let statuses = org.list_statuses(&repo("cssh-rs", Visibility::Public), HEAD);
+
+    let status = |context: &str, state: &str| CommitStatus {
+        context: context.to_string(),
+        state: state.to_string(),
+    };
+    let expected = vec![
+        status("tide", "pending"),
+        status("EasyCLA", "failure"),
+        status("tide", "success"),
+    ];
+    assert_eq!(statuses.unwrap(), expected);
 }
 
 fn new_pull_request() -> NewPullRequest {
