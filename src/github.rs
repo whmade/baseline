@@ -68,6 +68,24 @@ pub fn numbered(numbers: &[u64]) -> String {
     numbers.join(", ")
 }
 
+/// What the check opened: a PR, an issue, or a stack's PRs bottom first.
+#[derive(Debug)]
+pub struct Opened {
+    pub numbers: Vec<u64>,
+    /// Whether they are a stack left chained, each PR into the one below,
+    /// without a native stack.
+    pub chained: bool,
+}
+
+impl Opened {
+    pub fn one(number: u64) -> Self {
+        Self {
+            numbers: vec![number],
+            chained: false,
+        }
+    }
+}
+
 /// A commit to add to an existing branch, on top of the head the check
 /// inspected.
 pub struct BranchUpdate {
@@ -355,8 +373,9 @@ pub trait GitHub {
     /// order. Each comes from a new branch, its `head`, built on the branch
     /// below (the default branch for the bottom one), and merges into it.
     /// Then links them (`POST /repos/{owner}/{repo}/stacks`), or leaves them
-    /// chained where the repo has no stacked PRs. Fails if a head branch exists.
-    fn open_stack(&mut self, repo: &Repo, prs: &[StackedPullRequest]) -> anyhow::Result<Vec<u64>>;
+    /// chained where the repo has no stacked PRs, and says which. Fails if a
+    /// head branch exists.
+    fn open_stack(&mut self, repo: &Repo, prs: &[StackedPullRequest]) -> anyhow::Result<Opened>;
 
     /// Adds `labels` to PR `number` of `repo`, keeping the labels it has:
     /// `POST issues/{number}/labels`, since GitHub keeps a PR's labels on the

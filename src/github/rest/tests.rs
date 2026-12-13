@@ -1150,9 +1150,12 @@ fn opens_each_pr_of_a_stack_on_the_one_below_and_links_them() {
     let sent = replay.sent();
     let mut org = replay.org();
 
-    let numbers = org.open_stack(&repo("cssh-rs", Visibility::Public), &stack());
+    let opened = org
+        .open_stack(&repo("cssh-rs", Visibility::Public), &stack())
+        .unwrap();
 
-    assert_eq!(numbers.unwrap(), [451, 452]);
+    assert_eq!(opened.numbers, [451, 452]);
+    assert!(!opened.chained);
     let tree = |base: &str, file: &str| {
         json!({"base_tree": base, "tree": [
             {"path": file, "mode": "100644", "type": "blob", "content": "synced\n"},
@@ -1267,9 +1270,12 @@ fn a_repo_without_stacked_prs_keeps_the_prs_chained() {
     let sent = replay.sent();
     let mut org = replay.org();
 
-    let numbers = org.open_stack(&repo("cssh-rs", Visibility::Public), &stack());
+    let opened = org
+        .open_stack(&repo("cssh-rs", Visibility::Public), &stack())
+        .unwrap();
 
-    assert_eq!(numbers.unwrap(), [451, 452]);
+    assert_eq!(opened.numbers, [451, 452]);
+    assert!(opened.chained);
     let link = (post("stacks"), json!({"pull_requests": [451, 452]}));
     assert_eq!(writes(&sent).last(), Some(&link));
 }
