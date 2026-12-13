@@ -1,0 +1,12 @@
+name: Post-Submit CI
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  rust-checks:
+    uses: ./.github/workflows/rust-checks.yml
