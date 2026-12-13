@@ -9,6 +9,7 @@ use std::path::Path;
 use baseline::github::Setting;
 use baseline::github::fake::{FakeOrg, FakeRepo};
 use common::{DefinitionDir, SummaryRow, run_check, summary_row};
+use sentry::test::with_captured_events;
 
 #[test]
 fn the_base_layer_prescribes_the_settings_of_the_spec() {
@@ -382,8 +383,10 @@ fn a_setting_the_plan_refuses_on_a_private_repo_is_a_warning() {
             .refusing(Setting::DependabotAlerts),
     );
 
-    let out = definition.check(&mut org, &[]);
+    let mut out = String::new();
+    let events = with_captured_events(|| out = definition.check(&mut org, &[]));
 
+    assert_eq!(events.len(), 0);
     let body = &org.issues("hidden")[0].body;
     assert!(!body.contains("dependabot_alerts"), "{body}");
     assert!(

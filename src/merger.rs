@@ -136,7 +136,10 @@ fn merge_repo(
             ),
             None => match merge(github, repo, pr) {
                 None => (MERGED, format!("Merged #{number} \"{title}\" at {sha}")),
-                Some(reason) => (MERGE_FAILED, skipped(reason)),
+                Some(reason) => {
+                    monitoring::report_failed_merge(repo, number, &reason);
+                    (MERGE_FAILED, skipped(reason))
+                }
             },
         };
         writeln!(out, "- {line}")?;
