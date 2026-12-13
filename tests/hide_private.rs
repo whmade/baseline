@@ -91,7 +91,7 @@ fn a_run_that_fails_on_a_private_repo_names_it_to_sentry_only() {
         "merging the PRs of a private repo failed: Sentry, if on, or a local \
          --dry-run without --hide-private has the details"
     );
-    assert_eq!(out, "\n## Summary\n\nNo open Dependabot PRs.\n");
+    assert_eq!(out, "\n## Summary\n\nNo open update PRs.\n");
     let [event] = events.try_into().expect("one event");
     let chain: Vec<&str> = event
         .exception

@@ -79,7 +79,7 @@ fn each_repo_requires_the_checks_of_the_standard_ruleset_of_its_layers() {
                     No open PRs.\n\n\
                     ## whmade/rusty\n\nRequired checks: ci-summary\n\n\
                     No open PRs.\n\n\
-                    ## Summary\n\nNo open Dependabot PRs.\n";
+                    ## Summary\n\nNo open update PRs.\n";
     assert_eq!(out, expected);
 }
 
@@ -276,6 +276,48 @@ fn without_known_required_checks_no_pr_is_merged() {
 }
 
 #[test]
+fn of_the_checks_prs_only_an_untampered_update_of_the_release_is_merged() {
+    let update =
+        |sha| DependabotPr::of_the_check("Update baseline to v1.4.0", sha, "release:v1.4.0");
+    let drift = DependabotPr::of_the_check("Update LICENSE to the baseline", "c2", "file:LICENSE");
+    let forged = update("c3").by("whme");
+    let withdrawn = DependabotPr::of_the_check("Update baseline to v1.5.0", "c7", "release:v1.5.0");
+    let edited = update("c4").with_commit(commit("c5", Some("whme"), "web-flow", true));
+    let repo = FakeRepo::new("app")
+        .with_dependabot_pull_request(update("c1"))
+        .with_dependabot_pull_request(drift)
+        .with_dependabot_pull_request(forged)
+        .with_dependabot_pull_request(edited)
+        .with_dependabot_pull_request(update("c6").draft())
+        .with_dependabot_pull_request(withdrawn);
+    let shas = ["c1", "c2", "c3", "c5", "c6", "c7"];
+    let exception = "exceptions:\n  - check: release:v1.4.0\n    reason: Busy\n";
+    let file = format!("release: v1.0.0\nlayers: [base]\n{exception}");
+    let excepted = FakeRepo::new("busy")
+        .with_file(".github/baseline.yml", &file)
+        .with_dependabot_pull_request(update("c1"));
+    let mut org = FakeOrg::new("whmade")
+        .with_release("baseline", "v1.4.0")
+        .with_repo(shas.into_iter().fold(repo, green))
+        .with_repo(green(excepted, "c1"));
+
+    let out = definition().automerge(&mut org, &[]);
+
+    assert_eq!(org.merges("app"), [(1, "c1")], "{out}");
+    for expected in [
+        "- Skipped #2 \"Update LICENSE to the baseline\": opened by whmade-baseline[bot] and no update\n",
+        "- Skipped #3 \"Update baseline to v1.4.0\": opened by whme and no update\n",
+        "commit c5 is authored by whme, not whmade-baseline[bot]\n",
+        "- Skipped #5 \"Update baseline to v1.4.0\": a draft\n",
+        "- Skipped #6 \"Update baseline to v1.5.0\": not to the latest release, or an exception ignores it\n",
+        "- Skipped #1 \"Update baseline to v1.4.0\": not to the latest release, or an exception ignores it\n",
+        "| app | [#1 Update baseline to v1.4.0](https://github.com/whmade/app/pull/1) | merged |\n",
+    ] {
+        assert!(out.contains(expected), "{expected}\n{out}");
+    }
+}
+
+#[test]
 fn a_pr_that_isnt_dependabots_own_update_is_skipped_with_the_reason() {
     let pr = |title: &str, sha: &str| DependabotPr::new(title, sha);
     let mut repo = FakeRepo::new("app")
@@ -294,8 +336,8 @@ fn a_pr_that_isnt_dependabots_own_update_is_skipped_with_the_reason() {
 
     assert!(org.merges("app").is_empty(), "{out}");
     for expected in [
-        "- Skipped #1 \"Tidy the README\": opened by whme, not Dependabot\n",
-        "- Skipped #2 \"Bump serde\": opened by whme, not Dependabot\n",
+        "- Skipped #1 \"Tidy the README\": opened by whme and no update\n",
+        "- Skipped #2 \"Bump serde\": opened by whme and no update\n",
         "- Skipped #3 \"Bump clap\": based on 1.2-maintenance, not the default branch main\n",
         "- Skipped #4 \"Bump anyhow\": not labeled dependencies\n",
         "- Skipped #5 \"Bump tempfile\": a draft\n",
@@ -325,10 +367,10 @@ fn a_pr_from_a_fork_or_with_a_commit_not_made_by_dependabot_is_skipped() {
     assert!(org.merges("app").is_empty(), "{out}");
     for expected in [
         "- Skipped #1 \"Bump serde\": its head branch is in a fork\n",
-        "- Skipped #2 \"Bump clap\": commit c2 is authored by whme, not Dependabot\n",
+        "- Skipped #2 \"Bump clap\": commit c2 is authored by whme, not dependabot[bot]\n",
         "- Skipped #3 \"Bump anyhow\": commit c3 has no verified signature\n",
         "- Skipped #4 \"Bump tempfile\": commit c4 is committed by whme, not GitHub\n",
-        "- Skipped #5 \"Bump toml\": commit c5 is authored by an unknown account, not Dependabot\n",
+        "- Skipped #5 \"Bump toml\": commit c5 is authored by an unknown account, not dependabot[bot]\n",
     ] {
         assert!(out.contains(expected), "{expected}\n{out}");
     }
@@ -486,8 +528,8 @@ fn a_run_without_dependabot_prs_says_so_in_place_of_the_summary_table() {
 
     let out = definition().automerge(&mut org, &[]);
 
-    let expected = "- Skipped #2 \"Bump serde\": opened by whme, not Dependabot\n\n\
-                    ## Summary\n\nNo open Dependabot PRs.\n";
+    let expected = "- Skipped #2 \"Bump serde\": opened by whme and no update\n\n\
+                    ## Summary\n\nNo open update PRs.\n";
     assert!(out.ends_with(expected), "{out}");
 }
 

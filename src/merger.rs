@@ -1,4 +1,5 @@
-//! Merger: selects green Dependabot PRs and decides which to merge.
+//! Merger: selects green update PRs, Dependabot's and the check's for the
+//! baseline release, and decides which to merge.
 
 use std::fmt;
 use std::io::Write;
@@ -14,13 +15,17 @@ use crate::github::{
 use crate::monitoring;
 use crate::release::{BASELINE_REPO, Releases};
 use crate::repo_file::{self, RepoBaselineFile};
+use crate::reporter;
 use crate::ruleset::{self, REQUIRED_STATUS_CHECKS};
 use crate::summary::{HIDDEN, PRIVATE_REPO};
 
 /// The login Dependabot opens its PRs as.
 const DEPENDABOT: &str = "dependabot[bot]";
 
-/// The login GitHub commits and signs as, for Dependabot too.
+/// The login of the baseline App, as which the check opens its PRs in CI.
+const APP: &str = "whmade-baseline[bot]";
+
+/// The login GitHub commits and signs as, for every App that commits by API.
 const WEB_FLOW: &str = "web-flow";
 
 /// The label Dependabot gives its PRs.
@@ -39,14 +44,21 @@ struct RequiredCheck {
     integration_id: Option<u64>,
 }
 
-// The statuses of a Dependabot PR in the run summary.
+/// Who opens the PRs the merger merges.
+#[derive(Clone, Copy, PartialEq)]
+enum Updater {
+    Dependabot,
+    /// The check, for the PR that moves a repo to another baseline release.
+    Check,
+}
+
+// The statuses of an update PR in the run summary.
 const MERGED: &str = "merged";
 const WOULD_MERGE: &str = "would merge";
 const NOT_READY: &str = "skipped: not ready";
 const MERGE_FAILED: &str = "skipped: error trying to merge";
 
-/// A Dependabot PR and what the merger did with it: a row of the run
-/// summary.
+/// An update PR and what the merger did with it: a row of the run summary.
 struct SummaryRow {
     repo: String,
     /// The PR as a Markdown link to it.
@@ -54,14 +66,14 @@ struct SummaryRow {
     status: &'static str,
 }
 
-/// The run summary: a Markdown table with one row per Dependabot PR.
+/// The run summary: a Markdown table with one row per update PR.
 struct RunSummary(Vec<SummaryRow>);
 
 impl fmt::Display for RunSummary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "## Summary\n")?;
         if self.0.is_empty() {
-            return writeln!(f, "No open Dependabot PRs.");
+            return writeln!(f, "No open update PRs.");
         }
         writeln!(f, "| repo | PR | status |")?;
         writeln!(f, "| --- | --- | --- |")?;
@@ -69,6 +81,24 @@ impl fmt::Display for RunSummary {
             writeln!(f, "| {} | {} | {} |", row.repo, row.pr, row.status)?;
         }
         Ok(())
+    }
+}
+
+impl Updater {
+    /// Whose update `pr` is, `None` if it is none.
+    fn of(pr: &PullRequest) -> Option<Self> {
+        match pr.author.as_str() {
+            DEPENDABOT => Some(Self::Dependabot),
+            APP if reporter::update_id(pr).is_some() => Some(Self::Check),
+            _ => None,
+        }
+    }
+
+    fn login(self) -> &'static str {
+        match self {
+            Self::Dependabot => DEPENDABOT,
+            Self::Check => APP,
+        }
     }
 }
 
@@ -117,7 +147,7 @@ pub fn run(
 }
 
 /// Merges the open PRs of `repo` that may be merged and says why it skips
-/// the others; adds a row for each of Dependabot's to `rows`.
+/// the others; adds a row for each update PR to `rows`.
 fn merge_repo(
     definition: &Definition,
     latest: Option<&str>,
@@ -128,7 +158,14 @@ fn merge_repo(
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     writeln!(out, "## {}/{}\n", repo.owner, repo.name)?;
-    let required = required_checks(definition, latest, &options.releases, github, repo)?;
+    let file = baseline_file(latest, &options.releases, github, repo)?;
+    let required = match &file {
+        Some(file) => required_checks(definition, &options.releases, repo, file)?,
+        None => None,
+    };
+    // As the check offers it.
+    let ignored = |id: &CheckId| file.as_ref().is_some_and(|file| file.ignores(id));
+    let offered = latest.map(CheckId::release).filter(|id| !ignored(id));
     let shown = match &required {
         None => "unknown, the baseline file is invalid".to_string(),
         Some(checks) if checks.is_empty() => "none".to_string(),
@@ -143,10 +180,11 @@ fn merge_repo(
         writeln!(out, "No open PRs.\n")?;
         return Ok(());
     }
+    let (required, offered) = (required.as_deref(), offered.as_ref());
     for pr in &prs {
         let (number, title, sha) = (pr.number, &pr.title, &pr.head_sha);
         let skipped = |reason: String| format!("Skipped #{number} \"{title}\": {reason}");
-        let (status, line) = match objection(github, repo, pr, required.as_deref())? {
+        let (status, line) = match objection(github, repo, pr, required, offered)? {
             Some(reason) => (NOT_READY, skipped(reason)),
             None if options.dry_run => (
                 WOULD_MERGE,
@@ -161,8 +199,8 @@ fn merge_repo(
             },
         };
         writeln!(out, "- {line}")?;
-        // Only Dependabot's PRs can be merged, so only they get a row.
-        if pr.author == DEPENDABOT {
+        // Only updates can be merged, so only they get a row.
+        if Updater::of(pr).is_some() {
             let (owner, name) = (&repo.owner, &repo.name);
             let link =
                 format!("[#{number} {title}](https://github.com/{owner}/{name}/pull/{number})");
@@ -200,17 +238,14 @@ fn merge(github: &mut impl GitHub, repo: &Repo, pr: &PullRequest) -> Option<Stri
     Some(lines.collect::<Vec<_>>().join(": "))
 }
 
-/// The checks a PR of `repo` must pass, `None` if its baseline file is
-/// invalid: the required status checks of the standard ruleset of its
-/// layers in the release it follows, or the ones its exception for them
-/// expects. A repo that ignores them requires none.
-fn required_checks(
-    definition: &Definition,
+/// The baseline file of `repo`, for a new repo what the check takes it for;
+/// `None` if it is invalid.
+fn baseline_file(
     latest: Option<&str>,
     releases: &Releases,
     github: &impl GitHub,
     repo: &Repo,
-) -> anyhow::Result<Option<Vec<RequiredCheck>>> {
+) -> anyhow::Result<Option<RepoBaselineFile>> {
     let file = match github.read_file(repo, repo_file::PATH)? {
         Some(text) => {
             let Ok(file) = repo_file::parse(&text) else {
@@ -234,6 +269,19 @@ fn required_checks(
             }
         }
     };
+    Ok(Some(file))
+}
+
+/// The checks a PR of `repo` must pass, `None` if its baseline file, `file`,
+/// is invalid: the required status checks of the standard ruleset of its
+/// layers in the release it follows, or the ones its exception for them
+/// expects. A repo that ignores them requires none.
+fn required_checks(
+    definition: &Definition,
+    releases: &Releases,
+    repo: &Repo,
+    file: &RepoBaselineFile,
+) -> anyhow::Result<Option<Vec<RequiredCheck>>> {
     let released = releases.definition(repo, file.release.as_deref())?;
     let definition = released.as_ref().unwrap_or(definition);
     let layer_problems = file.layer_problems(|layer| definition.has_layer(layer));
@@ -259,21 +307,27 @@ fn required_checks(
 }
 
 /// Why `pr` mustn't be merged, `None` if it may. `required` are the checks
-/// of its repo, `None` if unknown.
+/// of its repo, `None` if unknown; `offered` is the check id of the only
+/// baseline update it may get, `None` if none.
 fn objection(
     github: &impl GitHub,
     repo: &Repo,
     pr: &PullRequest,
     required: Option<&[RequiredCheck]>,
+    offered: Option<&CheckId>,
 ) -> anyhow::Result<Option<String>> {
-    if let Some(reason) = not_a_candidate(repo, pr) {
+    let Some(updater) = Updater::of(pr) else {
+        let author = &pr.author;
+        return Ok(Some(format!("opened by {author} and no update")));
+    };
+    if let Some(reason) = not_a_candidate(repo, pr, updater) {
         return Ok(Some(reason));
     }
     if pr.from_fork {
         return Ok(Some("its head branch is in a fork".to_string()));
     }
     let commits = github.list_pull_request_commits(repo, pr.number)?;
-    if let Some(reason) = tampered(pr, &commits) {
+    if let Some(reason) = tampered(pr, &commits, updater) {
         return Ok(Some(reason));
     }
     let required = match required {
@@ -281,21 +335,24 @@ fn objection(
         Some([]) => return Ok(Some("no checks are required".to_string())),
         Some(required) => required,
     };
+    if updater == Updater::Check && reporter::update_id(pr).as_ref() != offered {
+        let reason = "not to the latest release, or an exception ignores it";
+        return Ok(Some(reason.to_string()));
+    }
     let runs = github.list_check_runs(repo, &pr.head_sha)?;
     let statuses = github.list_statuses(repo, &pr.head_sha)?;
     Ok(unpassed(&runs, &statuses, required))
 }
 
-/// Why `pr` isn't one of Dependabot's own updates, `None` if it is.
-fn not_a_candidate(repo: &Repo, pr: &PullRequest) -> Option<String> {
-    if pr.author != DEPENDABOT {
-        return Some(format!("opened by {}, not Dependabot", pr.author));
-    }
+/// Why `pr`, an update of `updater`, isn't ready to be merged by its looks,
+/// `None` if it is.
+fn not_a_candidate(repo: &Repo, pr: &PullRequest, updater: Updater) -> Option<String> {
     if pr.base != repo.default_branch {
         let (base, default) = (&pr.base, &repo.default_branch);
         return Some(format!("based on {base}, not the default branch {default}"));
     }
-    if !pr.labels.iter().any(|label| label == DEPENDENCIES) {
+    let labeled = pr.labels.iter().any(|label| label == DEPENDENCIES);
+    if updater == Updater::Dependabot && !labeled {
         return Some(format!("not labeled {DEPENDENCIES}"));
     }
     if pr.draft {
@@ -305,16 +362,17 @@ fn not_a_candidate(repo: &Repo, pr: &PullRequest) -> Option<String> {
 }
 
 /// Why `commits`, those GitHub lists of `pr`, may not be all of its commits
-/// up to its head, each Dependabot's; `None` if they are (story 71). GitHub
-/// signs a person's web edits too, so the committer must be GitHub.
-fn tampered(pr: &PullRequest, commits: &[PullRequestCommit]) -> Option<String> {
+/// up to its head, each made by `updater`; `None` if they are (story 71).
+/// GitHub signs a person's web edits too, so the committer must be GitHub.
+fn tampered(pr: &PullRequest, commits: &[PullRequestCommit], updater: Updater) -> Option<String> {
     let login = |user: &Option<String>| user.as_deref().unwrap_or("an unknown account").to_string();
     for commit in commits {
         let sha = &commit.sha;
-        if commit.author.as_deref() != Some(DEPENDABOT) {
+        let expected = updater.login();
+        if commit.author.as_deref() != Some(expected) {
             let author = login(&commit.author);
             return Some(format!(
-                "commit {sha} is authored by {author}, not Dependabot"
+                "commit {sha} is authored by {author}, not {expected}"
             ));
         }
         if commit.committer.as_deref() != Some(WEB_FLOW) {

@@ -5,7 +5,7 @@
 mod common;
 
 use baseline::github::GitHub;
-use baseline::github::fake::{FakeOrg, FakeRepo};
+use baseline::github::fake::{DependabotPr, FakeOrg, FakeRepo};
 use common::{DefinitionDir, summary_row};
 
 const FILE: &str = ".github/baseline.yml";
@@ -173,13 +173,15 @@ fn an_update_pr_someone_else_committed_to_holds_back_the_next_update() {
 }
 
 #[test]
-fn an_issue_that_looks_like_the_update_pr_does_not_hold_it_back() {
+fn an_issue_or_a_forks_pr_that_looks_like_the_update_pr_does_not_hold_it_back() {
     let marker = "<!-- baseline-report item\nrelease:v1.1.0\n-->\n";
-    let mut org = org_with("v1.1.0", repo().with_issue("Mine", marker));
+    let fork = DependabotPr::of_the_check("Mine", "c1", "release:v1.1.0").from_fork();
+    let repo = repo().with_issue("Mine", marker);
+    let mut org = org_with("v1.1.0", repo.with_dependabot_pull_request(fork));
 
     let out = check(&mut org, &[]);
 
-    let opened = "Opened #2: PR to update baseline from v1.0.0 to v1.1.0\n";
+    let opened = "Opened #3: PR to update baseline from v1.0.0 to v1.1.0\n";
     assert!(out.contains(opened), "{out}");
 }
 

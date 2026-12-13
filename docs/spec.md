@@ -14,7 +14,7 @@ A new public repo, `whmade/baseline`, defines the org standard (the baseline) an
 - Reusable workflows that repos call instead of carrying their own copies of shared CI logic.
 - A Rust CLI, `baseline`, with two jobs:
   - `baseline check` compares every repo against the baseline and reports each drift as a GitHub PR (for files) or a GitHub issue (for settings). It never changes anything by itself. Every report offers two ways out: comply with the baseline, or diverge and document why in the repo's own baseline file.
-  - `baseline automerge` merges green Dependabot PRs across all repos, replacing today's per repo workflow and its personal access token.
+  - `baseline automerge` merges green update PRs across all repos, Dependabot's and the check's for a `baseline` release, replacing today's per repo workflow and its personal access token.
 - Scheduled workflows that run both weekly, the merger the day after Dependabot's weekly updates, both also on demand.
 
 A new repo needs nothing but a README. On the next run (or right away, if I trigger the check by hand) it gets one PR with every missing file and one issue listing every setting to change. After that PR merges, every later drift is reported one item at a time, and each repo records its intentional differences next to its own code.
@@ -125,8 +125,8 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 
 68. As the maintainer, I want Dependabot PRs merged automatically once their required checks pass, so that dependency updates don't pile up.
 69. As the maintainer, I want that merging done centrally by the baseline App, so that no repo needs a personal access token or any secret for it.
-70. As the maintainer, I want the merger to keep today's guards (author is Dependabot, base is the default branch, the `dependencies` label is set, not a draft), so that it only ever merges Dependabot's own updates.
-71. As the maintainer, I want the merger to refuse a Dependabot PR that contains any commit not made by Dependabot, so that a forged or tampered PR is never merged, just as today's `github.actor` guard prevents.
+70. As the maintainer, I want the merger to merge only updates: Dependabot's under today's guards (author is Dependabot, base is the default branch, the `dependencies` label is set, not a draft) and the check's to a `baseline` release under the same ones but the label, so that every other PR waits for a person.
+71. As the maintainer, I want the merger to refuse an update that contains any commit not made by its author, so that a forged or tampered PR is never merged, just as today's `github.actor` guard prevents.
 72. As the maintainer, I want the merger to work on private repos by checking the required checks itself, so that private repos get the same treatment even though Free doesn't enforce rulesets there.
 73. As the maintainer, I want the merger to never merge a PR with failing or pending required checks, so that it can't land a broken update.
 
@@ -262,10 +262,10 @@ exceptions:
 ### The merger
 
 - Runs weekly, the day after Dependabot's weekly updates, and on demand, as the baseline App.
-- Candidates: PRs authored by Dependabot, based on the repo's default branch, labeled `dependencies`, not drafts.
+- Candidates: PRs authored by Dependabot and labeled `dependencies`, and the check's updates, told from its other PRs by their marker and authored by the baseline App. Both must be based on the repo's default branch and no drafts. An update must be to the latest release, so that one of a release withdrawn again isn't merged, and none an exception of the repo ignores.
 - Tamper guard, replacing today's `github.actor` check (which needs a triggering event the central merger doesn't have). A candidate qualifies only if:
   - its head branch lives in the same repo, not a fork;
-  - every commit on it is authored by Dependabot, committed by GitHub (`web-flow`) and carries a signature GitHub marks as verified (an email can be forged locally, and GitHub also signs a person's web edits);
+  - every commit on it is authored by the PR's author (Dependabot or the App), committed by GitHub (`web-flow`) and carries a signature GitHub marks as verified (an email can be forged locally, and GitHub also signs a person's web edits);
   - the merge is requested for the exact head commit the merger checked, so a push between check and merge makes GitHub reject the merge.
 - Merges a candidate with squash once every required check has passed. The required checks are those of the ruleset of the release the repo follows, adjusted by the repo's `expected` exception if it has one.
 - On public repos GitHub enforces the ruleset on the App like on anyone else; the App has no bypass. On private repos, where Free enforces no ruleset, the merger verifies the required checks itself.
@@ -274,7 +274,7 @@ exceptions:
 - A check the ruleset pins to an app passes only on that app's check runs. A commit status never passes it, because the REST API doesn't say which app set a status.
 - A merge request that fails skips that PR with the error, and the run goes on with the other PRs and repos; the next run checks the PR from the start. That covers GitHub refusing the merge, for example for a conflict or a ruleset it enforces, with GitHub's reason, as well as a 5xx or a network error.
 - An error reading a repo's PRs, their commits or their checks still fails the run.
-- Run summary, after the per repo sections: one row per Dependabot PR with its repo, a link to it and its status: `merged` (`would merge` in a dry run), `skipped: not ready` (not a candidate, a failed guard, no or unknown required checks, or required checks failing or pending) or `skipped: error trying to merge`. Other PRs get no row; a run without Dependabot PRs says so instead of a table. A run that fails in a repo prints it too, with what it did up to the failure.
+- Run summary, after the per repo sections: one row per Dependabot PR and update with its repo, a link to it and its status: `merged` (`would merge` in a dry run), `skipped: not ready` (not a candidate, a failed guard, no or unknown required checks, or required checks failing or pending) or `skipped: error trying to merge`. Other PRs get no row; a run without any says so instead of a table. A run that fails in a repo prints it too, with what it did up to the failure.
 - A dry run (`automerge --dry-run`) prints what it would merge and the run summary without writing anything.
 
 ### GitHub App
@@ -300,7 +300,7 @@ exceptions:
 - Merger: weekly schedule, the day after Dependabot's weekly updates, plus a manual trigger.
 - Both give the CLI the definition of every release, exported from the tags. A run that writes fails without it. A dry run without it compares every repo with the checked out definition, which shows what releasing that would change.
 - In both, the CLI reports to Sentry if the secret `SENTRY_DSN` is set: an error that ends it, a panic, and each PR the merger failed to merge, since the run stays green. Steps that fail before the CLI starts are not reported. Events group by kind of problem and repo. What the Free plan refuses on private repos is expected and not reported.
-- In both, the CLI runs with `--hide-private`, since the log and the job summary of a public repo are public. Of a private repo they show only rows of the run summary, named "private repo": its counts in the check, the status of each Dependabot PR in the merger. An error on one says only that a private repo failed; Sentry gets it in full. The check's manual trigger keeps its repo input out of the log. Local runs show private repos unless given the flag.
+- In both, the CLI runs with `--hide-private`, since the log and the job summary of a public repo are public. Of a private repo they show only rows of the run summary, named "private repo": its counts in the check, the status of each update PR in the merger. An error on one says only that a private repo failed; Sentry gets it in full. The check's manual trigger keeps its repo input out of the log. Local runs show private repos unless given the flag.
 - CI for `baseline` itself: the Rust layer's checks, its own shared workflows by local path, and actionlint.
 - Prepare release: manual trigger with repo, branch and release type inputs. It opens the PRs as the App, so their CI runs, and the App's key stays in `baseline` (Releases of Rust repos).
 - Release of `baseline`: the shared release workflow by local path.
@@ -320,7 +320,7 @@ exceptions:
   - callers: one pinned to any release or ref but the one the baseline file names is drift, as is changed content; the PR pins the release the file names;
   - private repos: refused calls become warnings and open nothing;
   - opt out with no layers; archived repos skipped; dry run writes nothing;
-  - merger: guards respected; refuses PRs with any commit not made by Dependabot or not verified, and PRs from forks; merges only the head commit it checked; merges only with all required checks of the release the repo follows passed; verifies checks itself on private repos; never merges failing or pending PRs.
+  - merger: guards respected; merges Dependabot's PRs and the check's updates, no other PR of the check; refuses PRs with any commit not made by their author or not verified, and PRs from forks; merges only the head commit it checked; merges only with all required checks of the release the repo follows passed; verifies checks itself on private repos; never merges failing or pending PRs.
 - **Workflow YAML** has no unit tests. It is covered by `baseline` running its own workflows in its CI, plus actionlint. No PR exercises a change to the sticky PR comment and label sync, which run only once it is on `main`, or to prepare release and the release's draft step, which only a real release runs. `baseline` builds for x86_64 Linux only, so none exercises the Rust checks and the release's builds on ARM, macOS and Windows runners either.
 - **Prior art:** cssh-rs `xtask`, which keeps side effects behind traits and tests them against one mock "plus fakes that give it state". This spec leans fully on the stateful fake.
 
