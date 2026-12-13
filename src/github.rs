@@ -51,6 +51,18 @@ pub struct PullRequest {
 /// The most commits `GET pulls/{number}/commits` lists of a PR.
 pub const MOST_LISTED_COMMITS: usize = 250;
 
+/// A commit to add to an existing branch, on top of the head the check
+/// inspected.
+pub struct BranchUpdate {
+    pub branch: String,
+    /// The commit the check found at the head of `branch`, which becomes the
+    /// new commit's parent.
+    pub head: String,
+    pub commit: Commit,
+    /// The files `commit` deletes, each of which must exist at `head`.
+    pub deleted: Vec<String>,
+}
+
 /// A commit of a PR, as `GET pulls/{number}/commits` lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PullRequestCommit {
@@ -244,6 +256,15 @@ pub trait GitHub {
     /// no such file.
     fn read_file(&self, repo: &Repo, path: &str) -> anyhow::Result<Option<String>>;
 
+    /// The content of `path` at `git_ref` of `repo`, a branch or a commit sha
+    /// (`GET contents/{path}?ref=<git_ref>`), `None` if there is no such file.
+    fn read_file_at(
+        &self,
+        repo: &Repo,
+        git_ref: &str,
+        path: &str,
+    ) -> anyhow::Result<Option<String>>;
+
     /// The tag of the latest release of the org's repo named `repo`, `None`
     /// if it has none.
     fn latest_release(&self, repo: &str) -> anyhow::Result<Option<String>>;
@@ -295,6 +316,14 @@ pub trait GitHub {
         commit: &Commit,
         deleted: &[String],
     ) -> anyhow::Result<()>;
+
+    /// Adds `update.commit` to its branch on top of `update.head` and returns
+    /// the new commit's sha. Moves the branch without force (`PATCH
+    /// git/refs/heads/<branch>` with `"force": false`), which GitHub refuses
+    /// unless the move is a fast forward: if anyone pushed commits to the
+    /// branch since the check found `update.head` there, the update fails
+    /// instead of dropping them. The only write that moves an existing branch.
+    fn update_branch(&mut self, repo: &Repo, update: &BranchUpdate) -> anyhow::Result<String>;
 
     /// Opens `pr` into `repo`'s default branch and returns its number.
     fn open_pull_request(&mut self, repo: &Repo, pr: &NewPullRequest) -> anyhow::Result<u64>;

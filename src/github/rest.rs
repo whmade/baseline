@@ -11,8 +11,9 @@ use serde_json::{Value, json};
 use ureq::http::{self, Method};
 
 use super::{
-    CheckRun, Commit, CommitStatus, GitHub, Issue, NewPullRequest, PullRequest, PullRequestCommit,
-    RefusedByPlan, Repo, Ruleset, Setting, SettingValue, StackedPullRequest, Visibility,
+    BranchUpdate, CheckRun, Commit, CommitStatus, GitHub, Issue, NewPullRequest, PullRequest,
+    PullRequestCommit, RefusedByPlan, Repo, Ruleset, Setting, SettingValue, StackedPullRequest,
+    Visibility,
 };
 
 #[cfg(test)]
@@ -357,6 +358,10 @@ impl GitHub for RestOrg {
         })
     }
 
+    fn read_file_at(&self, _: &Repo, _: &str, _: &str) -> anyhow::Result<Option<String>> {
+        bail!("the REST port can't read a file at a commit yet")
+    }
+
     fn latest_release(&self, repo: &str) -> anyhow::Result<Option<String>> {
         let path = format!("{}/releases/latest", self.repo_path(repo));
         let release: Option<ReleaseJson> = self.get_optional(&path)?;
@@ -478,6 +483,10 @@ impl GitHub for RestOrg {
         let branch = json!({"ref": format!("refs/heads/{name}"), "sha": new_commit.sha});
         let _: Value = self.send(Method::POST, &format!("{path}/git/refs"), &branch)?;
         Ok(())
+    }
+
+    fn update_branch(&mut self, _: &Repo, _: &BranchUpdate) -> anyhow::Result<String> {
+        bail!("the REST port can't update a branch yet")
     }
 
     fn open_pull_request(&mut self, repo: &Repo, pr: &NewPullRequest) -> anyhow::Result<u64> {
