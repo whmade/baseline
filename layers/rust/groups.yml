@@ -1,7 +1,0 @@
-# The files that only work together, each after the files it depends on.
-# An adopted repo gets the PRs of a group's drifted files as one stack.
-#
-# release.yml comes first: it builds the release prepare-release.yml prepares.
-- files:
-    - .github/workflows/release.yml
-    - .github/workflows/prepare-release.yml
