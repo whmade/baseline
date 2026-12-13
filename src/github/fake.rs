@@ -8,7 +8,7 @@ use anyhow::{Context, bail};
 use super::{
     CheckRun, Commit, CommitStatus, GitHub, HeadMoved, Issue, MOST_LISTED_COMMITS, MergeRefused,
     NewPullRequest, PullRequest, PullRequestCommit, RefusedByPlan, Repo, Ruleset, Setting,
-    SettingValue, StackedPullRequest, Visibility,
+    SettingValue, StackedPullRequest, Visibility, marked_message,
 };
 
 /// The default branch of every fake repo.
@@ -193,6 +193,30 @@ impl FakeOrg {
         self.named(repo).branch(name)
     }
 
+    /// Pushes a commit to branch `name` of `repo` that writes `files`, as the
+    /// maintainer would.
+    pub fn push(&mut self, repo: &str, name: &str, files: &[(&str, &str)]) {
+        let fake = self.repos.get_mut(repo).expect("a repo of the fake org");
+        let files = with_files(&fake.head(name).files, files);
+        let commit = fake.commit("Edit by hand".to_string(), files);
+        let mut commits = fake.branches[name].clone();
+        commits.push(commit);
+        fake.set_branch(name, commits);
+    }
+
+    /// Amends the head commit of branch `name` of `repo` to also write
+    /// `files`, keeping its message, and force pushes it, as the maintainer
+    /// would.
+    pub fn amend(&mut self, repo: &str, name: &str, files: &[(&str, &str)]) {
+        let fake = self.repos.get_mut(repo).expect("a repo of the fake org");
+        let head = fake.head(name);
+        let (message, files) = (head.listed.message.clone(), with_files(&head.files, files));
+        let commit = fake.commit(message, files);
+        let mut commits = fake.branches[name].clone();
+        *commits.last_mut().expect("a branch has a commit") = commit;
+        fake.set_branch(name, commits);
+    }
+
     /// Closes PR `number` of `repo` without merging it, as the maintainer
     /// would.
     pub fn close_pull_request(&mut self, repo: &str, number: u64) {
@@ -356,7 +380,7 @@ impl FakeRepo {
             bail!("branch {name} already exists in {}", self.name);
         }
         let mut commits = self.branches.get(from).cloned().unwrap_or_default();
-        commits.push(self.commit(commit.message.clone(), files));
+        commits.push(self.checks_commit(&commit.message, files));
         self.branches.insert(name.to_string(), commits);
         Ok(())
     }
@@ -380,6 +404,12 @@ impl FakeRepo {
         Ok(files)
     }
 
+    /// A new commit the check writes: its message is marked as the check's.
+    fn checks_commit(&mut self, message: &str, files: BTreeMap<String, String>) -> FakeCommit {
+        let message = marked_message(message, &tree(&files));
+        self.commit(message, files)
+    }
+
     /// A new commit of the maintainer's of `files`, named after the repo's
     /// commit count.
     fn commit(&mut self, message: String, files: BTreeMap<String, String>) -> FakeCommit {
@@ -393,6 +423,23 @@ impl FakeRepo {
             tree: tree(&files),
         };
         FakeCommit { listed, files }
+    }
+
+    /// The head commit of branch `name`, which isn't the default branch.
+    fn head(&self, name: &str) -> &FakeCommit {
+        let head = self.branches.get(name).and_then(|commits| commits.last());
+        head.unwrap_or_else(|| panic!("{} has no branch {name}", self.name))
+    }
+
+    /// Points branch `name` at `commits`, head last, and so the PRs from it
+    /// at that head, as a push does on GitHub.
+    fn set_branch(&mut self, name: &str, commits: Vec<FakeCommit>) {
+        let head = &commits.last().expect("a branch has a commit").listed.sha;
+        let prs = self.pull_requests.iter_mut();
+        for pr in prs.filter(|pr| pr.pull_request.head == name) {
+            pr.pull_request.head_sha = head.clone();
+        }
+        self.branches.insert(name.to_string(), commits);
     }
 
     /// Adds `pr`, open, from a branch of its own into the default branch.

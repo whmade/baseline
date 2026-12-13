@@ -71,6 +71,28 @@ pub struct PullRequestCommit {
     pub tree: String,
 }
 
+/// The trailer that ends the message of every commit the check writes.
+const TREE_TRAILER: &str = "Baseline-Tree";
+
+/// The message the port gives a commit of `message` whose tree is `tree`:
+/// `message`, then a trailer naming that tree, `Baseline-Tree: <sha>`. The
+/// port builds the tree before the commit, so it can name it.
+pub fn marked_message(message: &str, tree: &str) -> String {
+    format!("{message}\n\n{TREE_TRAILER}: {tree}")
+}
+
+impl PullRequestCommit {
+    /// Whether the check wrote this commit as it is: its message ends in the
+    /// trailer of [`marked_message`] naming the commit's own tree. The author
+    /// can't tell: run locally, the check commits as the maintainer. Amending
+    /// or rebasing one of the check's commits to other content changes its
+    /// tree, so the trailer names another one.
+    pub fn is_the_checks(&self) -> bool {
+        let trailer = format!("{TREE_TRAILER}: {}", self.tree);
+        self.message.trim_end().lines().last() == Some(trailer.as_str())
+    }
+}
+
 /// A check run on a commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckRun {
@@ -110,7 +132,9 @@ pub struct StackedPullRequest {
     pub deleted: Vec<String>,
 }
 
-/// One commit, given as the files it writes.
+/// One commit, given as the files it writes. The port must end its message
+/// as [`marked_message`] does, so that later runs know the commit as the
+/// check's own.
 pub struct Commit {
     pub message: String,
     /// Each file's new content, by path.
