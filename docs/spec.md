@@ -15,7 +15,7 @@ A new public repo, `whmade/baseline`, defines the org standard (the baseline) an
 - A Rust CLI, `baseline`, with two jobs:
   - `baseline check` compares every repo against the baseline and reports each drift as a GitHub PR (for files) or a GitHub issue (for settings). It never changes anything by itself. Every report offers two ways out: comply with the baseline, or diverge and document why in the repo's own baseline file.
   - `baseline automerge` merges green update PRs across all repos, Dependabot's and the check's for a `baseline` release, replacing today's per repo workflow and its personal access token.
-- Scheduled workflows that run both weekly, the merger the day after Dependabot's weekly updates, both also on demand.
+- Scheduled workflows that run both weekly, the merger the day after Dependabot's weekly updates, both also on demand, and the check for the updates alone when a release of `baseline` is published.
 
 A new repo needs nothing but a README. On the next run (or right away, if I trigger the check by hand) it gets one PR with every missing file and one issue listing every setting to change. After that PR merges, every later drift is reported one item at a time, and each repo records its intentional differences next to its own code.
 
@@ -88,7 +88,7 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 45. As the maintainer, I want labels defined in a synced labels file and applied by a synced workflow, so that every repo has the same labels, including the ones issue templates use.
 46. As the maintainer, I want the news fragment setup (fragment check, sticky PR comment, changelog config, fragments directory) in every repo, so that every change gets a changelog entry.
 47. As the maintainer, I want the Dependabot config rendered from the repo's layers, so that every repo updates its Actions and a Rust repo also updates its crates.
-48. As the maintainer, I want each repo's baseline file to name the `baseline` release it follows, and Dependabot to leave `baseline` alone, so that one line decides the release and no two callers can disagree.
+48. As the maintainer, I want each repo's baseline file to name the `baseline` release it follows, and one PR per repo that raises it together with the callers when a release is out, so that one line decides the release and no two callers can disagree.
 49. As the maintainer, I want a `.gitattributes` in every repo, so that line endings behave the same across platforms.
 50. As the maintainer, I want every repo to have a CI workflow ending in a `ci-summary` job, so that the ruleset can require the same check name everywhere.
 
@@ -132,7 +132,7 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 
 ### Operation
 
-74. As the maintainer, I want the check and the merger to run weekly, the merger the day after Dependabot's weekly updates, in the public `baseline` repo, so that they don't consume the org's exhausted private Actions minutes.
+74. As the maintainer, I want the check and the merger to run weekly, the merger the day after Dependabot's weekly updates, and the check also when a `baseline` release is published, then for the updates alone, in the public `baseline` repo, so that they don't consume the org's exhausted private Actions minutes.
 75. As the maintainer, I want both to authenticate as a GitHub App owned by whmade whose key lives only in `baseline`, so that no credential expires and nothing personal is involved.
 76. As the maintainer, I want to run the check locally as a dry run that prints all drift without opening anything, so that I can preview the effect of a baseline change.
 77. As the maintainer, I want each run to end with a summary per repo (drift found, reported, already reported, warnings), so that I can see the state of the org at a glance.
@@ -157,7 +157,8 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 - **New repo:** a repo whose default branch has no baseline file. There is no age limit, so the existing repos are new on their first run.
 - **Bundle:** the single PR and single issue a new repo gets.
 - **Caller:** a synced workflow file that calls a reusable workflow in `baseline`, pinned to an exact release.
-- **Merger:** the weekly job that merges green Dependabot PRs.
+- **Update:** the PR that moves an adopted repo to the latest `baseline` release.
+- **Merger:** the weekly job that merges green Dependabot PRs and updates.
 
 ### Repos and plan
 
@@ -186,7 +187,7 @@ exceptions:
 - `targets` lists the Rust targets the repo builds for: x86_64 and aarch64, each for Linux (musl), macOS and Windows. Without it, a repo builds for `x86_64-unknown-linux-musl` only. The reusable Rust workflows read it from the commit they run on, so a change takes effect in the PR that makes it, and the callers stay the same in every repo. The check only validates it.
 - `reason` is mandatory.
 - Without `expected`, the item is ignored.
-- With `expected`, the item is compared against that value instead of the baseline's. `expected` applies to settings; files take ignore exceptions only.
+- With `expected`, the item is compared against that value instead of the baseline's. `expected` applies to settings; files and updates (`release:vX.Y.Z`) take ignore exceptions only.
 - For `ruleset:required_status_checks`, `expected` is the list of the checks' names. The rule's other parameters, such as the app a check of the baseline is pinned to, stay the baseline's, so a repo that differs in one of them complies or ignores the item.
 - The baseline file is itself a starter file. When it is missing, the layers are detected: a `Cargo.toml` at the repo root means `[base, rust]`, anything else (including an empty repo) means `[base]`.
 - An invalid baseline file is reported as an issue of its own, and the repo's other items are skipped until it is fixed.
@@ -232,7 +233,7 @@ exceptions:
 - It pushes and opens the PRs as the baseline App, because a PR opened with `GITHUB_TOKEN` starts no CI.
 - **Release** builds the repo's `targets` on every push to a `*-maintenance` branch, except the one that creates it: that commit is `main`'s, without the "Version X.Y.Z" PR. If the version in `Cargo.toml` has no release yet (drafts included), it then drafts the release `vX.Y.Z` with an archive and a `.sha256` per target, and the version's changelog section as notes. PRs that change the caller or the baseline file, and manual runs, only build.
 - Each archive gets a build provenance attestation, in public repos only (Free has none for private repos) and not in builds of PRs from forks or by Dependabot, which get no OIDC token.
-- The maintainer publishes the draft. Only then does GitHub create the tag `vX.Y.Z`, and since Dependabot reads tags ([dependabot-core#2303](https://github.com/dependabot/dependabot-core/issues/2303)), only then does it see the release.
+- The maintainer publishes the draft. Only then does GitHub create the tag `vX.Y.Z`.
 
 ### The check
 
@@ -241,6 +242,7 @@ exceptions:
 - **Per repo:** read the baseline file (or detect layers), render the expected files and settings, compare against the repo's default branch and settings, remove items covered by exceptions, then report.
 - **New repos** get one bundle PR (every missing or differing file, plus the baseline file) and one bundle issue (every differing setting). Divergence at this stage happens by editing the bundle PR.
 - **Adopted repos** get one PR per drifted file and one issue per drifted setting. Each file group becomes one PR per file, linked as a GitHub stack in the group's order; a group with only one drifted file gets a plain PR, since a stack needs at least two. A retired file with a replacement becomes one PR.
+- **Updates:** an adopted repo that follows an older release than the latest gets one PR that raises `release` in its baseline file and moves its callers along (settled with the maintainer, 2026-12-13): a caller that is as the old release has it becomes the new release's; one the repo changed only gets the new pin, so no divergence is overwritten; one the new release lacks keeps its pin. The check never offers an older release. It isn't drift, so the run summary doesn't count it. Once the PR to the latest release is open, the check closes those to other releases with a comment, unless someone else committed to one: then that one holds back the next. If the repo changed under the PR to the latest release, so that it would conflict or miss a caller, the check replaces it the same way. Only PRs from the repo itself count, not issues or forks' PRs that look like one. A repo stays on its release by an ignore exception for the update, such as `release:v1.1.0`; the next release is offered again.
 - **Deduplication:** every PR and issue carries a hidden marker with its check id. If an open PR or issue with that marker exists, the drift is not reported again. If none is open and the drift persists, it is reported again.
 - **Refresh:** an open drift PR whose branch contains only the check's own commits is updated when the rendered content changes. If the baseline drops or retires a file the PR was opened for, the update restores that file to what the default branch has, unless the retired file is drift: then it deletes it. A file that is no drift anymore, since the baseline accepts what the default branch has, is restored the same way. A PR that this leaves without a change is closed with a comment saying why. While a PR that stays open is stacked on it, it stays open too, since that one merges into its branch, and gets the comment if the update emptied it. When the drift changes kind, for example from an update to a deletion, the PR's title and body follow, each only if it is still what the check wrote. The bundle PR's body follows the same way, so it lists no file the PR no longer changes. A rename PR keeps its title and body while an exception ignores one of its files. Once any other commit is on the branch, the check never touches it again. In a stack, a PR is refreshed only together with every PR above it, each getting a commit that merges the refreshed branch below. If a run fails partway, the next one does the same for each PR whose branch lacks the head of the untouched one below. Another's commit on any PR of the stack freezes that PR and the ones below it, and so may GitHub's "Rebase stack" (Further Notes). The bundle PR isn't refreshed while drift it lacks waits for it.
 - **Labels:** every PR the check opens carries the `no-news-fragment-needed` label, like Dependabot's, so the news fragment check passes without a fragment.
@@ -254,9 +256,10 @@ exceptions:
 
 - `baseline` releases like every Rust repo (Releases of Rust repos).
 - Every caller in a repo is pinned to the release its baseline file names (Per repo baseline file). GitHub resolves `uses:` without any expression, so the pin has to stand in each caller; the check renders it there.
-- Dependabot ignores `whmade/baseline`: it could move the callers' pins, but not the baseline file.
+- Dependabot ignores `whmade/baseline`: it could move the callers' pins, but not the baseline file. The check opens the updates instead (The check), right after a release is published.
+- A release reaches a repo in this order: the update, merged by the merger once its checks pass, then the check's PRs and issues for the rest, since it now compares the repo with that release. So a release's callers have to work with the synced files and settings of the releases before it.
 - The check compares a caller in full, so a pin to any other release or ref is drift.
-- GitHub refuses to run a called workflow that asks for more permissions than its caller grants, so a caller grants a new permission before or together with the pin that needs it.
+- GitHub refuses to run a called workflow that asks for more permissions than its caller grants. The update brings a caller the repo didn't change together with its pin; a repo with a changed one adds a new permission to the update by hand, or its CI stays red.
 - `baseline` calls its own workflows by local path (declared as an exception in its own baseline file), so its PRs exercise workflow changes before they are released. Testing Decisions lists the exceptions.
 
 ### The merger
@@ -285,7 +288,7 @@ exceptions:
 
 ### CLI structure
 
-- One Rust binary, `baseline`, with subcommands `check` (optional repo filter, dry run flag) and `automerge`, and for both a flag that hides private repos. Locally it uses the maintainer's `gh` login; in CI it uses an App installation token, given as `GH_TOKEN`, which wins whenever it is set and not empty.
+- One Rust binary, `baseline`, with subcommands `check` (optional repo filter, dry run flag, a flag for the updates alone) and `automerge`, and for both a flag that hides private repos. Locally it uses the maintainer's `gh` login; in CI it uses an App installation token, given as `GH_TOKEN`, which wins whenever it is set and not empty.
 - Modules:
   - **Baseline definition:** loads layers, file kinds, file groups, retired files, settings and the ruleset, and renders files for a given repo.
   - **Repo baseline file:** parses and validates the release, layers, targets and exceptions.
@@ -296,7 +299,7 @@ exceptions:
 
 ### Workflows in `baseline`
 
-- Check: weekly schedule, plus a manual trigger with an optional repo input.
+- Check: weekly schedule, plus a manual trigger with an optional repo input. Each published release of `baseline` starts it too, but only for the updates (maintainer's decision, 2026-12-13): drift and new repos wait for the weekly run or a manual one. That run also uses the CLI on `main`, not the released one.
 - Merger: weekly schedule, the day after Dependabot's weekly updates, plus a manual trigger.
 - Both give the CLI the definition of every release, exported from the tags. A run that writes fails without it. A dry run without it compares every repo with the checked out definition, which shows what releasing that would change.
 - In both, the CLI reports to Sentry if the secret `SENTRY_DSN` is set: an error that ends it, a panic, and each PR the merger failed to merge, since the run stays green. Steps that fail before the CLI starts are not reported. Events group by kind of problem and repo. What the Free plan refuses on private repos is expected and not reported.
@@ -317,6 +320,7 @@ exceptions:
   - deduplication: open report suppresses a new one; closed report with persisting drift is reported again;
   - refresh: untouched drift PR refreshed, or closed once nothing is left to change; touched drift PR left alone;
   - releases: a repo is offered nothing newer than the release it follows, and the rest of a release once it follows that; a new repo gets the latest; one naming a release that doesn't exist is reported; `baseline` against its own definition;
+  - updates: one PR raises the release and the callers, keeps what the repo changed, supersedes an older or outdated one, waits for one someone committed to, stops at an exception; a run for the updates alone opens nothing else;
   - callers: one pinned to any release or ref but the one the baseline file names is drift, as is changed content; the PR pins the release the file names;
   - private repos: refused calls become warnings and open nothing;
   - opt out with no layers; archived repos skipped; dry run writes nothing;
@@ -356,4 +360,4 @@ exceptions:
 - **Auto merge on private repos:** Free doesn't offer it, so `setting:allow_auto_merge` on private repos ends up as a warning.
 - **Rollout:** on the first run every existing repo is new and gets a bundle. Expected exceptions: claude-marketplace keeps MIT; cssh-rs keeps its own larger CI and release; gerrit-pr is `base` only and keeps its own release; `.github` opts out with no layers.
 - **The tamper guard's fields** (settled in the review of #96): a real Dependabot commit, `ad64faa` of whmade/cssh-rs PR #449, carries `.author.login` `dependabot[bot]`, `.committer.login` `web-flow` and `.commit.verification` `{verified: true, reason: "valid"}`, and the PR's head and base repo are both whmade/cssh-rs.
-- **Decision trail:** grilling session of 2026-12-12, questions Q1 to Q35, plus the spec review (Dependabot owns caller versions and the merger merges them; the tamper guard stays).
+- **Decision trail:** grilling session of 2026-12-12, questions Q1 to Q35, plus the spec review (the tamper guard stays; that Dependabot owns the callers' versions was replaced on 2026-12-13 by `release` in the baseline file).
