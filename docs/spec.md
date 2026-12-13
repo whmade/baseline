@@ -103,7 +103,7 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 ### Rust layer
 
 56. As the maintainer of a Rust repo, I want formatting, clippy with warnings as errors, and locked tests from one shared workflow, on the operating systems my repo builds for, so that every Rust repo is checked the same way without running on systems it doesn't support.
-57. As the maintainer of a Rust repo, I want shared workflows that prepare a release from `baseline`'s Actions tab and, once I merge the version's PR, draft the release with a binary for each target my repo lists, for me to publish, so that releasing is the same in every Rust repo and needs no local tooling.
+57. As the maintainer of a Rust repo, I want shared workflows that prepare a release from `baseline`'s Actions tab and, once I merge the version's PR, draft the release with a binary for each target my repo lists, for me to publish, and then port the published version into `main`, so that releasing is the same in every Rust repo and needs no local tooling.
 58. As the maintainer of a Rust repo, I want starter files for the toolchain, rustfmt, clippy and `.gitignore`, so that a new Rust repo builds from day one.
 59. As the maintainer of cssh-rs, I want my own larger CI to call the shared Rust checks and keep its extra jobs, so that I share what is common without giving up coverage, e2e tests, demos or Windows packaging.
 
@@ -225,15 +225,17 @@ exceptions:
 
 - **Prepare release** is a workflow of `baseline`, started from its Actions tab with the repo, the branch and the release type: minor or major from `main`, patch from `X.Y-maintenance`. Any other combination fails. A repo without a `vX.Y.Z` tag or release (drafts included) releases the version in its `Cargo.toml` as is.
 - It runs in `baseline` for every Rust repo, like the check and the merger, so that the App's key stays there. Were it a secret of every repo or of the org, a leak from any repo's workflows could mint tokens for all of them. Each run's token covers only the repo it releases, and no step runs code of that repo, which could read the key from the job. Private repos need nothing extra, since the App is installed on all repos.
-- In that repo it creates `X.Y-maintenance` from `main` if it is missing and opens two PRs named "Version X.Y.Z":
-  - into `X.Y-maintenance`: sets the version in `Cargo.toml` (`[package]` or `[workspace.package]`) and `Cargo.lock`, and turns the news fragments into the version's `CHANGELOG.md` section;
-  - into `main`: raises the version if it is lower, deletes the news fragments the release used up and adds the version's changelog section. Without this PR, the next release from `main` would start from the old version and list those fragments again.
+- In that repo it creates `X.Y-maintenance` from `main` if it is missing and opens the PR "Version X.Y.Z" into it, which sets the version in `Cargo.toml` (`[package]` or `[workspace.package]`) and `Cargo.lock`, and turns the news fragments into the version's `CHANGELOG.md` section.
 - A minor or major version always starts from `main`, also when its `X.Y-maintenance` exists: preparing it again after `main` moved on would otherwise release the old state, since the ruleset keeps the branch from being deleted. The PR then also brings the branch up to `main`.
 - Prepare release passes changelogging the version in a temporary copy of `changelogging.toml`, so the synced file keeps `version = "unreleased"` and a release leaves no drift.
-- It pushes and opens the PRs as the baseline App, because a PR opened with `GITHUB_TOKEN` starts no CI.
+- It pushes and opens the PR as the baseline App, because the CI of a PR opened with `GITHUB_TOKEN` waits for an approval.
 - **Release** builds the repo's `targets` on every push to a `*-maintenance` branch, except the one that creates it: that commit is `main`'s, without the "Version X.Y.Z" PR. If the version in `Cargo.toml` has no release yet (drafts included), it then drafts the release `vX.Y.Z` with an archive and a `.sha256` per target, and the version's changelog section as notes. PRs that change the caller or the baseline file, and manual runs, only build.
 - Each archive gets a build provenance attestation, in public repos only (Free has none for private repos) and not in builds of PRs from forks or by Dependabot, which get no OIDC token.
 - The maintainer publishes the draft. Only then does GitHub create the tag `vX.Y.Z`.
+- **Port release** then opens a second PR "Version X.Y.Z", into `main`: it raises the version if it is lower, deletes the news fragments the release used up and adds the version's changelog section. Without it, the next release from `main` would start from the old version and list those fragments again. The port comes from the maintenance branch and only after publishing (maintainer's decision, 2026-12-13).
+  - It takes all three from the released tag and commits them on a branch off `main`. `X.Y-maintenance` itself can't be the PR's head: the ruleset allows only squash merges, so for git `main` never has the earlier ports, and each patch would conflict in `CHANGELOG.md`.
+  - It runs in the released repo, since publishing starts workflows only there, and with `GITHUB_TOKEN`, since the App's key stays in `baseline`. GitHub holds back the [CI of such a PR](https://docs.github.com/en/actions/concepts/security/github_token) until the maintainer approves it on the PR. The repo has to let Actions create PRs (Settings, Actions, General), as every repo of whmade does today.
+  - GitHub runs the workflows as they are at the released tag. For a tag without the caller, the maintainer starts the port by hand with the tag as input.
 
 ### The check
 
@@ -305,7 +307,7 @@ exceptions:
 - In both, the CLI reports to Sentry if the secret `SENTRY_DSN` is set: an error that ends it, a panic, and each PR the merger failed to merge, since the run stays green. Steps that fail before the CLI starts are not reported. Events group by kind of problem and repo. What the Free plan refuses on private repos is expected and not reported.
 - In both, the CLI runs with `--hide-private`, since the log and the job summary of a public repo are public. Of a private repo they show only rows of the run summary, named "private repo": its counts in the check, the status of each update PR in the merger. An error on one says only that a private repo failed; Sentry gets it in full. The check's manual trigger keeps its repo input out of the log. Local runs show private repos unless given the flag.
 - CI for `baseline` itself: the Rust layer's checks, its own shared workflows by local path, and actionlint.
-- Prepare release: manual trigger with repo, branch and release type inputs. It opens the PRs as the App, so their CI runs, and the App's key stays in `baseline` (Releases of Rust repos).
+- Prepare release: manual trigger with repo, branch and release type inputs. It opens the PR as the App, so its CI runs, and the App's key stays in `baseline` (Releases of Rust repos).
 - Release of `baseline` and its port into `main`: the shared workflows by local path.
 - Reusable workflows: news fragment check, sticky PR comment, label sync, Rust checks, Rust release and release port.
 
