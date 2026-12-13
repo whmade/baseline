@@ -320,10 +320,11 @@ fn check_repo(
     }
     let mut actions = plan.actions;
     if let (Some(text), Some(from), Some(to)) = (&own_file, release, latest)
-        && released.is_some()
         && reporter::is_outdated(from, to)
+        && let Some(newest) = options.releases.definition(repo, Some(to))?
     {
-        let update = UpdatePr::new(from, to, text);
+        let new = newest.render(repo, layers, Some(to))?;
+        let update = UpdatePr::new((from, &expected), (to, &new), text, &actual.files);
         let update =
             update.with_context(|| format!("raising the release in {}", repo_file::PATH))?;
         match open.covering(&update.check_id()) {

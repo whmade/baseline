@@ -1,20 +1,22 @@
 //! The PR that moves a repo to the latest release: it raises the release in
-//! the baseline file.
+//! the baseline file together with the pins of the callers.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::check_id::CheckId;
+use crate::definition::{ExpectedFile, FileKind};
+use crate::drift;
 use crate::github::{Commit, NewPullRequest};
 use crate::marker::{Marker, Scope};
-use crate::release;
+use crate::release::{self, split_pin};
 use crate::repo_file;
 
 pub struct UpdatePr {
     from: String,
     to: String,
-    /// The baseline file naming `to`.
-    baseline_file: String,
+    /// The baseline file and the callers, by path, as they follow `to`.
+    files: BTreeMap<String, String>,
 }
 
 /// Whether a repo following the release `from` is to be offered `latest`.
@@ -24,13 +26,34 @@ pub fn is_outdated(from: &str, latest: &str) -> bool {
 
 impl UpdatePr {
     /// The update of a repo from one release to another, given its baseline
-    /// file. `None` if that doesn't spell out the release it names.
-    pub fn new(from: &str, to: &str, baseline_file: &str) -> Option<Self> {
-        Some(Self {
-            from: from.to_string(),
-            to: to.to_string(),
-            baseline_file: repo_file::with_release(baseline_file, from, to)?,
-        })
+    /// file, its other files by path (`actual`) and what each of the
+    /// releases expects (`old` and `new`). `None` if the baseline file
+    /// doesn't spell out the release it names.
+    pub fn new(
+        (from, old): (&str, &[ExpectedFile]),
+        (to, new): (&str, &[ExpectedFile]),
+        baseline_file: &str,
+        actual: &BTreeMap<String, String>,
+    ) -> Option<Self> {
+        let raised = repo_file::with_release(baseline_file, from, to)?;
+        let mut files = BTreeMap::from([(repo_file::PATH.to_string(), raised)]);
+        for caller in old.iter().filter(|file| file.kind == FileKind::Caller) {
+            let same_path = |file: &&ExpectedFile| file.path == caller.path;
+            // One the new release lacks keeps its pin: its workflow may be gone.
+            let (Some(content), Some(newer)) =
+                (actual.get(&caller.path), new.iter().find(same_path))
+            else {
+                continue;
+            };
+            let updated = if drift::same_text(content, &caller.content) {
+                newer.content.clone()
+            } else {
+                with_pins(content, to)
+            };
+            files.insert(caller.path.clone(), updated);
+        }
+        let (from, to) = (from.to_string(), to.to_string());
+        Some(Self { from, to, files })
     }
 
     pub fn check_id(&self) -> CheckId {
@@ -45,7 +68,7 @@ impl UpdatePr {
     pub fn commit(&self) -> Commit {
         Commit {
             message: self.title(),
-            files: BTreeMap::from([(repo_file::PATH.to_string(), self.baseline_file.clone())]),
+            files: self.files.clone(),
         }
     }
 
@@ -74,7 +97,7 @@ impl UpdatePr {
              [release notes](https://github.com/whmade/baseline/releases/tag/{to}).\n\
              \n\
              - Check id: `{id}`\n\
-             - Expected: `release: {to}` in `{file}`\n\
+             - Expected: `release: {to}` in `{file}`, and {to} in every caller\n\
              - Actual: {from}\n\
              \n\
              Once this is merged, the check compares the repo with {to} and \
@@ -94,6 +117,16 @@ impl UpdatePr {
             file = repo_file::PATH,
         )
     }
+}
+
+/// `workflow` with every call of a baseline workflow at a release moved to
+/// the release `to`.
+fn with_pins(workflow: &str, to: &str) -> String {
+    let lines = workflow.split('\n').map(|line| match split_pin(line) {
+        Some((call, pinned)) => format!("{call}{to}{}", &line[call.len() + pinned.len()..]),
+        None => line.to_string(),
+    });
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// The text after "Would open " or "Opened #<n>: ".
