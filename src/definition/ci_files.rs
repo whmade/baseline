@@ -132,11 +132,11 @@ fn callers_pin_baseline_workflows_to_the_release_from_the_template_context() {
     assert_eq!(
         called,
         BTreeSet::from([
-            "news-fragment-check.yml",
-            "rust-checks.yml",
-            "rust-release.yml",
-            "sticky-pr-comment.yml",
-            "sync-labels.yml",
+            "reusable-news-fragment-check.yml",
+            "reusable-rust-checks.yml",
+            "reusable-rust-release.yml",
+            "reusable-sticky-pr-comment.yml",
+            "reusable-sync-labels.yml",
         ])
     );
     for (file, pin) in &calls {
@@ -219,7 +219,7 @@ fn the_labels_file_defines_every_label_the_baseline_applies() {
         .map(|label| label["name"].as_str().expect("a name"))
         .collect();
     let dependabot = yaml(content(&files, ".github/dependabot.yml"));
-    let news_check = reusable_workflow("news-fragment-check.yml");
+    let news_check = reusable_workflow("reusable-news-fragment-check.yml");
     let override_label = news_check["env"]["OVERRIDE_LABEL"]
         .as_str()
         .expect("a label");
@@ -251,7 +251,7 @@ fn the_labels_file_defines_every_label_the_baseline_applies() {
 
 #[test]
 fn the_news_fragment_check_accepts_the_label_of_the_checks_prs_instead_of_a_fragment() {
-    let news_check = reusable_workflow("news-fragment-check.yml");
+    let news_check = reusable_workflow("reusable-news-fragment-check.yml");
 
     let override_label = news_check["env"]["OVERRIDE_LABEL"].as_str();
 
