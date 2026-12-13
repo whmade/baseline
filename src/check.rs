@@ -13,7 +13,7 @@ use crate::github::{
     Setting, SettingValue, StackedPullRequest, Visibility, numbered,
 };
 use crate::marker::{Kind, Marker, OpenReports, Scope};
-use crate::release::BASELINE_REPO;
+use crate::release::{BASELINE_REPO, Releases};
 use crate::repo_file::{RepoBaselineFile, RepoStatus};
 use crate::reporter::{Action, Changes, OpenPr, Settled};
 use crate::summary::{HIDDEN, PRIVATE_REPO, RepoSummary, RunSummary};
@@ -31,6 +31,8 @@ pub struct Options {
     /// writing anything.
     #[arg(long)]
     pub dry_run: bool,
+    #[command(flatten)]
+    pub releases: Releases,
 }
 
 pub fn run(
@@ -101,10 +103,8 @@ fn check_repo(
                     ..RepoSummary::default()
                 });
             }
-            let mut problems: Vec<String> = file.release_problem(repo).into_iter().collect();
-            problems.extend(file.layer_problems(|layer| definition.has_layer(layer)));
-            if !problems.is_empty() {
-                return report_invalid_file(options, github, repo, &problems, out);
+            if let Some(problem) = file.release_problem(repo) {
+                return report_invalid_file(options, github, repo, &[problem], out);
             }
             (RepoStatus::Adopted, file)
         }
@@ -119,8 +119,14 @@ fn check_repo(
             (RepoStatus::New, file)
         }
     };
-    let layers = &file.layers;
     let release = file.release.as_deref().or(latest);
+    let released = options.releases.definition(repo, release)?;
+    let definition = released.as_ref().unwrap_or(definition);
+    let layers = &file.layers;
+    let problems = file.layer_problems(|layer| definition.has_layer(layer));
+    if status == RepoStatus::Adopted && !problems.is_empty() {
+        return report_invalid_file(options, github, repo, &problems, out);
+    }
     let expected = definition.render(repo, layers, release)?;
     let mut expected_settings = definition.settings(layers);
     let file_ids = expected.iter().map(|item| CheckId::file(&item.path));
