@@ -37,5 +37,9 @@ These replace the matching step of any plugin skill:
   piece of work) or `/mattpocock-skills:implement-spec` (a whole spec).
   Both skills are user-invoked only: an Agent tool prompt keeps the
   command as plain text, and the Skill tool refuses them.
+- **Subagent workspaces**: in Paseo, start each agent in a new
+  workspace of this repo's existing project: pass `create_workspace`
+  the `projectId` of your own workspace (`inspect_workspace`). Given
+  only a `path`, Paseo registers that path as a new project.
 - **Research findings**: issue comments only, no file in the repo, as
   described in `docs/agents/issue-tracker.md`.
