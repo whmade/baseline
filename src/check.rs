@@ -190,6 +190,10 @@ fn check_repo(
             Err(error) => return Err(error.context("reading the rulesets")),
         }
     }
+    let drifted: Vec<CheckId> = drifts.iter().map(Drift::check_id).collect();
+    let rendered: Vec<CheckId> = expected.iter().map(|it| CheckId::file(&it.path)).collect();
+    // Retired files too, unless the repo still has them: then they are drift.
+    let dropped = |id: &CheckId| !rendered.contains(id) && !drifted.contains(id);
     let (ignored, drifts): (Vec<Drift>, Vec<Drift>) = drifts.into_iter().partition(|drift| {
         // Deleting the old name of an ignored file would leave the repo with neither.
         let replacement = drift.replaced_by().map(CheckId::file);
@@ -234,7 +238,7 @@ fn check_repo(
         ..RepoSummary::default()
     };
     let plan = reporter::plan(status, drifts, &open, &definition.groups(layers)?);
-    let prs = inspect(github, repo, &open_prs, &plan.already_reported)?;
+    let prs = inspect(github, repo, &open_prs, &plan.already_reported, dropped)?;
     let refreshes = reporter::refreshes(&plan.already_reported, &plan.waiting, &prs);
     for (number, drifts) in &plan.already_reported {
         writeln!(out, "Already reported in #{number}:")?;
@@ -297,22 +301,26 @@ fn check_repo(
 /// check's not from a fork, it lists the commits, since one stacked on a
 /// PR to refresh must be untouched too. If all are the check's own and the
 /// PR reports drift (`reported`, by number), it reads the files the drift's
-/// fix writes or deletes at the head, the last commit listed. Then it finds
-/// what the PR lacks of the one it is stacked on.
+/// fix writes or deletes at the head, the last commit listed. It also reads
+/// the PR's files the baseline has `dropped`, there and on the default
+/// branch. Then it finds what the PR lacks of the one it is stacked on.
 fn inspect<'a>(
     github: &impl GitHub,
     repo: &Repo,
     open_prs: &'a [PullRequest],
     reported: &BTreeMap<u64, Vec<Drift>>,
+    dropped: impl Fn(&CheckId) -> bool,
 ) -> anyhow::Result<Vec<OpenPr<'a>>> {
     let mut prs = Vec::new();
     for pull_request in open_prs {
-        let scope = Marker::find(&pull_request.body).map(|marker| marker.scope);
+        let marker = Marker::find(&pull_request.body);
+        let scope = marker.as_ref().map(|marker| marker.scope);
         let mut pr = OpenPr {
             pull_request,
             bundle: scope == Some(Scope::Bundle),
             untouched_head: None,
             files: BTreeMap::new(),
+            dropped: Changes::new(),
             lacked: None,
         };
         if scope.is_some() && !pull_request.from_fork {
@@ -321,9 +329,20 @@ fn inspect<'a>(
                 pr.untouched_head = commits.last().map(|commit| commit.sha.clone());
             }
         }
-        let drifts = reported.get(&pull_request.number);
-        if let (Some(head), Some(drifts)) = (&pr.untouched_head, drifts) {
-            for path in reporter::paths(drifts) {
+        if let (Some(head), Some(marker)) = (&pr.untouched_head, &marker) {
+            for id in marker.check_ids.iter().filter(|id| dropped(id)) {
+                if let Some(path) = id.path() {
+                    let content = github.read_file(repo, path)?;
+                    pr.dropped.insert(path.to_string(), content);
+                }
+            }
+            let drifts = reported.get(&pull_request.number);
+            let fixed = drifts.map(|drifts| reporter::paths(drifts));
+            for path in fixed
+                .into_iter()
+                .flatten()
+                .chain(pr.dropped.keys().cloned())
+            {
                 if let Some(content) = github.read_file_at(repo, head, &path)? {
                     pr.files.insert(path, content);
                 }

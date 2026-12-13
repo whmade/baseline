@@ -226,6 +226,18 @@ impl FakeOrg {
         fake.set_branch(name, commits);
     }
 
+    /// Commits to the default branch of `repo`, as the maintainer would: writes
+    /// each file, or deletes it if its content is `None`.
+    pub fn commit(&mut self, repo: &str, files: &[(&str, Option<&str>)]) {
+        let fake = self.repos.get_mut(repo).expect("a repo of the fake org");
+        for (path, content) in files {
+            match content {
+                Some(content) => fake.files.insert(path.to_string(), content.to_string()),
+                None => fake.files.remove(*path),
+            };
+        }
+    }
+
     /// Amends the head commit of branch `name` of `repo` to also write
     /// `files`, keeping its message, and force pushes it, as the maintainer
     /// would.
