@@ -20,18 +20,34 @@ pub struct OpenPr<'a> {
     /// once anyone else committed to it, and for a PR the check didn't open.
     pub untouched_head: Option<String>,
     /// The files at its head that the fix of its drift writes or deletes,
-    /// by path, where they exist.
+    /// and those among `lacked`, by path, where they exist.
     pub files: BTreeMap<String, String>,
+    /// What its branch lacks of the head of the PR it is stacked on, as a run
+    /// leaves it that fails between the two; `None` if it has that head.
+    pub lacked: Option<Changes>,
+}
+
+/// What a commit changes: each file's new content by path, `None` if it
+/// deletes the file.
+pub type Changes = BTreeMap<String, Option<String>>;
+
+impl OpenPr<'_> {
+    /// Whether it is stacked on `pr`: it merges into the branch of `pr`, an
+    /// untouched PR of the check's (another's head may be a fork's `main`).
+    pub fn is_on(&self, pr: &OpenPr) -> bool {
+        pr.untouched_head.is_some() && self.pull_request.base == pr.pull_request.head
+    }
 }
 
 /// One commit to an untouched PR whose files no longer fix its drift the
-/// way the baseline now renders it, or which is stacked on a PR refreshed.
+/// way the baseline now renders it, or whose branch lacks the head of the PR
+/// it is stacked on, as after a refresh of that one.
 pub struct Refresh<'a> {
     pub number: u64,
     /// The PR's title, if it is the bundle PR.
     bundle_title: Option<String>,
-    /// The refreshed PR this one is stacked on, whose new head the commit
-    /// merges (`update.merged`, known once that refresh is written).
+    /// The PR this one is stacked on, if the commit merges its head:
+    /// `update.merged`, unless that PR is refreshed first and gets a new one.
     pub below: Option<u64>,
     /// The drift whose fix the refresh updates.
     drifts: Vec<&'a Drift>,
@@ -50,6 +66,7 @@ pub fn paths(drifts: &[Drift]) -> Vec<String> {
 /// The refreshes of the PRs among `prs`, given the drift each open report
 /// covers, by number (`reported`); in a stack, bottom first, so that each
 /// PR above a refreshed one can merge it and still show only its own files.
+/// A PR that lacks the head of the one below is refreshed with those above.
 /// A bundle PR that drift waits for (`waiting`) stays as it is:
 /// refreshed without it, its CI could call a workflow it lacks.
 pub fn refreshes<'a>(
@@ -58,7 +75,7 @@ pub fn refreshes<'a>(
     prs: &[OpenPr],
 ) -> Vec<Refresh<'a>> {
     let mut refreshes = Vec::new();
-    let stacked = |pr: &&OpenPr| prs.iter().any(|below| on(pr, below));
+    let stacked = |pr: &&OpenPr| prs.iter().any(|below| pr.is_on(below));
     let waits = |pr: &&OpenPr| waiting.contains_key(&pr.pull_request.number);
     for bottom in prs.iter().filter(|pr| !stacked(pr) && !waits(pr)) {
         stack(reported, prs, bottom, None, &mut refreshes);
@@ -77,15 +94,16 @@ fn stack<'a>(
 ) {
     let refresh = refresh(reported, prs, pr, below);
     let mut above = Vec::new();
-    for upper in prs.iter().filter(|upper| on(upper, pr)) {
+    for upper in prs.iter().filter(|upper| upper.is_on(pr)) {
         stack(reported, prs, upper, refresh.as_ref(), &mut above);
     }
     refreshes.extend(refresh);
     refreshes.extend(above);
 }
 
-/// The refresh of `pr`, if it needs one: for its outdated files, or to
-/// merge `below`, the refresh of the PR below, whose files it writes too.
+/// The refresh of `pr`, if it needs one: for its outdated files, or to merge
+/// the PR below, whose changes it then writes too: those `pr` lacks, and
+/// those of `below`, its refresh.
 fn refresh<'a>(
     reported: &'a BTreeMap<u64, Vec<Drift>>,
     prs: &[OpenPr],
@@ -99,42 +117,58 @@ fn refresh<'a>(
     let drifts: Vec<&Drift> = file_drifts(drifts)
         .filter(|d| outdated(d, &pr.files))
         .collect();
-    if below.is_none() && (drifts.is_empty() || !untouched(prs, pr)) {
+    let outdated = !drifts.is_empty() || pr.lacked.is_some();
+    if below.is_none() && !(outdated && untouched(prs, pr)) {
         return None;
     }
-    let mut files = below.map_or_else(BTreeMap::new, |below| below.update.commit.files.clone());
-    files.extend(drifts.iter().filter_map(|drift| file_write(drift)));
-    let mut deleted = below.map_or_else(Vec::new, |below| below.update.deleted.clone());
-    deleted.extend(drifts.iter().filter_map(|drift| file_deletion(drift)));
+    let mut changes = pr.lacked.clone().unwrap_or_default();
+    changes.extend(below.map(changes_of).unwrap_or_default());
+    changes.extend(drifts.iter().filter_map(|drift| fix(drift)));
+    let merges = below.is_some() || pr.lacked.is_some();
+    let below = prs.iter().find(|below| merges && pr.is_on(below));
+    let deletions = changes.iter().filter(|(_, content)| content.is_none());
+    let deleted = deletions.map(|(path, _)| path.clone()).collect();
+    let files = changes.into_iter();
+    let files = files.filter_map(|(path, content)| Some((path, content?)));
     let update = BranchUpdate {
         branch: pr.pull_request.head.clone(),
         head,
-        merged: None,
+        merged: below.and_then(|below| below.untouched_head.clone()),
         commit: Commit {
             message: MESSAGE.to_string(),
-            files,
+            files: files.collect(),
         },
         deleted,
     };
     Some(Refresh {
         number: pr.pull_request.number,
         bundle_title: pr.bundle.then(|| pr.pull_request.title.clone()),
-        below: below.map(|below| below.number),
+        below: below.map(|below| below.pull_request.number),
         drifts,
         update,
     })
 }
 
-/// Whether `pr` and every PR stacked above it hold only the check's commits.
-fn untouched(prs: &[OpenPr], pr: &OpenPr) -> bool {
-    let mut above = prs.iter().filter(|upper| on(upper, pr));
-    pr.untouched_head.is_some() && above.all(|upper| untouched(prs, upper))
+/// What the commit of `refresh` changes.
+fn changes_of(refresh: &Refresh) -> Changes {
+    let written = refresh.update.commit.files.iter();
+    let written = written.map(|(path, content)| (path.clone(), Some(content.clone())));
+    let deleted = refresh.update.deleted.iter();
+    written
+        .chain(deleted.map(|path| (path.clone(), None)))
+        .collect()
 }
 
-/// Whether `upper` is stacked on `pr`: it merges into the branch of `pr`,
-/// an untouched PR of the check's (another's head may be a fork's `main`).
-fn on(upper: &OpenPr, pr: &OpenPr) -> bool {
-    pr.untouched_head.is_some() && upper.pull_request.base == pr.pull_request.head
+/// What fixes `drift`, if it is a file's.
+fn fix(drift: &Drift) -> Option<(String, Option<String>)> {
+    let written = file_write(drift).map(|(path, content)| (path, Some(content)));
+    written.or_else(|| Some((file_deletion(drift)?, None)))
+}
+
+/// Whether `pr` and every PR stacked above it hold only the check's commits.
+fn untouched(prs: &[OpenPr], pr: &OpenPr) -> bool {
+    let mut above = prs.iter().filter(|upper| upper.is_on(pr));
+    pr.untouched_head.is_some() && above.all(|upper| untouched(prs, upper))
 }
 
 /// The file drift among `drifts`. A PR reports nothing else, but the

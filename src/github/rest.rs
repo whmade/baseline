@@ -203,8 +203,12 @@ impl RestOrg {
             .iter()
             .map(|file| json!({"path": file, "mode": FILE_MODE, "type": "blob", "sha": null}));
         let entries: Vec<Value> = written.chain(removed).collect();
-        let tree = json!({"base_tree": base.tree.sha, "tree": entries});
-        let tree: Sha = self.send(Method::POST, &format!("{path}/git/trees"), &tree)?;
+        let tree = if entries.is_empty() {
+            base.tree // GitHub answers 422 to an empty list of entries.
+        } else {
+            let tree = json!({"base_tree": base.tree.sha, "tree": entries});
+            self.send(Method::POST, &format!("{path}/git/trees"), &tree)?
+        };
         let message = marked_message(&commit.message, &tree.sha);
         // Without author and committer, an App's commit is signed by GitHub.
         let parents: Vec<&str> = std::iter::once(head).chain(merged).collect();

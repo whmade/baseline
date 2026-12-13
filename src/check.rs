@@ -14,7 +14,7 @@ use crate::github::{
 };
 use crate::marker::{Kind, Marker, OpenReports, Scope};
 use crate::repo_file::{RepoBaselineFile, RepoStatus};
-use crate::reporter::{Action, OpenPr};
+use crate::reporter::{Action, Changes, OpenPr};
 use crate::summary::{RepoSummary, RunSummary};
 use crate::{monitoring, repo_file, reporter, ruleset};
 
@@ -264,8 +264,10 @@ fn check_repo(
         if options.dry_run {
             writeln!(out, "Would refresh #{number}: {refresh}\n")?;
         } else {
-            // Bottom first: the refresh below is written already.
-            refresh.update.merged = refresh.below.map(|below| new_heads[&below].clone());
+            // Bottom first: a refresh of the PR below is written already.
+            if let Some(head) = refresh.below.and_then(|below| new_heads.get(&below)) {
+                refresh.update.merged = Some(head.clone());
+            }
             new_heads.insert(number, github.update_branch(repo, &refresh.update)?);
             writeln!(out, "Refreshed #{number}: {refresh}\n")?;
         }
@@ -295,7 +297,8 @@ fn check_repo(
 /// check's not from a fork, it lists the commits, since one stacked on a
 /// PR to refresh must be untouched too. If all are the check's own and the
 /// PR reports drift (`reported`, by number), it reads the files the drift's
-/// fix writes or deletes at the head, the last commit listed.
+/// fix writes or deletes at the head, the last commit listed. Then it finds
+/// what the PR lacks of the one it is stacked on.
 fn inspect<'a>(
     github: &impl GitHub,
     repo: &Repo,
@@ -310,6 +313,7 @@ fn inspect<'a>(
             bundle: scope == Some(Scope::Bundle),
             untouched_head: None,
             files: BTreeMap::new(),
+            lacked: None,
         };
         if scope.is_some() && !pull_request.from_fork {
             let commits = github.list_pull_request_commits(repo, pull_request.number)?;
@@ -327,7 +331,39 @@ fn inspect<'a>(
         }
         prs.push(pr);
     }
+    for index in 0..prs.len() {
+        let below = prs.iter().find(|below| prs[index].is_on(below));
+        let below = below.and_then(|below| below.untouched_head.clone());
+        if let (Some(head), Some(below)) = (prs[index].untouched_head.clone(), below) {
+            let pr = &mut prs[index];
+            pr.lacked = lacked(github, repo, &head, &below, &mut pr.files)?;
+        }
+    }
     Ok(prs)
+}
+
+/// What commit `head` of `repo` lacks of commit `below`, `None` if it has
+/// that commit. Adds the files at `head` it would change to `files`.
+fn lacked(
+    github: &impl GitHub,
+    repo: &Repo,
+    head: &str,
+    below: &str,
+    files: &mut BTreeMap<String, String>,
+) -> anyhow::Result<Option<Changes>> {
+    let Some(paths) = github.changes_lacked(repo, head, below)? else {
+        return Ok(None);
+    };
+    let mut changes = Changes::new();
+    for path in paths {
+        let content = github.read_file_at(repo, below, &path)?;
+        let current = github.read_file_at(repo, head, &path)?;
+        if content != current {
+            changes.insert(path.clone(), content);
+        }
+        files.extend(current.map(|current| (path, current)));
+    }
+    Ok(Some(changes))
 }
 
 /// Reports the `problems` of `repo`'s baseline file in an issue of its own, unless one
