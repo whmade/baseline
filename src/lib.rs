@@ -7,6 +7,7 @@ mod drift;
 pub mod github;
 mod marker;
 mod merger;
+pub mod monitoring;
 mod repo_file;
 mod reporter;
 mod ruleset;

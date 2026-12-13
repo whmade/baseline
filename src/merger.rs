@@ -11,6 +11,7 @@ use crate::github::{
     CheckRun, CommitStatus, GitHub, HeadMoved, MOST_LISTED_COMMITS, MergeRefused, PullRequest,
     PullRequestCommit, Repo,
 };
+use crate::monitoring;
 use crate::repo_file::{self, RepoBaselineFile};
 use crate::ruleset::{self, REQUIRED_STATUS_CHECKS};
 
@@ -85,8 +86,10 @@ pub fn run(
 ) -> anyhow::Result<()> {
     let mut summary = RunSummary(Vec::new());
     for repo in github.list_repos()?.iter().filter(|repo| !repo.archived) {
-        if let Err(error) = merge_repo(definition, options, github, repo, &mut summary.0, out) {
-            let error = error.context(format!("merging the PRs of {}/{}", repo.owner, repo.name));
+        let merged = monitoring::on_repo("merging the PRs of", repo, || {
+            merge_repo(definition, options, github, repo, &mut summary.0, out)
+        });
+        if let Err(error) = merged {
             // Best effort: a failed write mustn't replace the error naming the repo.
             let _ = write!(out, "\n{summary}");
             return Err(error);
