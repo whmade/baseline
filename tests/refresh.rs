@@ -307,23 +307,22 @@ fn stacked() -> FakeOrg {
     org
 }
 
+/// Asserts that each PR of `stacked()` shows only its own file, whose content
+/// is the given one.
+fn assert_shows_only_its_own_file(org: &FakeOrg, contents: [&str; 3]) {
+    for (number, (path, content)) in (1..).zip([CONFIG, CHECK, COMMENT].iter().zip(contents)) {
+        let files = org.pull_request_files("drifted", number);
+        assert_eq!(files, [(path.to_string(), content.to_string())].into());
+    }
+}
+
 #[test]
 fn a_refreshed_pr_of_a_stack_is_merged_into_each_untouched_pr_above_it() {
     let mut org = stacked();
 
     let out = news_group("config v2\n").check(&mut org, &[]);
 
-    let [config, check, comment] = org.pull_requests("drifted")[..] else {
-        panic!("{out}")
-    };
-    for (pr, path, content) in [
-        (config, CONFIG, "config v2\n"),
-        (check, CHECK, "check\n"),
-        (comment, COMMENT, "comment\n"),
-    ] {
-        let files = org.pull_request_files("drifted", pr.number);
-        assert_eq!(files, [(path.into(), content.into())].into(), "{out}");
-    }
+    assert_shows_only_its_own_file(&org, ["config v2\n", "check\n", "comment\n"]);
     for number in [2, 3] {
         let [_, merge] = &commits(&org, number)[..] else {
             panic!("{out}")
@@ -352,6 +351,86 @@ fn a_pr_of_a_stack_stays_as_it_is_while_a_pr_above_it_has_someone_elses_commit()
 
     assert_eq!(org, before, "{out}");
     assert_eq!(summary_row(&out, "drifted"), Some(row(3, 0, 3)), "{out}");
+}
+
+/// Refreshes only PR `number` of `drifted` with `files`, merging the head of
+/// the PR below if it is stacked: what a run leaves that fails before it
+/// writes the PRs above.
+fn refresh_only(org: &mut FakeOrg, number: u64, files: &[(&str, &str)]) {
+    let repo = org.list_repos().expect("repos").remove(0);
+    let prs = org.pull_requests("drifted");
+    let pr = prs.iter().find(|pr| pr.number == number).expect("the PR");
+    let below = prs.iter().find(|below| below.head == pr.base);
+    let files = files.iter().map(|(p, c)| (p.to_string(), c.to_string()));
+    let update = BranchUpdate {
+        branch: pr.head.clone(),
+        head: pr.head_sha.clone(),
+        merged: below.map(|below| below.head_sha.clone()),
+        commit: Commit {
+            message: "Refresh to the current baseline".to_string(),
+            files: files.collect(),
+        },
+        deleted: Vec::new(),
+    };
+    org.update_branch(&repo, &update).expect("a refresh");
+}
+
+#[test]
+fn the_prs_above_one_refreshed_by_a_run_that_then_failed_are_refreshed_by_the_next_run() {
+    let mut org = stacked();
+    refresh_only(&mut org, 1, &[(CONFIG, "config v2\n")]);
+    let lower = commits(&org, 1);
+    let before = org.clone();
+    let expected = [
+        "refresh #2: PR stacked on #1\n\n",
+        "refresh #3: PR stacked on #2\n\n",
+    ];
+
+    let dry = news_group("config v2\n").check(&mut org, &["--dry-run"]);
+
+    assert_eq!(org, before, "{dry}");
+    let would = expected.map(|line| format!("Would {line}")).concat();
+    assert!(dry.contains(&would), "{dry}");
+
+    let out = news_group("config v2\n").check(&mut org, &[]);
+
+    let refreshed = expected.map(|line| line.replace("refresh", "Refreshed"));
+    assert!(out.contains(&refreshed.concat()), "{out}");
+    assert_eq!(commits(&org, 1), lower, "{out}");
+    assert_shows_only_its_own_file(&org, ["config v2\n", "check\n", "comment\n"]);
+
+    let in_step = org.clone();
+    let again = news_group("config v2\n").check(&mut org, &[]);
+
+    assert_eq!(org, in_step, "{again}");
+}
+
+#[test]
+fn a_pr_left_behind_also_gets_the_changes_the_failed_run_made_below_it() {
+    let mut org = stacked();
+    refresh_only(&mut org, 1, &[(CONFIG, "config v2\n")]);
+    let files = [(CONFIG, "config v2\n"), (CHECK, "check v2\n")];
+    refresh_only(&mut org, 2, &files);
+
+    news_group("config v3\n")
+        .file(&format!("layers/base/synced/{CHECK}"), "check v2\n")
+        .file(&format!("layers/base/synced/{COMMENT}"), "comment v3\n")
+        .check(&mut org, &[]);
+
+    assert_shows_only_its_own_file(&org, ["config v3\n", "check v2\n", "comment v3\n"]);
+}
+
+#[test]
+fn a_pr_left_behind_stays_as_it_is_while_a_pr_above_it_has_someone_elses_commit() {
+    let mut org = stacked();
+    refresh_only(&mut org, 1, &[(CONFIG, "config v2\n")]);
+    let comment = org.pull_requests("drifted")[2].head.clone();
+    org.push("drifted", &comment, &[(COMMENT, "comment, ours\n")]);
+    let before = org.clone();
+
+    let out = news_group("config v2\n").check(&mut org, &[]);
+
+    assert_eq!(org, before, "{out}");
 }
 
 #[test]

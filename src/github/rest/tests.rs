@@ -993,14 +993,15 @@ fn updates_a_branch_with_a_commit_on_the_head_it_inspected_without_force() {
 }
 
 #[test]
-fn a_merged_commit_becomes_the_second_parent() {
+fn a_merge_that_changes_no_file_keeps_the_tree_and_has_the_merged_commit_as_second_parent() {
     let replay = branch_writes().answer(UPDATE_REF, 200, r#"{"ref":"refs/heads/x"}"#);
     let sent = replay.sent();
     let mut org = replay.org();
-    let update = BranchUpdate {
+    let mut update = BranchUpdate {
         merged: Some("below".to_string()),
         ..branch_update()
     };
+    update.commit.files.clear();
 
     org.update_branch(&repo("cssh-rs", Visibility::Public), &update)
         .unwrap();
@@ -1008,7 +1009,9 @@ fn a_merged_commit_becomes_the_second_parent() {
     let sent = sent.borrow();
     let commit = "POST /repos/whmade/cssh-rs/git/commits";
     let (_, body) = sent.iter().find(|(request, _)| request == commit).unwrap();
-    assert_eq!(body.as_ref().unwrap()["parents"], json!([HEAD, "below"]));
+    let body = body.as_ref().unwrap();
+    assert_eq!(body["parents"], json!([HEAD, "below"]));
+    assert_eq!(body["tree"], TREE);
 }
 
 #[test]
