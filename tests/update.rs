@@ -224,3 +224,31 @@ fn a_repo_stays_on_its_release_by_an_exception_until_the_next_one() {
         "{out}"
     );
 }
+
+#[test]
+fn a_run_for_updates_only_reports_no_drift_and_offers_no_adoption() {
+    let mut org = org_with("v1.1.0", repo().with_file("LICENSE", "Mine\n"))
+        .with_repo(FakeRepo::new("fresh"))
+        .with_repo(FakeRepo::new("broken").with_file(FILE, "layers: [base]\n"));
+    let others = |org: &FakeOrg| {
+        let reports = |repo| org.pull_requests(repo).len() + org.issues(repo).len();
+        [reports("fresh"), reports("broken")]
+    };
+
+    let out = check(&mut org, &["--updates-only"]);
+
+    let titles: Vec<&str> = org
+        .pull_requests("app")
+        .iter()
+        .map(|pr| &*pr.title)
+        .collect();
+    assert_eq!(titles, ["Update baseline to v1.1.0"], "{out}");
+    assert_eq!(others(&org), [0, 0], "{out}");
+    assert!(out.contains("New repo, so no update to offer\n"), "{out}");
+    let before = org.clone();
+    let again = check(&mut org, &["--updates-only"]);
+    assert_eq!(org, before, "{again}");
+    let full = check(&mut org, &[]);
+    assert_eq!(org.pull_requests("app").len(), 2, "{full}");
+    assert_eq!(others(&org), [1, 1], "{full}");
+}

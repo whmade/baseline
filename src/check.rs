@@ -6,7 +6,7 @@ use std::io::Write;
 use anyhow::{Context, bail};
 
 use crate::check_id::CheckId;
-use crate::definition::Definition;
+use crate::definition::{Definition, ExpectedFile};
 use crate::drift::{self, Drift, RepoState};
 use crate::github::{
     Commit, GitHub, NewPullRequest, Opened, PullRequest, PullRequestCommit, RefusedByPlan, Repo,
@@ -22,6 +22,9 @@ use crate::{monitoring, repo_file, reporter, ruleset};
 /// Shown as the layers of a repo that opts out by declaring none.
 const OPTED_OUT: &str = "none (opted out)";
 
+/// Shown as the layers of a new repo in a run for updates only.
+const NOT_ADOPTED: &str = "none (new repo)";
+
 #[derive(Debug, clap::Args)]
 pub struct Options {
     /// Only check this repo.
@@ -31,6 +34,10 @@ pub struct Options {
     /// writing anything.
     #[arg(long)]
     pub dry_run: bool,
+    /// Only move adopted repos to the latest release: report no drift and
+    /// offer no new repo the baseline.
+    #[arg(long)]
+    pub updates_only: bool,
     #[command(flatten)]
     pub releases: Releases,
 }
@@ -80,6 +87,17 @@ pub fn run(
     Ok(())
 }
 
+/// An adopted repo, as far as its update to the latest release goes.
+struct Adopted<'a> {
+    /// Its baseline file, as it stands and parsed.
+    text: &'a str,
+    file: &'a RepoBaselineFile,
+    /// The files as the release it follows has them.
+    expected: &'a [ExpectedFile],
+    /// The files it has, by path.
+    files: &'a BTreeMap<String, String>,
+}
+
 fn check_repo(
     definition: &Definition,
     latest: Option<&str>,
@@ -109,6 +127,14 @@ fn check_repo(
                 return report_invalid_file(options, github, repo, &[problem], out);
             }
             (RepoStatus::Adopted, file)
+        }
+        None if options.updates_only => {
+            writeln!(out, "{}, so no update to offer\n", RepoStatus::New)?;
+            return Ok(RepoSummary {
+                repo: repo.name.clone(),
+                layers: NOT_ADOPTED.to_string(),
+                ..RepoSummary::default()
+            });
         }
         None => {
             let has_rust_marker = github.read_file(repo, repo_file::RUST_MARKER)?.is_some();
@@ -176,6 +202,24 @@ fn check_repo(
         if let Some(content) = github.read_file(repo, &file.path)? {
             actual.files.insert(file.path.clone(), content);
         }
+    }
+    let adopted = own_file.as_deref().map(|text| Adopted {
+        text,
+        file: &file,
+        expected: &expected,
+        files: &actual.files,
+    });
+    if let (true, Some(adopted)) = (options.updates_only, &adopted) {
+        writeln!(out, "{status}, layers: {}\n", layers.join(", "))?;
+        let mut open_prs = github.list_open_pull_requests(repo)?;
+        open_prs.retain(|pr| reporter::update_id(pr).is_some());
+        let prs = inspect(github, repo, &open_prs, &BTreeMap::new(), &[], &[])?;
+        offer_update(options, github, repo, adopted, latest, &prs, out)?;
+        return Ok(RepoSummary {
+            repo: repo.name.clone(),
+            layers: layers.join(", "),
+            ..RepoSummary::default()
+        });
     }
     actual.private = repo.visibility == Visibility::Private;
     for &setting in expected_settings.keys() {
@@ -319,46 +363,7 @@ fn check_repo(
             writeln!(out, "Closed #{number}: {closing}\n")?;
         }
     }
-    let mut actions = plan.actions;
-    let mut update_number = None;
-    let mut others = Vec::new();
-    if let (Some(text), Some(from), Some(to)) = (&own_file, release, latest)
-        && reporter::is_outdated(from, to)
-        && let Some(newest) = options.releases.definition(repo, Some(to))?
-    {
-        let new = newest.render(repo, layers, Some(to))?;
-        let update = UpdatePr::new((from, &expected), (to, &new), text, &actual.files);
-        let update =
-            update.with_context(|| format!("raising the release in {}", repo_file::PATH))?;
-        // Not a fork's: anyone could open one that looks like the check's.
-        for pr in prs.iter().filter(|pr| !pr.pull_request.from_fork) {
-            match reporter::update_id(pr.pull_request) {
-                Some(id) if id == update.check_id() && makes(github, repo, pr, &update)? => {
-                    update_number = Some(pr.pull_request.number);
-                }
-                Some(_) => others.push(pr),
-                None => {}
-            }
-        }
-        let touched = others.iter().find(|pr| pr.untouched_head.is_none());
-        if file.ignores(&update.check_id()) {
-            writeln!(out, "Ignored by exception: {update}\n")?;
-            others.clear();
-        } else if let Some(number) = update_number {
-            writeln!(out, "Already open as #{number}: {update}\n")?;
-        } else if let Some(touched) = touched {
-            let number = touched.pull_request.number;
-            writeln!(
-                out,
-                "Waits for #{number}, which someone else committed to: {update}\n"
-            )?;
-            others.clear();
-        } else {
-            actions.push(Action::OpenUpdatePr(update));
-        }
-        others.retain(|pr| pr.untouched_head.is_some());
-    }
-    for action in actions {
+    for action in plan.actions {
         if options.dry_run {
             writeln!(out, "Would open {action}\n")?;
         } else {
@@ -373,16 +378,82 @@ fn check_repo(
                 )?;
                 summary.warnings += 1;
             }
-            if matches!(action, Action::OpenUpdatePr(_)) {
-                update_number = opened.numbers.first().copied();
-            }
         }
         summary.newly_reported += action.drift_count();
     }
+    if let Some(adopted) = &adopted {
+        offer_update(options, github, repo, adopted, latest, &prs, out)?;
+    }
+    Ok(summary)
+}
+
+/// Opens the PR that moves `repo` to the `latest` release, unless it is on it,
+/// has that PR already (among `prs`) or ignores that release. Closes the
+/// update PRs that one replaces; one someone else committed to holds it back.
+fn offer_update(
+    options: &Options,
+    github: &mut impl GitHub,
+    repo: &Repo,
+    adopted: &Adopted,
+    latest: Option<&str>,
+    prs: &[OpenPr],
+    out: &mut impl Write,
+) -> anyhow::Result<()> {
+    let Adopted {
+        text,
+        file,
+        expected,
+        files,
+    } = adopted;
+    let (Some(from), Some(to)) = (file.release.as_deref(), latest) else {
+        return Ok(());
+    };
+    if !reporter::is_outdated(from, to) {
+        return Ok(());
+    }
+    let Some(newest) = options.releases.definition(repo, Some(to))? else {
+        return Ok(());
+    };
+    let new = newest.render(repo, &file.layers, Some(to))?;
+    let update = UpdatePr::new((from, expected), (to, &new), text, files)
+        .with_context(|| format!("raising the release in {}", repo_file::PATH))?;
+    if file.ignores(&update.check_id()) {
+        writeln!(out, "Ignored by exception: {update}\n")?;
+        return Ok(());
+    }
+    let mut current = None;
+    let mut others = Vec::new();
+    // Not a fork's: anyone could open one that looks like the check's.
+    for pr in prs.iter().filter(|pr| !pr.pull_request.from_fork) {
+        match reporter::update_id(pr.pull_request) {
+            Some(id) if id == update.check_id() && makes(github, repo, pr, &update)? => {
+                current = Some(pr.pull_request.number);
+            }
+            Some(_) => others.push(pr),
+            None => {}
+        }
+    }
+    let touched = others.iter().find(|pr| pr.untouched_head.is_none());
+    if let Some(number) = current {
+        writeln!(out, "Already open as #{number}: {update}\n")?;
+    } else if let Some(touched) = touched {
+        let number = touched.pull_request.number;
+        writeln!(
+            out,
+            "Waits for #{number}, which someone else committed to: {update}\n"
+        )?;
+        return Ok(());
+    } else if options.dry_run {
+        writeln!(out, "Would open {update}\n")?;
+    } else {
+        let number = open_update(github, repo, &update)?;
+        writeln!(out, "Opened #{number}: {update}\n")?;
+        current = Some(number);
+    }
     // Last, so that a run failing before leaves one of them open.
-    for pr in others {
+    for pr in others.iter().filter(|pr| pr.untouched_head.is_some()) {
         let number = pr.pull_request.number;
-        match update_number {
+        match current {
             Some(update) if !options.dry_run => {
                 supersede(github, repo, pr.pull_request, update)?;
                 writeln!(out, "Closed #{number}: superseded by #{update}\n")?;
@@ -393,7 +464,16 @@ fn check_repo(
             )?,
         }
     }
-    Ok(summary)
+    Ok(())
+}
+
+/// Opens the PR of `update` and returns its number.
+fn open_update(github: &mut impl GitHub, repo: &Repo, update: &UpdatePr) -> anyhow::Result<u64> {
+    let branch = free_branch(github, repo, &update.branch())?;
+    let pull_request = update.pull_request(branch);
+    let opened = open_pr(github, repo, &pull_request, &update.commit(), &[])?;
+    label(github, repo, &opened)?;
+    Ok(opened.numbers[0])
 }
 
 /// Whether the update PR `pr` still makes `update`, so it can be merged and
@@ -549,6 +629,9 @@ fn report_invalid_file(
         drift_found: 1,
         ..RepoSummary::default()
     };
+    if options.updates_only {
+        return Ok(summary);
+    }
     let check_id = CheckId::file(repo_file::PATH);
     let item = format!("{check_id} (invalid)");
     // Only an issue: a new repo's bundle PR also carries the file's check id.
@@ -594,11 +677,6 @@ fn execute(
             let pull_request = pr.pull_request(branch);
             open_pr(github, repo, &pull_request, &pr.commit(), &pr.deleted())?
         }
-        Action::OpenUpdatePr(update) => {
-            let branch = free_branch(github, repo, &update.branch())?;
-            let pull_request = update.pull_request(branch);
-            open_pr(github, repo, &pull_request, &update.commit(), &[])?
-        }
         Action::OpenBundleIssue(bundle) => {
             let body = bundle.body(repo, expected_settings);
             let number = github.create_issue(repo, reporter::BUNDLE_ISSUE_TITLE, &body)?;
@@ -622,6 +700,12 @@ fn execute(
             github.open_stack(repo, &stack)?
         }
     };
+    label(github, repo, &prs)?;
+    Ok(prs)
+}
+
+/// Gives each of the opened `prs` the [`reporter::PR_LABEL`].
+fn label(github: &mut impl GitHub, repo: &Repo, prs: &Opened) -> anyhow::Result<()> {
     for &number in &prs.numbers {
         let labeled = github.add_labels(repo, number, &[reporter::PR_LABEL]);
         labeled.with_context(|| {
@@ -637,7 +721,7 @@ fn execute(
             )
         })?;
     }
-    Ok(prs)
+    Ok(())
 }
 
 /// Opens `pr` from its new branch, which holds `commit` without `deleted`.
