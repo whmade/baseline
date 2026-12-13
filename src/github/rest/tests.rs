@@ -1233,18 +1233,33 @@ fn a_stack_github_fails_to_link_is_an_error_naming_the_prs_opened() {
 }
 
 #[test]
-fn a_stack_that_fails_halfway_is_an_error_naming_the_prs_opened() {
-    let exists = r#"{"message":"Reference already exists","status":"422"}"#;
-    let refs = "POST /repos/whmade/cssh-rs/git/refs";
-    let mut org = stack_writes().answer(refs, 422, exists).org();
+fn a_stack_that_fails_halfway_is_an_error_naming_the_prs_opened_and_the_branches_created() {
+    let refused = r#"{"message":"Validation Failed","status":"422"}"#;
+    for (call, branches) in [
+        ("git/refs", "branch `baseline/file-news.yml`"),
+        (
+            "pulls",
+            "branches `baseline/file-news.yml`, `baseline/file-towncrier.toml`",
+        ),
+    ] {
+        let request = format!("POST /repos/whmade/cssh-rs/{call}");
+        let mut replay = stack_writes();
+        // The first call answers as recorded, the second fails.
+        let answers = replay.answers.get_mut().get_mut(&request);
+        answers.expect("answers to the call").truncate(1);
+        let mut org = replay.answer(&request, 422, refused).org();
 
-    let numbers = org.open_stack(&repo("cssh-rs", Visibility::Public), &stack());
+        let opened = org.open_stack(&repo("cssh-rs", Visibility::Public), &stack());
 
-    assert_eq!(
-        format!("{:#}", numbers.unwrap_err()),
-        "opened #451 of the stack's 2 PRs; finish the stack by hand: \
-         POST /repos/whmade/cssh-rs/git/refs: GitHub answered 422: Reference already exists"
-    );
+        assert_eq!(
+            format!("{:#}", opened.unwrap_err()),
+            format!(
+                "opened #451 of the stack's 2 PRs and created the {branches}; finish the stack \
+                 by hand or delete the branches without a PR: {request}: \
+                 GitHub answered 422: Validation Failed"
+            )
+        );
+    }
 }
 
 #[test]

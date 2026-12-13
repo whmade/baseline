@@ -14,6 +14,7 @@ use super::{
     BranchUpdate, CheckRun, Commit, CommitStatus, GitHub, HeadMoved, Issue, MergeRefused,
     NewPullRequest, Opened, PullRequest, PullRequestCommit, RefusedByPlan, Repo, Ruleset, Setting,
     SettingValue, StackedPullRequest, Visibility, check_stack_size, marked_message, numbered,
+    partway,
 };
 
 #[cfg(test)]
@@ -664,12 +665,12 @@ impl GitHub for RestOrg {
         let mut numbers = Vec::new();
         let mut base = &repo.default_branch;
         let mut base_sha = self.branch_head(&path, base)?;
-        for pr in prs {
+        for (below, pr) in prs.iter().enumerate() {
             let branch = &pr.pull_request.head;
             let written = self.create_branch_on(&path, &base_sha, branch, &pr.commit, &pr.deleted);
-            base_sha = written.map_err(|error| partway(error, &numbers, prs.len()))?;
+            base_sha = written.map_err(|error| partway(error, prs, &numbers, below))?;
             let opened = self.create_pull_request(&path, &pr.pull_request, base);
-            numbers.push(opened.map_err(|error| partway(error, &numbers, prs.len()))?);
+            numbers.push(opened.map_err(|error| partway(error, prs, &numbers, below + 1))?);
             base = branch;
         }
         let body = json!({"pull_requests": numbers});
@@ -724,17 +725,6 @@ impl GitHub for RestOrg {
             },
         )
     }
-}
-
-/// `error`, naming the PRs of a stack of `size` opened before it, if any.
-fn partway(error: anyhow::Error, numbers: &[u64], size: usize) -> anyhow::Error {
-    if numbers.is_empty() {
-        return error;
-    }
-    let opened = numbered(numbers);
-    error.context(format!(
-        "opened {opened} of the stack's {size} PRs; finish the stack by hand"
-    ))
 }
 
 /// The transport to github.com.

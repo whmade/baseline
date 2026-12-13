@@ -359,6 +359,36 @@ fn a_chained_stack_left_unlabeled_fails_the_run_saying_it_is_chained() {
 }
 
 #[test]
+fn a_stack_failing_partway_names_the_prs_it_opened_and_every_branch_it_created() {
+    let config = "`baseline/file-changelogging-toml`";
+    let check = "`baseline/file-github-workflows-news-fragment-check-yml`";
+    for (opened, named) in [
+        (
+            0,
+            format!("opened none of the stack's 3 PRs and created the branch {config}"),
+        ),
+        (
+            1,
+            format!("opened #1 of the stack's 3 PRs and created the branches {config}, {check}"),
+        ),
+    ] {
+        let drifted = adopted("drifted").failing_pull_requests_after(opened, "502 Bad Gateway");
+        let mut org = FakeOrg::new("whmade").with_repo(drifted);
+
+        let error = news_group().check_error(&mut org, &[]);
+
+        assert_eq!(
+            error,
+            format!(
+                "checking whmade/drifted: {named}; finish the stack by hand or delete the \
+                 branches without a PR: 502 Bad Gateway"
+            )
+        );
+        assert_eq!(org.pull_requests("drifted").len(), opened);
+    }
+}
+
+#[test]
 fn a_closed_pr_of_a_stack_is_reported_again_alone_and_the_others_stay_reported() {
     let definition = news_group();
     let mut org = FakeOrg::new("whmade").with_repo(adopted("drifted").with_file(CHECK, "old\n"));

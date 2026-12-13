@@ -135,6 +135,29 @@ fn a_file_pr_states_the_drift_and_check_id_and_explains_comply_and_diverge() {
 }
 
 #[test]
+fn a_pr_that_fails_to_open_after_its_branch_was_created_names_the_branch() {
+    let definition = DefinitionDir::new().file("layers/base/synced/LICENSE", "Apache License\n");
+    for (repo, branch) in [
+        (adopted("drifted"), "baseline/file-LICENSE"),
+        (FakeRepo::new("drifted"), "baseline/adopt"),
+    ] {
+        let repo = repo.failing_pull_requests_after(0, "502 Bad Gateway");
+        let mut org = FakeOrg::new("whmade").with_repo(repo);
+
+        let error = definition.check_error(&mut org, &[]);
+
+        assert_eq!(
+            error,
+            format!(
+                "checking whmade/drifted: created the branch `{branch}`, but opening its PR \
+                 failed; delete the branch: 502 Bad Gateway"
+            )
+        );
+        assert!(org.branch("drifted", branch).is_some());
+    }
+}
+
+#[test]
 fn an_open_file_pr_suppresses_a_new_one_for_its_check_id() {
     let (definition, mut org) = two_drifted_files();
     definition.check(&mut org, &[]);

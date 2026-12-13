@@ -9,7 +9,7 @@ use super::{
     BranchUpdate, CheckRun, Commit, CommitStatus, GitHub, HeadMoved, Issue, MOST_LISTED_COMMITS,
     MergeRefused, NewPullRequest, Opened, PullRequest, PullRequestCommit, RefusedByPlan, Repo,
     Ruleset, Setting, SettingValue, StackedPullRequest, Visibility, check_stack_size,
-    marked_message,
+    marked_message, partway,
 };
 
 /// The default branch of every fake repo.
@@ -63,6 +63,9 @@ pub struct FakeRepo {
     failing_check_runs: Option<String>,
     /// The error adding labels fails with, if any.
     failing_labels: Option<String>,
+    /// How many PRs the repo opens before opening another fails, and with
+    /// which error, if it ever does.
+    failing_pull_requests: Option<(usize, String)>,
     has_stacked_prs: bool,
 }
 
@@ -306,6 +309,7 @@ impl FakeRepo {
             statuses: BTreeMap::new(),
             failing_check_runs: None,
             failing_labels: None,
+            failing_pull_requests: None,
             has_stacked_prs: true,
         }
     }
@@ -352,6 +356,12 @@ impl FakeRepo {
     /// Makes adding labels to any PR fail with `error`.
     pub fn failing_labels(mut self, error: &str) -> Self {
         self.failing_labels = Some(error.to_string());
+        self
+    }
+
+    /// Makes opening a PR fail with `error` once the repo has `count` PRs.
+    pub fn failing_pull_requests_after(mut self, count: usize, error: &str) -> Self {
+        self.failing_pull_requests = Some((count, error.to_string()));
         self
     }
 
@@ -574,6 +584,11 @@ impl FakeRepo {
             .and_then(|commits| commits.last());
         let head = head.with_context(|| format!("{} has no branch {}", self.name, pr.head))?;
         let head_sha = head.listed.sha.clone();
+        if let Some((count, error)) = &self.failing_pull_requests
+            && self.pull_requests.len() >= *count
+        {
+            bail!("{error}");
+        }
         let pull_request = PullRequest {
             number: 0,
             head: pr.head.clone(),
@@ -879,10 +894,12 @@ impl GitHub for FakeOrg {
         check_stack_size(prs)?;
         let mut base = DEFAULT_BRANCH;
         let mut numbers = Vec::new();
-        for pr in prs {
+        for (below, pr) in prs.iter().enumerate() {
             let head = &pr.pull_request.head;
-            fake.create_branch(head, base, &pr.commit, &pr.deleted)?;
-            numbers.push(fake.open_pull_request(&pr.pull_request, base)?);
+            let created = fake.create_branch(head, base, &pr.commit, &pr.deleted);
+            created.map_err(|error| partway(error, prs, &numbers, below))?;
+            let opened = fake.open_pull_request(&pr.pull_request, base);
+            numbers.push(opened.map_err(|error| partway(error, prs, &numbers, below + 1))?);
             base = head;
         }
         let chained = !fake.has_stacked_prs;
