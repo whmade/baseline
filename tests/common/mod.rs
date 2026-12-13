@@ -3,6 +3,7 @@ use std::path::Path;
 
 use baseline::Cli;
 use baseline::github::fake::FakeOrg;
+use baseline::github::{BranchUpdate, Commit, GitHub};
 use clap::Parser;
 use tempfile::TempDir;
 
@@ -82,6 +83,28 @@ pub fn run_check(
     let mut out = Vec::new();
     let result = baseline::run(cli, org, &mut out);
     (result, String::from_utf8(out).expect("utf-8 output"))
+}
+
+/// Refreshes only PR `number` of `drifted` with `files`, merging the head of
+/// the PR below if it is stacked: what a run leaves that fails before it
+/// writes the PRs above.
+pub fn refresh_only(org: &mut FakeOrg, number: u64, files: &[(&str, &str)]) {
+    let repo = org.list_repos().expect("repos").remove(0);
+    let prs = org.pull_requests("drifted");
+    let pr = prs.iter().find(|pr| pr.number == number).expect("the PR");
+    let below = prs.iter().find(|below| below.head == pr.base);
+    let files = files.iter().map(|(p, c)| (p.to_string(), c.to_string()));
+    let update = BranchUpdate {
+        branch: pr.head.clone(),
+        head: pr.head_sha.clone(),
+        merged: below.map(|below| below.head_sha.clone()),
+        commit: Commit {
+            message: "Refresh to the current baseline".to_string(),
+            files: files.collect(),
+        },
+        deleted: Vec::new(),
+    };
+    org.update_branch(&repo, &update).expect("a refresh");
 }
 
 /// One repo's row of the run summary table.
