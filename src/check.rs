@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 
-use anyhow::bail;
+use anyhow::{Context, bail};
 
 use crate::check_id::CheckId;
 use crate::definition::Definition;
@@ -271,11 +271,8 @@ fn check_repo(
         if options.dry_run {
             writeln!(out, "Would open {action}\n")?;
         } else {
-            let numbers: Vec<String> = execute(github, repo, &action, &expected_settings, &file)?
-                .iter()
-                .map(|number| format!("#{number}"))
-                .collect();
-            writeln!(out, "Opened {}: {action}\n", numbers.join(", "))?;
+            let numbers = execute(github, repo, &action, &expected_settings, &file)?;
+            writeln!(out, "Opened {}: {action}\n", numbered(&numbers))?;
         }
         summary.newly_reported += action.drift_count();
     }
@@ -367,6 +364,7 @@ fn report_invalid_file(
 }
 
 /// Opens the PR, PRs or issue `action` asks for and returns their numbers.
+/// Each PR gets the [`reporter::PR_LABEL`].
 fn execute(
     github: &mut impl GitHub,
     repo: &Repo,
@@ -374,24 +372,26 @@ fn execute(
     expected_settings: &BTreeMap<Setting, SettingValue>,
     file: &RepoBaselineFile,
 ) -> anyhow::Result<Vec<u64>> {
-    let number = match action {
+    let prs = match action {
         Action::OpenBundlePr(bundle) => {
             let branch = free_branch(github, repo, reporter::BUNDLE_BRANCH)?;
             github.create_branch_deleting(repo, &branch, &bundle.commit(), &bundle.deleted())?;
-            github.open_pull_request(repo, &bundle.pull_request(branch))?
+            vec![github.open_pull_request(repo, &bundle.pull_request(branch))?]
         }
         Action::OpenPr(pr) => {
             let branch = free_branch(github, repo, &pr.branch())?;
             github.create_branch_deleting(repo, &branch, &pr.commit(), &pr.deleted())?;
-            github.open_pull_request(repo, &pr.pull_request(branch))?
+            vec![github.open_pull_request(repo, &pr.pull_request(branch))?]
         }
         Action::OpenBundleIssue(bundle) => {
             let body = bundle.body(repo, expected_settings);
-            github.create_issue(repo, reporter::BUNDLE_ISSUE_TITLE, &body)?
+            let number = github.create_issue(repo, reporter::BUNDLE_ISSUE_TITLE, &body)?;
+            return Ok(vec![number]);
         }
         Action::OpenIssue(issue) => {
             let body = issue.body(repo, expected_settings, file);
-            github.create_issue(repo, &issue.title(), &body)?
+            let number = github.create_issue(repo, &issue.title(), &body)?;
+            return Ok(vec![number]);
         }
         Action::OpenStack(prs) => {
             let mut stack = Vec::new();
@@ -403,10 +403,26 @@ fn execute(
                     deleted: pr.deleted(),
                 });
             }
-            return github.open_stack(repo, &stack);
+            github.open_stack(repo, &stack)?
         }
     };
-    Ok(vec![number])
+    for &number in &prs {
+        let labeled = github.add_labels(repo, number, &[reporter::PR_LABEL]);
+        labeled.with_context(|| {
+            let opened = numbered(&prs);
+            format!(
+                "opened {opened}, but labeling failed; add `{}` by hand",
+                reporter::PR_LABEL
+            )
+        })?;
+    }
+    Ok(prs)
+}
+
+/// `numbers` as `#1, #2`.
+fn numbered(numbers: &[u64]) -> String {
+    let numbers: Vec<String> = numbers.iter().map(|number| format!("#{number}")).collect();
+    numbers.join(", ")
 }
 
 /// `name`, or `name-2`, `name-3`, ... if taken: the branch of an earlier,

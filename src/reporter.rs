@@ -22,6 +22,10 @@ pub const BUNDLE_BRANCH: &str = "baseline/adopt";
 
 pub const BUNDLE_ISSUE_TITLE: &str = "Adopt the baseline settings";
 
+/// The label every PR the check opens carries, as Dependabot's do: the news
+/// fragment check accepts it instead of a fragment.
+pub const PR_LABEL: &str = "no-news-fragment-needed";
+
 #[allow(clippy::enum_variant_names)]
 pub enum Action {
     /// The single PR a new repo gets, with every drifted file.
