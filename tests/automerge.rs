@@ -7,6 +7,7 @@ mod common;
 use baseline::github::PullRequestCommit;
 use baseline::github::fake::{DependabotPr, FakeOrg, FakeRepo, GITHUB_ACTIONS, dependabot_commit};
 use common::DefinitionDir;
+use sentry::test::with_captured_events;
 use serde_json::{Value, json};
 
 /// A ruleset that requires the checks `contexts`.
@@ -365,6 +366,36 @@ fn a_pr_whose_merge_fails_is_skipped_with_the_error_and_the_run_goes_on() {
                     ## whmade/lib\n\nRequired checks: ci-summary, news / check\n\n\
                     - Merged #1 \"Bump toml\" at c1\n";
     assert!(out.contains(expected), "{out}");
+}
+
+#[test]
+fn only_a_pr_the_merger_tried_to_merge_and_couldnt_is_reported_to_sentry() {
+    let pr = |title: &str, sha: &str| DependabotPr::new(title, sha);
+    let app = FakeRepo::new("app")
+        .with_dependabot_pull_request(pr("Bump serde", "c1"))
+        .with_dependabot_pull_request(
+            pr("Bump clap", "c2").pushed_before_merge(dependabot_commit("c9")),
+        )
+        .with_dependabot_pull_request(pr("Bump anyhow", "c3").failing_merge("502 Bad Gateway"))
+        .with_dependabot_pull_request(pr("Bump toml", "c4"));
+    let org = FakeOrg::new("whmade").with_repo(["c1", "c2", "c3"].into_iter().fold(app, green));
+
+    let dry_run = with_captured_events(|| {
+        definition().automerge(&mut org.clone(), &["--dry-run"]);
+    });
+    let events = with_captured_events(|| {
+        definition().automerge(&mut org.clone(), &[]);
+    });
+
+    assert_eq!(dry_run.len(), 0);
+    let messages: Vec<_> = events.iter().flat_map(|event| &event.message).collect();
+    let moved = "merging whmade/app#2 failed: its head moved after the merger checked c2, \
+                 so GitHub refused the merge";
+    let failed = "merging whmade/app#3 failed: the merge request failed: 502 Bad Gateway";
+    assert_eq!(messages, [moved, failed]);
+    for event in &events {
+        assert_eq!(*event.fingerprint, ["failed merge", "whmade/app"]);
+    }
 }
 
 #[test]

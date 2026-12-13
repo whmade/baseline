@@ -1,11 +1,12 @@
-//! Reports failed runs to Sentry, so that an unattended one doesn't go
-//! unnoticed. Off unless `SENTRY_DSN` is set.
+//! Reports to Sentry what nobody would notice in an unattended run: that it
+//! failed, or a problem it survived. Off unless `SENTRY_DSN` is set.
 //!
 //! Fingerprints group the events by kind of problem and repo, not by text.
 
 use std::time::Duration;
 use std::{env, fmt, mem};
 
+use sentry::protocol::Event;
 use sentry::types::ParseDsnError;
 use sentry::{ClientOptions, Hub};
 
@@ -83,6 +84,17 @@ pub fn report_failed_run(error: &anyhow::Error) {
     }
     event.fingerprint = fingerprint.into();
     sentry::capture_event(event);
+}
+
+/// Reports that the merger tried to merge PR `number` of `repo` and failed
+/// for `reason`. The run goes on, so its job stays green.
+pub(crate) fn report_failed_merge(repo: &Repo, number: u64, reason: &str) {
+    let repo = format!("{}/{}", repo.owner, repo.name);
+    sentry::capture_event(Event {
+        message: Some(format!("merging {repo}#{number} failed: {reason}")),
+        fingerprint: vec!["failed merge".into(), repo.into()].into(),
+        ..Event::default()
+    });
 }
 
 #[cfg(test)]
