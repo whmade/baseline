@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use baseline::Cli;
@@ -47,6 +48,24 @@ impl DefinitionDir {
         run_check(self.dir.path(), org, args)
     }
 
+    /// Runs `baseline <command> <args>` against `org`, with the definitions
+    /// of `releases` by their tags, and returns its output.
+    pub fn run_with_releases(
+        &self,
+        command: &str,
+        releases: &[(&str, &Self)],
+        org: &mut FakeOrg,
+        args: &[&str],
+    ) -> String {
+        let releases: Vec<(&str, &Path)> = releases
+            .iter()
+            .map(|(tag, release)| (*tag, release.dir.path()))
+            .collect();
+        let (result, out) = run_with_releases(command, self.dir.path(), &releases, org, args);
+        result.expect("the run succeeds");
+        out
+    }
+
     /// Runs `baseline automerge <args>` against `org` and returns its output.
     pub fn automerge(&self, org: &mut FakeOrg, args: &[&str]) -> String {
         let (result, out) = self.run_automerge(org, args);
@@ -68,17 +87,43 @@ impl DefinitionDir {
     }
 }
 
-/// Runs `baseline --definition <definition> check <args>` against `org` and
-/// returns its result and output.
+/// Runs `baseline --definition <definition> check <args>` against `org`, with
+/// `definition` as that of every release, and returns its result and output.
 pub fn run_check(
     definition: &Path,
     org: &mut FakeOrg,
     args: &[&str],
 ) -> (anyhow::Result<()>, String) {
-    let definition = definition.to_str().expect("utf-8 definition path");
-    let argv = ["baseline", "--definition", definition, "check"]
-        .into_iter()
-        .chain(args.iter().copied());
+    let releases = ["v1.0.0", "v1.3.0", "v1.4.0"].map(|tag| (tag, definition));
+    run_with_releases("check", definition, &releases, org, args)
+}
+
+/// Runs `baseline --definition <definition> <command> <args>` against `org`,
+/// with the definitions of `releases` by their tags, and returns its result
+/// and output.
+fn run_with_releases(
+    command: &str,
+    definition: &Path,
+    releases: &[(&str, &Path)],
+    org: &mut FakeOrg,
+    args: &[&str],
+) -> (anyhow::Result<()>, String) {
+    let dir = TempDir::new().expect("temp dir");
+    for (tag, release) in releases {
+        symlink(release, dir.path().join(tag)).expect("link the definition");
+    }
+    let [definition, releases] =
+        [definition, dir.path()].map(|path| path.to_str().expect("utf-8 path"));
+    let argv = [
+        "baseline",
+        "--definition",
+        definition,
+        command,
+        "--releases",
+        releases,
+    ]
+    .into_iter()
+    .chain(args.iter().copied());
     let cli = Cli::try_parse_from(argv).expect("valid command line");
     let mut out = Vec::new();
     let result = baseline::run(cli, org, &mut out);

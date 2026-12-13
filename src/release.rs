@@ -1,8 +1,46 @@
-//! The baseline releases.
+//! The baseline releases and their definitions.
+
+use std::path::PathBuf;
+
+use anyhow::Context;
+
+use crate::definition::Definition;
+use crate::github::Repo;
 
 /// The org's repo holding the reusable workflows; callers pin one of its
 /// releases.
 pub const BASELINE_REPO: &str = "baseline";
+
+#[derive(Debug, clap::Args)]
+pub struct Releases {
+    /// Directory holding the baseline definition of each release in
+    /// `<DIR>/<tag>`. Every repo but baseline is compared with that of the
+    /// release it follows, a new one with that of the latest. Without it,
+    /// every repo is compared with `--definition`.
+    #[arg(long = "releases", value_name = "DIR")]
+    dir: Option<PathBuf>,
+}
+
+impl Releases {
+    /// The definition to compare `repo` with, which follows `release`.
+    /// `None` for the checked out one.
+    pub fn definition(
+        &self,
+        repo: &Repo,
+        release: Option<&str>,
+    ) -> anyhow::Result<Option<Definition>> {
+        let (Some(dir), Some(release)) = (&self.dir, release) else {
+            return Ok(None);
+        };
+        // Its own files change together with its checked out definition.
+        if repo.name == BASELINE_REPO {
+            return Ok(None);
+        }
+        let definition = Definition::load(&dir.join(release))
+            .with_context(|| format!("loading the definition of the release {release}"))?;
+        Ok(Some(definition))
+    }
+}
 
 /// The numbers of a release tag like `v1.2.3`, `None` for anything else.
 pub fn version(tag: &str) -> Option<[u64; 3]> {
