@@ -33,4 +33,4 @@ jobs:
           SENTRY_ENVIRONMENT: github-actions
         run: |
           set -o pipefail
-          target/release/baseline automerge 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          target/release/baseline automerge --hide-private 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"

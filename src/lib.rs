@@ -28,6 +28,10 @@ pub struct Cli {
     /// Directory holding the baseline definition (`layers/<layer>/...`).
     #[arg(long, global = true, default_value = ".")]
     pub definition: PathBuf,
+    /// Show private repos without their names and details, for a run whose
+    /// output is public.
+    #[arg(long, global = true)]
+    pub hide_private: bool,
     #[command(subcommand)]
     pub command: Command,
 }
@@ -56,11 +60,11 @@ pub fn run(cli: Cli, github: &mut impl GitHub, out: &mut impl Write) -> anyhow::
     match cli.command {
         Command::Check(options) => {
             let definition = Definition::load(&cli.definition)?;
-            check::run(&definition, &options, github, out)
+            check::run(&definition, &options, cli.hide_private, github, out)
         }
         Command::Automerge(options) => {
             let definition = Definition::load(&cli.definition)?;
-            merger::run(&definition, &options, github, out)
+            merger::run(&definition, &options, cli.hide_private, github, out)
         }
     }
 }

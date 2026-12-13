@@ -1,8 +1,10 @@
 //! Reports to Sentry what nobody would notice in an unattended run: that it
-//! failed, or a problem it survived. Off unless `SENTRY_DSN` is set.
+//! failed, or a problem it survived. Off unless `SENTRY_DSN` is set. Sentry
+//! isn't public, so it also gets what a run hides of private repos.
 //!
 //! Fingerprints group the events by kind of problem and repo, not by text.
 
+use std::io::{self, Write};
 use std::time::Duration;
 use std::{env, fmt, mem};
 
@@ -25,6 +27,28 @@ impl fmt::Display for FailedOn {
         write!(f, "{} {}", self.doing, self.repo)
     }
 }
+
+/// The error of a run that failed on a repo its output must hide. It has no
+/// `source`, so printing it shows nothing of the repo.
+#[derive(Debug)]
+struct FailedOnHidden {
+    doing: &'static str,
+    /// The whole error, for Sentry.
+    error: anyhow::Error,
+}
+
+impl fmt::Display for FailedOnHidden {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} a private repo failed: Sentry, if on, or a local --dry-run without \
+             --hide-private has the details",
+            self.doing
+        )
+    }
+}
+
+impl std::error::Error for FailedOnHidden {}
 
 /// Turns Sentry on if `SENTRY_DSN` is valid. From then on panics are
 /// reported too, each sent before it unwinds.
@@ -62,21 +86,36 @@ fn options(dsn: &str, environment: &str) -> Result<Option<ClientOptions>, ParseD
 }
 
 /// Does `work` on `repo`, with what it is `doing` there (such as `checking`)
-/// as the context of its error, and groups its panics by repo.
+/// as the context of its error, and groups its panics by repo. `work` writes
+/// to `out`, unless `repo` is `hidden`: then its output goes nowhere and only
+/// Sentry gets to see its error.
 pub(crate) fn on_repo<T>(
     doing: &'static str,
     repo: &Repo,
-    work: impl FnOnce() -> anyhow::Result<T>,
+    hidden: bool,
+    out: &mut impl Write,
+    work: impl FnOnce(&mut dyn Write) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
+    let mut nowhere = io::sink();
+    let out: &mut dyn Write = if hidden { &mut nowhere } else { out };
     let repo = format!("{}/{}", repo.owner, repo.name);
     // Only panics have no fingerprint of their own; the default is their place.
     let fingerprint = ["{{ default }}", &repo];
-    sentry::with_scope(|scope| scope.set_fingerprint(Some(&fingerprint)), work)
-        .map_err(|error| error.context(FailedOn { doing, repo }))
+    let group = |scope: &mut sentry::Scope| scope.set_fingerprint(Some(&fingerprint));
+    sentry::with_scope(group, || work(out)).map_err(|error| {
+        let error = error.context(FailedOn { doing, repo });
+        if hidden {
+            FailedOnHidden { doing, error }.into()
+        } else {
+            error
+        }
+    })
 }
 
 /// Reports `error`, which ended the run.
 pub fn report_failed_run(error: &anyhow::Error) {
+    let hidden = error.downcast_ref::<FailedOnHidden>();
+    let error = hidden.map_or(error, |hidden| &hidden.error);
     let mut event = sentry::event_from_error::<dyn std::error::Error>(error.as_ref());
     let mut fingerprint = vec!["failed run".into()];
     if let Some(FailedOn { doing, repo }) = error.downcast_ref() {

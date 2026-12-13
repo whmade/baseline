@@ -33,14 +33,15 @@ jobs:
       - name: Run the check
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          REPO: ${{ inputs.repo }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           SENTRY_ENVIRONMENT: github-actions
         run: |
           set -o pipefail
-          args=(check)
-          if [ -n "$REPO" ]; then
-            args+=(--repo "$REPO")
+          args=(check --hide-private)
+          # Not through `env`: the public log would show the name of a private repo.
+          repo=$(jq -r '.inputs.repo // empty' "$GITHUB_EVENT_PATH")
+          if [ -n "$repo" ]; then
+            args+=(--repo "$repo")
           fi
           target/release/baseline "${args[@]}" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
 
