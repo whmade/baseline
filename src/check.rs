@@ -285,6 +285,15 @@ fn check_repo(
             writeln!(out, "Refreshed #{number}: {refresh}\n")?;
         }
     }
+    for rewording in reporter::rewordings(&plan.already_reported, &plan.waiting, &prs) {
+        if options.dry_run {
+            writeln!(out, "Would update {rewording}\n")?;
+        } else {
+            let (title, body) = (rewording.title.as_deref(), rewording.body.as_deref());
+            github.edit_pull_request(repo, rewording.number, title, body)?;
+            writeln!(out, "Updated {rewording}\n")?;
+        }
+    }
     for closing in reporter::closings(&prs) {
         let number = closing.number;
         if options.dry_run {
