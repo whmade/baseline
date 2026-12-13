@@ -145,7 +145,8 @@ fn check_repo(
         .collect();
     // Every branch ruleset besides the standard one is an item, whatever its name.
     let extra = |id: &CheckId| standard.is_some() && id.is_extra_ruleset();
-    let mut problems = file.exception_problems(|id| known.contains(id) || extra(id));
+    let mut problems =
+        file.exception_problems(|id| known.contains(id) || extra(id) || id.is_release());
     let settings = expected_settings.iter_mut();
     problems.extend(file.apply_expected(settings.map(|(&s, value)| (CheckId::setting(s), value))));
     let items = ruleset_items
@@ -340,7 +341,10 @@ fn check_repo(
             }
         }
         let touched = others.iter().find(|pr| pr.untouched_head.is_none());
-        if let Some(number) = update_number {
+        if file.ignores(&update.check_id()) {
+            writeln!(out, "Ignored by exception: {update}\n")?;
+            others.clear();
+        } else if let Some(number) = update_number {
             writeln!(out, "Already open as #{number}: {update}\n")?;
         } else if let Some(touched) = touched {
             let number = touched.pull_request.number;

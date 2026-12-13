@@ -199,3 +199,26 @@ fn an_update_pr_is_replaced_once_the_repo_changed_one_of_its_files() {
     let out = check(&mut org, &[]);
     assert_eq!(org, before, "{out}");
 }
+
+#[test]
+fn a_repo_stays_on_its_release_by_an_exception_until_the_next_one() {
+    let mut org = org_with("v1.1.0", repo());
+    check(&mut org, &[]);
+    let body = &org.pull_requests("app")[0].body;
+    let snippet = "exceptions:\n  - check: release:v1.1.0\n    reason: <why this repo differs>\n";
+    assert!(body.contains(snippet), "{body}");
+    let excepted = BASELINE_FILE.to_string() + &snippet.replace("<why this repo differs>", "Busy");
+    let mut org = org_with("v1.1.0", repo().with_file(FILE, &excepted));
+    let before = org.clone();
+
+    let out = check(&mut org, &[]);
+
+    assert_eq!(org, before, "{out}");
+    let ignored = "Ignored by exception: PR to update baseline from v1.0.0 to v1.1.0\n";
+    assert!(out.contains(ignored), "{out}");
+    let out = check(&mut org.with_release("baseline", "v1.2.0"), &[]);
+    assert!(
+        out.contains("Opened #1: PR to update baseline from v1.0.0 to v1.2.0\n"),
+        "{out}"
+    );
+}

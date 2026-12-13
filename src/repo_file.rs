@@ -173,8 +173,8 @@ impl RepoBaselineFile {
         problems
     }
 
-    /// What makes the exceptions invalid; `known` tells whether an item the
-    /// repo's layers define has a check id.
+    /// What makes the exceptions invalid; `known` tells whether a check id is
+    /// that of an item the repo's layers define or of a release.
     pub fn exception_problems(&self, known: impl Fn(&CheckId) -> bool) -> Vec<String> {
         let mut problems = Vec::new();
         for (index, exception) in self.exceptions.iter().enumerate() {
@@ -196,6 +196,11 @@ impl RepoBaselineFile {
                 problems.push(format!(
                     "the exception for `{check}` has an `expected` value, but a ruleset \
                      besides the standard one can only be ignored"
+                ));
+            } else if check.is_release() && exception.expected.is_some() {
+                problems.push(format!(
+                    "the exception for `{check}` has an `expected` value, but a release \
+                     can only be ignored"
                 ));
             }
             match exception.reason.as_deref().map(str::trim) {
