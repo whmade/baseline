@@ -109,6 +109,25 @@ fn a_repo_requires_the_checks_its_exception_expects() {
 }
 
 #[test]
+fn a_repo_requires_the_checks_of_the_release_it_follows_not_those_of_a_newer_one() {
+    let release =
+        |checks: &[&str]| DefinitionDir::new().file("layers/base/ruleset.json", &ruleset(checks));
+    let (old, new) = (release(&["ci-summary"]), release(&["ci-summary", "lint"]));
+    let repo = FakeRepo::new("app")
+        .with_file(".github/baseline.yml", "release: v1.0.0\nlayers: [base]\n")
+        .with_dependabot_pull_request(DependabotPr::new("Bump serde", "c1"))
+        .with_check_run("c1", "ci-summary", Some("success"));
+    let mut org = FakeOrg::new("whmade")
+        .with_release("baseline", "v1.1.0")
+        .with_repo(repo);
+
+    let releases = [("v1.0.0", &old), ("v1.1.0", &new)];
+    let out = new.run_with_releases("automerge", &releases, &mut org, &[]);
+
+    assert_eq!(org.merges("app"), [(1, "c1")], "{out}");
+}
+
+#[test]
 fn a_repo_that_ignores_the_required_checks_or_opts_out_requires_none() {
     let ignoring = baseline_file("    reason: no CI here\n");
     let mut org = FakeOrg::new("whmade")
@@ -131,9 +150,12 @@ fn a_repo_that_ignores_the_required_checks_or_opts_out_requires_none() {
 fn a_repo_with_an_invalid_baseline_file_requires_unknown_checks() {
     let mut org = FakeOrg::new("whmade")
         .with_repo(FakeRepo::new("unreadable").with_file(".github/baseline.yml", "layers: ["))
+        .with_repo(FakeRepo::new("unknown-layer").with_file(
+            ".github/baseline.yml",
+            "release: v1.0.0\nlayers: [base, go]\n",
+        ))
         .with_repo(
-            FakeRepo::new("unknown-layer")
-                .with_file(".github/baseline.yml", "layers: [base, go]\n"),
+            FakeRepo::new("no-release").with_file(".github/baseline.yml", "layers: [base]\n"),
         )
         .with_repo(FakeRepo::new("wrong-value").with_file(
             ".github/baseline.yml",
@@ -146,7 +168,13 @@ fn a_repo_with_an_invalid_baseline_file_requires_unknown_checks() {
 
     let out = definition().automerge(&mut org, &[]);
 
-    for repo in ["unreadable", "unknown-layer", "wrong-value", "no-reason"] {
+    for repo in [
+        "unreadable",
+        "unknown-layer",
+        "no-release",
+        "wrong-value",
+        "no-reason",
+    ] {
         let expected =
             format!("## whmade/{repo}\n\nRequired checks: unknown, the baseline file is invalid\n");
         assert!(out.contains(&expected), "{expected}\n{out}");

@@ -12,6 +12,7 @@ use crate::github::{
     PullRequestCommit, Repo, Visibility,
 };
 use crate::monitoring;
+use crate::release::{BASELINE_REPO, Releases};
 use crate::repo_file::{self, RepoBaselineFile};
 use crate::ruleset::{self, REQUIRED_STATUS_CHECKS};
 use crate::summary::{HIDDEN, PRIVATE_REPO};
@@ -77,6 +78,8 @@ pub struct Options {
     /// without merging anything.
     #[arg(long)]
     pub dry_run: bool,
+    #[command(flatten)]
+    pub releases: Releases,
 }
 
 pub fn run(
@@ -86,12 +89,15 @@ pub fn run(
     github: &mut impl GitHub,
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
+    let latest = github.latest_release(BASELINE_REPO)?;
+    let latest = latest.as_deref();
     let mut summary = RunSummary(Vec::new());
     for repo in github.list_repos()?.iter().filter(|repo| !repo.archived) {
         let hidden = hide_private && repo.visibility == Visibility::Private;
         let mut rows = Vec::new();
         let merged = monitoring::on_repo("merging the PRs of", repo, hidden, out, |mut out| {
-            merge_repo(definition, options, github, repo, &mut rows, &mut out)
+            let rows = &mut rows;
+            merge_repo(definition, latest, options, github, repo, rows, &mut out)
         });
         if hidden {
             for row in &mut rows {
@@ -114,6 +120,7 @@ pub fn run(
 /// the others; adds a row for each of Dependabot's to `rows`.
 fn merge_repo(
     definition: &Definition,
+    latest: Option<&str>,
     options: &Options,
     github: &mut impl GitHub,
     repo: &Repo,
@@ -121,7 +128,7 @@ fn merge_repo(
     out: &mut impl Write,
 ) -> anyhow::Result<()> {
     writeln!(out, "## {}/{}\n", repo.owner, repo.name)?;
-    let required = required_checks(definition, github, repo)?;
+    let required = required_checks(definition, latest, &options.releases, github, repo)?;
     let shown = match &required {
         None => "unknown, the baseline file is invalid".to_string(),
         Some(checks) if checks.is_empty() => "none".to_string(),
@@ -195,10 +202,12 @@ fn merge(github: &mut impl GitHub, repo: &Repo, pr: &PullRequest) -> Option<Stri
 
 /// The checks a PR of `repo` must pass, `None` if its baseline file is
 /// invalid: the required status checks of the standard ruleset of its
-/// layers, or the ones its exception for them expects. A repo that
-/// ignores them requires none.
+/// layers in the release it follows, or the ones its exception for them
+/// expects. A repo that ignores them requires none.
 fn required_checks(
     definition: &Definition,
+    latest: Option<&str>,
+    releases: &Releases,
     github: &impl GitHub,
     repo: &Repo,
 ) -> anyhow::Result<Option<Vec<RequiredCheck>>> {
@@ -207,10 +216,9 @@ fn required_checks(
             let Ok(file) = repo_file::parse(&text) else {
                 return Ok(None);
             };
-            let layer_problems = file.layer_problems(|layer| definition.has_layer(layer));
             // An unknown check id can't loosen the required checks.
             let exception_problems = file.exception_problems(|_| true);
-            if !layer_problems.is_empty() || !exception_problems.is_empty() {
+            if file.release_problem(repo).is_some() || !exception_problems.is_empty() {
                 return Ok(None);
             }
             file
@@ -218,13 +226,19 @@ fn required_checks(
         None => {
             let has_rust_marker = github.read_file(repo, repo_file::RUST_MARKER)?.is_some();
             RepoBaselineFile {
-                release: None,
+                release: latest.map(str::to_string),
                 layers: repo_file::detect_layers(has_rust_marker),
                 targets: None,
                 exceptions: Vec::new(),
             }
         }
     };
+    let released = releases.definition(repo, file.release.as_deref())?;
+    let definition = released.as_ref().unwrap_or(definition);
+    let layer_problems = file.layer_problems(|layer| definition.has_layer(layer));
+    if !layer_problems.is_empty() {
+        return Ok(None);
+    }
     let check_id = CheckId::ruleset(REQUIRED_STATUS_CHECKS);
     let Some(mut standard) = definition.ruleset(&file.layers).cloned() else {
         return Ok(Some(Vec::new()));

@@ -76,15 +76,15 @@ impl DefinitionDir {
     /// Runs `baseline automerge <args>` against `org` and returns its result
     /// and output.
     pub fn run_automerge(&self, org: &mut FakeOrg, args: &[&str]) -> (anyhow::Result<()>, String) {
-        let definition = self.dir.path().to_str().expect("utf-8 definition path");
-        let argv = ["baseline", "--definition", definition, "automerge"]
-            .into_iter()
-            .chain(args.iter().copied());
-        let cli = Cli::try_parse_from(argv).expect("valid command line");
-        let mut out = Vec::new();
-        let result = baseline::run(cli, org, &mut out);
-        (result, String::from_utf8(out).expect("utf-8 output"))
+        let definition = self.dir.path();
+        let releases = every_release(definition);
+        run_with_releases("automerge", definition, &releases, org, args)
     }
+}
+
+/// `definition` as that of every release the tests use.
+fn every_release(definition: &Path) -> [(&str, &Path); 3] {
+    ["v1.0.0", "v1.3.0", "v1.4.0"].map(|tag| (tag, definition))
 }
 
 /// Runs `baseline --definition <definition> check <args>` against `org`, with
@@ -94,8 +94,7 @@ pub fn run_check(
     org: &mut FakeOrg,
     args: &[&str],
 ) -> (anyhow::Result<()>, String) {
-    let releases = ["v1.0.0", "v1.3.0", "v1.4.0"].map(|tag| (tag, definition));
-    run_with_releases("check", definition, &releases, org, args)
+    run_with_releases("check", definition, &every_release(definition), org, args)
 }
 
 /// Runs `baseline --definition <definition> <command> <args>` against `org`,
