@@ -15,7 +15,7 @@ use crate::github::{
 use crate::marker::{Kind, Marker, OpenReports, Scope};
 use crate::release::{BASELINE_REPO, Releases};
 use crate::repo_file::{RepoBaselineFile, RepoStatus};
-use crate::reporter::{Action, Changes, OpenPr, Settled};
+use crate::reporter::{Action, Changes, OpenPr, Settled, UpdatePr};
 use crate::summary::{HIDDEN, PRIVATE_REPO, RepoSummary, RunSummary};
 use crate::{monitoring, repo_file, reporter, ruleset};
 
@@ -89,9 +89,10 @@ fn check_repo(
     out: &mut impl Write,
 ) -> anyhow::Result<RepoSummary> {
     writeln!(out, "## {}/{}\n", repo.owner, repo.name)?;
-    let (status, file) = match github.read_file(repo, repo_file::PATH)? {
+    let own_file = github.read_file(repo, repo_file::PATH)?;
+    let (status, file) = match &own_file {
         Some(text) => {
-            let file = match repo_file::parse(&text) {
+            let file = match repo_file::parse(text) {
                 Ok(file) => file,
                 Err(problem) => return report_invalid_file(options, github, repo, &[problem], out),
             };
@@ -317,7 +318,20 @@ fn check_repo(
             writeln!(out, "Closed #{number}: {closing}\n")?;
         }
     }
-    for action in plan.actions {
+    let mut actions = plan.actions;
+    if let (Some(text), Some(from), Some(to)) = (&own_file, release, latest)
+        && released.is_some()
+        && reporter::is_outdated(from, to)
+    {
+        let update = UpdatePr::new(from, to, text);
+        let update =
+            update.with_context(|| format!("raising the release in {}", repo_file::PATH))?;
+        match open.covering(&update.check_id()) {
+            Some(number) => writeln!(out, "Already open as #{number}: {update}\n")?,
+            None => actions.push(Action::OpenUpdatePr(update)),
+        }
+    }
+    for action in actions {
         if options.dry_run {
             writeln!(out, "Would open {action}\n")?;
         } else {
@@ -500,6 +514,11 @@ fn execute(
             let branch = free_branch(github, repo, &pr.branch())?;
             let pull_request = pr.pull_request(branch);
             open_pr(github, repo, &pull_request, &pr.commit(), &pr.deleted())?
+        }
+        Action::OpenUpdatePr(update) => {
+            let branch = free_branch(github, repo, &update.branch())?;
+            let pull_request = update.pull_request(branch);
+            open_pr(github, repo, &pull_request, &update.commit(), &[])?
         }
         Action::OpenBundleIssue(bundle) => {
             let body = bundle.body(repo, expected_settings);

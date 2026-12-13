@@ -1,4 +1,5 @@
-//! Check ids: the stable identifier of one file or setting.
+//! Check ids: the stable identifier of one file or setting, or of the update
+//! to a release.
 
 use std::fmt;
 
@@ -26,6 +27,11 @@ impl CheckId {
     /// The check id of the repo's branch ruleset `name` besides the standard one.
     pub fn extra_ruleset(name: &str) -> Self {
         Self(format!("ruleset:extra:{name}"))
+    }
+
+    /// The check id of the update to the baseline release `tag`.
+    pub fn release(tag: &str) -> Self {
+        Self(format!("release:{tag}"))
     }
 
     /// A check id read back from text the check wrote, such as a report
