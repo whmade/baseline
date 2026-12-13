@@ -133,3 +133,133 @@ fn a_retired_file_the_repo_keeps_by_exception_stays_deleted_in_the_pr_open_for_i
 
     assert_eq!(org, before, "{out}");
 }
+
+/// The numbers of the open PRs of the org's only repo.
+fn open_prs(org: &FakeOrg) -> Vec<u64> {
+    let repo = &org.list_repos().expect("repos")[0];
+    let prs = org.list_open_pull_requests(repo).expect("PRs").into_iter();
+    prs.map(|pr| pr.number).collect()
+}
+
+/// An org whose adopted repo `drifted` got PR #1 for its missing
+/// `SECURITY.md`.
+fn security_reported() -> FakeOrg {
+    let repo = adopted("drifted").with_file("LICENSE", "Apache License\n");
+    let mut org = FakeOrg::new("whmade").with_repo(repo);
+    license_and_security().check(&mut org, &[]);
+    org
+}
+
+#[test]
+fn an_untouched_pr_for_a_file_the_baseline_drops_or_retires_is_closed_with_a_comment() {
+    for definition in [license(), security_retired()] {
+        let mut org = security_reported();
+        let before = org.clone();
+        let closed = "#1: PR for file:SECURITY.md (no longer in the baseline)\n\n";
+
+        let dry = definition.check(&mut org, &["--dry-run"]);
+
+        assert_eq!(org, before, "{dry}");
+        assert!(dry.contains(&format!("Would close {closed}")), "{dry}");
+
+        let out = definition.check(&mut org, &[]);
+
+        assert!(out.contains(&format!("Closed {closed}")), "{out}");
+        assert!(open_prs(&org).is_empty(), "{out}");
+        assert_eq!(
+            org.comments("drifted", 1),
+            [
+                "The baseline no longer has `SECURITY.md` for this repo, so this PR has nothing \
+                 left to change. The check closes it and keeps its branch \
+                 `baseline/file-SECURITY-md`, which you can delete."
+            ]
+        );
+    }
+}
+
+/// A definition whose base layer syncs `paths` as one file group, each with
+/// its path as content.
+fn group(paths: &[&str]) -> DefinitionDir {
+    let files = DefinitionDir::new().file(
+        "layers/base/groups.yml",
+        &format!("- files: [{}]\n", paths.join(", ")),
+    );
+    paths.iter().fold(files, |files, path| {
+        files.file(&format!("layers/base/synced/{path}"), path)
+    })
+}
+
+/// An org whose adopted repo `drifted` got the stack #1, #2, #3 for the
+/// files `a`, `b` and `c`.
+fn stacked() -> FakeOrg {
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("drifted"));
+    group(&["a", "b", "c"]).check(&mut org, &[]);
+    org
+}
+
+#[test]
+fn of_a_stack_the_prs_for_dropped_files_with_no_other_pr_on_them_are_closed() {
+    for (kept, open) in [
+        (&["a", "b"][..], &[1, 2][..]),
+        (&["a"], &[1]),
+        (&["other"], &[4]),
+    ] {
+        let mut org = stacked();
+        let branches = ["baseline/file-a", "baseline/file-b"];
+        let before = branches.map(|branch| org.branch("drifted", branch).cloned());
+
+        let out = group(kept).check(&mut org, &[]);
+
+        assert_eq!(open_prs(&org), open, "{out}");
+        let after = branches.map(|branch| org.branch("drifted", branch).cloned());
+        assert_eq!(after, before, "{out}");
+    }
+}
+
+#[test]
+fn a_pr_for_a_dropped_file_stays_open_without_a_change_while_another_is_stacked_on_it() {
+    let mut org = stacked();
+    let definition = group(&["a", "c"]);
+
+    let dry = definition.check(&mut org, &["--dry-run"]);
+    let out = definition.check(&mut org, &[]);
+
+    let comment = "The baseline no longer has `b` for this repo, so this PR has nothing left to \
+                   change. It stays open because other PRs are stacked on it: merge it together \
+                   with them.";
+    assert!(
+        dry.contains(&format!(
+            "Would comment on #2: {comment}\n\nWould refresh #2: "
+        )),
+        "{dry}"
+    );
+    assert_eq!(open_prs(&org), [1, 2, 3], "{out}");
+    assert_eq!(org.comments("drifted", 2), [comment], "{out}");
+    assert_eq!(org.pull_request_files("drifted", 2), files(&[]), "{out}");
+    assert_eq!(
+        org.pull_request_files("drifted", 3),
+        files(&[("c", "c")]),
+        "{out}"
+    );
+    let top = org.branch("drifted", "baseline/file-c").expect("a branch");
+    assert!(!top.contains_key("b"), "{out}");
+
+    let refreshed = org.clone();
+    let again = definition.check(&mut org, &[]);
+    assert_eq!(org, refreshed, "{again}");
+
+    org.close_pull_request("drifted", 3);
+    let after = group(&["a"]).check(&mut org, &[]);
+    assert_eq!(open_prs(&org), [1], "{after}");
+}
+
+#[test]
+fn a_pr_for_a_dropped_file_with_someone_elses_commit_stays_as_it_is_and_so_does_the_one_below() {
+    let mut org = stacked();
+    org.push("drifted", "baseline/file-c", &[("c", "ours")]);
+    let before = org.clone();
+
+    let out = group(&["a"]).check(&mut org, &[]);
+
+    assert_eq!(org, before, "{out}");
+}

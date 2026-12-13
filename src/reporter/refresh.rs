@@ -1,5 +1,6 @@
 //! Refreshing the check's open PRs: one that holds only the check's own
-//! commits follows the baseline as the rendered files change.
+//! commits follows the baseline as the rendered files change, and is closed
+//! once the baseline has none of its files anymore.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -12,7 +13,7 @@ use crate::github::{BranchUpdate, Commit, PullRequest};
 /// The message of a commit that refreshes a PR.
 const MESSAGE: &str = "Refresh to the current baseline";
 
-/// An open PR, as far as refreshing it goes.
+/// An open PR, as far as refreshing or closing it goes.
 pub struct OpenPr<'a> {
     pub pull_request: &'a PullRequest,
     /// Whether it is a new repo's bundle PR.
@@ -26,6 +27,8 @@ pub struct OpenPr<'a> {
     /// The files it was opened for that the baseline no longer has, retired
     /// ones included unless they are drift, as the default branch has them.
     pub dropped: Changes,
+    /// Whether all files it was opened for are `dropped`; never for a bundle PR.
+    pub nothing_left: bool,
     /// What its branch lacks of the head of the PR it is stacked on, as a run
     /// leaves it that fails between the two; `None` if it has that head.
     pub lacked: Option<Changes>,
@@ -60,6 +63,16 @@ pub struct Refresh<'a> {
     /// baseline no longer has them.
     dropped: Vec<String>,
     pub update: BranchUpdate,
+    /// What to comment on the PR before the commit, if anything.
+    pub comment: Option<String>,
+}
+
+/// An untouched PR to close with a comment: the baseline has none of its
+/// files anymore.
+pub struct Closing {
+    pub number: u64,
+    dropped: Vec<String>,
+    pub comment: String,
 }
 
 /// The paths whose content at a PR's head tells whether it still fixes
@@ -91,6 +104,38 @@ pub fn refreshes<'a>(
     refreshes
 }
 
+/// The PRs among `prs` to close instead of refreshing them.
+pub fn closings(prs: &[OpenPr]) -> Vec<Closing> {
+    let closed = prs.iter().filter(|pr| closes(prs, pr));
+    let closing = |pr: &OpenPr| Closing {
+        number: pr.pull_request.number,
+        dropped: pr.dropped.keys().cloned().collect(),
+        comment: format!(
+            "{} The check closes it and keeps its branch `{}`, which you can delete.",
+            reason(pr),
+            pr.pull_request.head
+        ),
+    };
+    closed.map(closing).collect()
+}
+
+/// Whether to close `pr`, which the check alone committed to and which has
+/// nothing left to change. Not while a PR that stays open is stacked on it:
+/// that one merges into its branch.
+fn closes(prs: &[OpenPr], pr: &OpenPr) -> bool {
+    let mut above = prs.iter().filter(|upper| upper.is_on(pr));
+    pr.untouched_head.is_some() && pr.nothing_left && above.all(|upper| closes(prs, upper))
+}
+
+/// Why `pr` has nothing left to change, as its comment says it.
+fn reason(pr: &OpenPr) -> String {
+    let files: Vec<String> = pr.dropped.keys().map(|path| format!("`{path}`")).collect();
+    format!(
+        "The baseline no longer has {} for this repo, so this PR has nothing left to change.",
+        files.join(" and ")
+    )
+}
+
 /// Adds the refresh of `pr`, if it needs one, then those of the PRs stacked
 /// on it; `below` is the refresh of the PR `pr` is stacked on.
 fn stack<'a>(
@@ -100,6 +145,9 @@ fn stack<'a>(
     below: Option<&Refresh>,
     refreshes: &mut Vec<Refresh<'a>>,
 ) {
+    if closes(prs, pr) {
+        return;
+    }
     let refresh = refresh(reported, prs, pr, below);
     let mut above = Vec::new();
     for upper in prs.iter().filter(|upper| upper.is_on(pr)) {
@@ -137,6 +185,9 @@ fn refresh<'a>(
     let mut changes = pr.lacked.clone().unwrap_or_default();
     changes.extend(below.map(changes_of).unwrap_or_default());
     changes.extend(drifts.iter().filter_map(|drift| fix(drift)));
+    let emptied = pr.nothing_left && !restored.is_empty();
+    let stays = "It stays open because other PRs are stacked on it: merge it together with them.";
+    let comment = emptied.then(|| format!("{} {stays}", reason(pr)));
     let dropped = restored.keys().cloned().collect();
     changes.extend(restored);
     let merges = below.is_some() || pr.lacked.is_some();
@@ -162,6 +213,7 @@ fn refresh<'a>(
         drifts,
         dropped,
         update,
+        comment,
     })
 }
 
@@ -209,10 +261,9 @@ fn outdated(drift: &Drift, files: &BTreeMap<String, String>) -> bool {
 impl fmt::Display for Refresh<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let drifts = self.drifts.iter().map(ToString::to_string);
-        let dropped = self.dropped.iter();
-        let dropped =
-            dropped.map(|path| format!("{} (no longer in the baseline)", CheckId::file(path)));
-        let files: Vec<String> = drifts.chain(dropped).collect();
+        let files: Vec<String> = drifts
+            .chain(self.dropped.iter().map(|path| listed(path)))
+            .collect();
         if let (true, Some(below)) = (files.is_empty(), self.below) {
             return write!(f, "PR stacked on #{below}");
         }
@@ -227,4 +278,17 @@ impl fmt::Display for Refresh<'_> {
         }
         Ok(())
     }
+}
+
+/// The text after "Would close #<n>: " or "Closed #<n>: ".
+impl fmt::Display for Closing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let files: Vec<String> = self.dropped.iter().map(|path| listed(path)).collect();
+        write!(f, "PR for {}", files.join(" and "))
+    }
+}
+
+/// How the output lists the dropped file at `path`.
+fn listed(path: &str) -> String {
+    format!("{} (no longer in the baseline)", CheckId::file(path))
 }

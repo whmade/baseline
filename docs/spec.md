@@ -239,10 +239,10 @@ exceptions:
 - **New repos** get one bundle PR (every missing or differing file, plus the baseline file) and one bundle issue (every differing setting). Divergence at this stage happens by editing the bundle PR.
 - **Adopted repos** get one PR per drifted file and one issue per drifted setting. Each file group becomes one PR per file, linked as a GitHub stack in the group's order; a group with only one drifted file gets a plain PR, since a stack needs at least two. A retired file with a replacement becomes one PR.
 - **Deduplication:** every PR and issue carries a hidden marker with its check id. If an open PR or issue with that marker exists, the drift is not reported again. If none is open and the drift persists, it is reported again.
-- **Refresh:** an open drift PR whose branch contains only the check's own commits is updated when the rendered content changes. If the baseline drops or retires a file the PR was opened for, the update restores that file to what the default branch has, unless the retired file is drift: then it deletes it. Once any other commit is on the branch, the check never touches it again. In a stack, a PR is refreshed only together with every PR above it, each getting a commit that merges the refreshed branch below. If a run fails partway, the next one does the same for each PR whose branch lacks the head of the untouched one below. Another's commit on any PR of the stack freezes that PR and the ones below it, and so may GitHub's "Rebase stack" (Further Notes). The bundle PR isn't refreshed while drift it lacks waits for it.
+- **Refresh:** an open drift PR whose branch contains only the check's own commits is updated when the rendered content changes. If the baseline drops or retires a file the PR was opened for, the update restores that file to what the default branch has, unless the retired file is drift: then it deletes it. A PR for one drift that this leaves without a change is closed with a comment saying why. While a PR that stays open is stacked on it, it gets the comment but stays open too, since that one merges into its branch. Once any other commit is on the branch, the check never touches it again. In a stack, a PR is refreshed only together with every PR above it, each getting a commit that merges the refreshed branch below. If a run fails partway, the next one does the same for each PR whose branch lacks the head of the untouched one below. Another's commit on any PR of the stack freezes that PR and the ones below it, and so may GitHub's "Rebase stack" (Further Notes). The bundle PR isn't refreshed while drift it lacks waits for it.
 - **Labels:** every PR the check opens carries the `no-news-fragment-needed` label, like Dependabot's, so the news fragment check passes without a fragment.
 - **Content of reports:** what drifted (expected and actual), how to comply (merge the PR; for settings, the UI location plus a `gh api` command), how to diverge (an exception entry ready to paste, with a reason placeholder), and the check id.
-- **The check never** pushes to a default branch, changes settings, closes or edits issues it didn't open, or deletes branches. So if opening a PR, alone or in a stack, fails after its branch was created, the run's error names every branch created, with the PRs opened so far.
+- **The check never** pushes to a default branch, changes settings, closes or edits PRs and issues it didn't open, or deletes branches. So if opening a PR, alone or in a stack, fails after its branch was created, the run's error names every branch created, with the PRs opened so far.
 - **Private repos:** every item is attempted. API refusals caused by the Free plan become warnings in the run summary and produce no issue.
 - **Run summary:** per repo, the drifts found, newly reported, already reported, ignored by exception, and warnings. The run fails only on real errors (an unreadable baseline definition, API failures on public repos), never because drift exists.
 - **Dry run:** prints the same summary and the PRs and issues it would open, without writing anything. The GitHub port itself refuses every write in a dry run, whatever its caller does.
@@ -288,7 +288,7 @@ exceptions:
   - **Baseline definition:** loads layers, file kinds, file groups, retired files, settings and the ruleset, and renders files for a given repo.
   - **Repo baseline file:** parses and validates layers, targets and exceptions.
   - **Drift engine:** a pure function from the rendered baseline, the repo's actual state and its exceptions to a list of drift items with check ids.
-  - **Reporter:** turns drift items plus the existing marked PRs and issues into actions (open PR, open stack, open issue, refresh PR, open bundle) and renders their text.
+  - **Reporter:** turns drift items plus the existing marked PRs and issues into actions (open PR, open stack, open issue, refresh PR, close PR, open bundle) and renders their text.
   - **Merger:** selects candidates and decides which to merge.
   - **GitHub port:** the only interface to GitHub. The production implementation uses the REST API, including its stacks endpoint (`POST /repos/{owner}/{repo}/stacks`) to link a stack. Tests use an in memory fake.
 
@@ -311,7 +311,7 @@ exceptions:
   - adopted repo: one PR per file, one issue per setting; file groups as stacks in order, chained with a warning where the repo has no stacked PRs; rename as one PR;
   - exceptions: ignore, `expected` matching, `expected` mismatch reported, invalid baseline file reported;
   - deduplication: open report suppresses a new one; closed report with persisting drift is reported again;
-  - refresh: untouched drift PR refreshed; touched drift PR left alone;
+  - refresh: untouched drift PR refreshed, or closed once nothing is left to change; touched drift PR left alone;
   - callers: an older pinned release alone is not drift; changed caller content is drift and its PR pins the latest release;
   - private repos: refused calls become warnings and open nothing;
   - opt out with no layers; archived repos skipped; dry run writes nothing;
