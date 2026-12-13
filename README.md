@@ -91,8 +91,21 @@ cargo run --release -- automerge --dry-run             # what the merger would m
 ```
 
 A dry run prints the drift, the PRs and issues it would open and the run summary; the
-CLI refuses every write in a dry run. Drop `--dry-run` to write. Runs that open PRs
-need the `workflow` scope, since most PRs change `.github/workflows/`:
+CLI refuses every write in a dry run. The check above compares every repo with the
+definition you have checked out, so it shows what releasing that would change.
+
+With `--releases` the CLI goes by the release each repo follows, as the scheduled runs do
+(see [What a release of baseline changes in the other
+repos](#what-a-release-of-baseline-changes-in-the-other-repos)). Without `--dry-run`, to
+write, it is required:
+
+```sh
+git fetch --tags
+.github/export-releases.sh target/releases
+cargo run --release -- check --releases target/releases
+```
+
+Runs that open PRs need the `workflow` scope, since most PRs change `.github/workflows/`:
 
 ```sh
 gh auth refresh -s workflow
@@ -117,9 +130,10 @@ cargo run --release -- --definition <copy> check --dry-run
 The merger runs the morning after Dependabot opens its weekly updates (Friday 18:00 Berlin
 time), so their checks have finished; a PR that isn't ready yet waits for the next week.
 
-Both build the CLI from the commit they run on, authenticate as the App, write the CLI's
-output to the log and the job summary, and fail when the CLI fails (drift alone never fails
-the check). Runs of one workflow never overlap.
+Both build the CLI from the commit they run on and pass it the definition of every release
+as `--releases`. They authenticate as the App, write the CLI's output to the log and the job
+summary, and fail when the CLI fails (drift alone never fails the check). Runs of one
+workflow never overlap.
 
 The log and the job summary are public, so the workflows run the CLI with `--hide-private`:
 a private repo shows only as a "private repo" row in the run summary, with its counts or a
@@ -180,7 +194,7 @@ under [Releases of Rust repos](docs/spec.md#releases-of-rust-repos).
 3. **Publish the draft.** `release.yml` builds the repo's targets and drafts the release `vX.Y.Z`
    with an archive and its `.sha256` per target, and the changelog section as notes. Review it
    on the Releases page and publish it. For a patch of an older minor version, untick "Set as
-   the latest release"; in baseline the check would otherwise pin callers to that patch.
+   the latest release"; in baseline the check would otherwise give new repos that patch.
 
 Publishing creates the tag `vX.Y.Z`, and only then does Dependabot see the release. Never push
 such a tag by hand: it starts no release, but Dependabot and "Prepare Release" take the
@@ -227,7 +241,10 @@ gh attestation verify <archive> --repo whmade/<repo> --signer-repo whmade/baseli
 
 Each repo follows the release that `release` names in its `.github/baseline.yml`. Its callers
 pin that release; the check renders the pins, and a caller calling any other release is drift.
-To move a repo, raise `release`: the check then offers the callers with the new pin.
+To move a repo, raise `release`: the check then compares it with that release and opens PRs and
+issues for what changed. Until then it is offered nothing the release it follows doesn't have.
+A new repo starts with the latest release. This repo is compared with its own checked out
+definition.
 
 If a release's workflow needs a new permission, a repo's caller must grant it before or
 together with the new pin (the spec says why, under [Callers and
