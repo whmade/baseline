@@ -332,7 +332,7 @@ fn check_repo(
         // Not a fork's: anyone could open one that looks like the check's.
         for pr in prs.iter().filter(|pr| !pr.pull_request.from_fork) {
             match reporter::update_id(pr.pull_request) {
-                Some(id) if id == update.check_id() => {
+                Some(id) if id == update.check_id() && makes(github, repo, pr, &update)? => {
                     update_number = Some(pr.pull_request.number);
                 }
                 Some(_) => others.push(pr),
@@ -390,6 +390,25 @@ fn check_repo(
         }
     }
     Ok(summary)
+}
+
+/// Whether the update PR `pr` still makes `update`, so it can be merged and
+/// moves every caller. Once someone else committed to it, that is up to them.
+fn makes(
+    github: &impl GitHub,
+    repo: &Repo,
+    pr: &OpenPr,
+    update: &UpdatePr,
+) -> anyhow::Result<bool> {
+    let Some(head) = &pr.untouched_head else {
+        return Ok(true);
+    };
+    for (path, content) in update.commit().files {
+        if github.read_file_at(repo, head, &path)? != Some(content) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Closes the update PR `pr`, naming `update`, the number of the newer one.
