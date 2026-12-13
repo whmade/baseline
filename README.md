@@ -183,6 +183,9 @@ under [Releases of Rust repos](docs/spec.md#releases-of-rust-repos).
    else's, even with the App assigned. Whoever assigns the App needs write access to
    whmade/baseline. The issue is public.
 
+   The form offers only the repos listed in `.github/ISSUE_TEMPLATE/release.yml`, for now just
+   baseline. Add a repo there by hand before releasing it with the form.
+
    Without an issue, run "Prepare Release" in the Actions tab of whmade/baseline, or with `gh`:
 
    ```sh

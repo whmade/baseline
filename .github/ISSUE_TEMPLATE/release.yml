@@ -8,11 +8,13 @@ body:
         Opening this issue starts nothing. The baseline App comments on it; assign
         the App to open the PR "Version X.Y.Z" in the repo.
         Only the maintainer's issues count. This issue is public, also for a private repo.
-  - type: input
+  - type: dropdown
     id: repo-to-release
     attributes:
       label: Repo to release
-      description: Its name without the owner, like `baseline`.
+      # Kept by hand: GitHub can't fill a form's options from the org's repos.
+      options:
+        - baseline
     validations:
       required: true
   - type: input
