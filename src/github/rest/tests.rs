@@ -14,8 +14,8 @@ use ureq::http::Method;
 
 use super::{JSON, RAW, Response, RestOrg, Transport, next_page};
 use crate::github::{
-    Commit, GitHub, Issue, NewPullRequest, PullRequest, RefusedByPlan, Repo, Setting, SettingValue,
-    Visibility,
+    Commit, GitHub, Issue, NewPullRequest, PullRequest, PullRequestCommit, RefusedByPlan, Repo,
+    Setting, SettingValue, Visibility,
 };
 use Setting::*;
 
@@ -27,6 +27,7 @@ const REFUSED_BY_PLAN: &str = include_str!("fixtures/refused-by-plan.json");
 const REPO: &str = include_str!("fixtures/repo.json");
 const ALERTS_DISABLED: &str = include_str!("fixtures/vulnerability-alerts-disabled.json");
 const PULLS: &str = include_str!("fixtures/pulls.json");
+const PULL_COMMITS: &str = include_str!("fixtures/pull-commits.json");
 const ISSUES: &str = include_str!("fixtures/issues.json");
 const REF: &str = include_str!("fixtures/ref.json");
 const COMMIT: &str = include_str!("fixtures/commit.json");
@@ -209,6 +210,42 @@ fn a_missing_file_is_none() {
     let content = org.read_file(&repo("cssh-rs", Visibility::Public), "LICENSE");
 
     assert_eq!(content.unwrap(), None);
+}
+
+#[test]
+fn reads_a_file_at_a_commit_and_a_missing_one_as_none() {
+    let at = |path: &str| format!("GET /repos/whmade/cssh-rs/contents/{path}?ref={HEAD} as {RAW}");
+    let org = Replay::default()
+        .answer(&at("rustfmt.toml"), 200, "reorder_imports = true\n")
+        .answer(&at("LICENSE"), 404, NOT_FOUND)
+        .org();
+    let cssh_rs = repo("cssh-rs", Visibility::Public);
+
+    let content = org.read_file_at(&cssh_rs, HEAD, "rustfmt.toml");
+    let missing = org.read_file_at(&cssh_rs, HEAD, "LICENSE");
+
+    assert_eq!(
+        content.unwrap().as_deref(),
+        Some("reorder_imports = true\n")
+    );
+    assert_eq!(missing.unwrap(), None);
+}
+
+#[test]
+fn reading_a_file_at_a_ref_naming_no_commit_fails() {
+    let request = format!("GET /repos/whmade/cssh-rs/contents/rustfmt.toml?ref=gone as {RAW}");
+    let no_commit = json!({"message": "No commit found for the ref gone", "status": "404"});
+    let org = Replay::default()
+        .answer(&request, 404, &no_commit.to_string())
+        .org();
+
+    let content = org.read_file_at(&repo("cssh-rs", Visibility::Public), "gone", "rustfmt.toml");
+
+    assert_eq!(
+        format!("{:#}", content.unwrap_err()),
+        "GET /repos/whmade/cssh-rs/contents/rustfmt.toml?ref=gone: \
+         GitHub answered 404: No commit found for the ref gone"
+    );
 }
 
 #[test]
@@ -509,6 +546,54 @@ fn a_pr_is_from_a_fork_if_its_head_lives_in_another_repo_or_a_deleted_one() {
         .map(|pr| (pr.number, pr.from_fork))
         .collect();
     assert_eq!(from_fork, [(1, false), (2, true), (3, true)]);
+}
+
+#[test]
+fn lists_the_commits_of_a_pr_page_by_page() {
+    let next = "/repositories/1/pulls/449/commits?per_page=100&page=2";
+    // GitHub matched the git author and committer to no account (REST docs).
+    let unmatched = json!([{
+        "sha": "5e1d0c3", "author": null, "committer": {},
+        "commit": {
+            "message": "Edit by hand", "tree": {"sha": "7a3b9e2"},
+            "verification": {"verified": false},
+        },
+    }]);
+    let org = Replay::default()
+        .answer_page(
+            "GET /repos/whmade/cssh-rs/pulls/449/commits?per_page=100",
+            200,
+            PULL_COMMITS,
+            Some(next),
+        )
+        .answer(&format!("GET {next}"), 200, &unmatched.to_string())
+        .org();
+
+    let commits = org.list_pull_request_commits(&repo("cssh-rs", Visibility::Public), 449);
+
+    let recorded: Value = serde_json::from_str(PULL_COMMITS).unwrap();
+    let expected = [
+        PullRequestCommit {
+            sha: "ad64faadd97fc8839afac74a89af426afc82520c".to_string(),
+            author: Some("dependabot[bot]".to_string()),
+            committer: Some("web-flow".to_string()),
+            verified: true,
+            message: recorded[0]["commit"]["message"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+            tree: "0236204056f11cfe080b5c47d97c436899268da7".to_string(),
+        },
+        PullRequestCommit {
+            sha: "5e1d0c3".to_string(),
+            author: None,
+            committer: None,
+            verified: false,
+            message: "Edit by hand".to_string(),
+            tree: "7a3b9e2".to_string(),
+        },
+    ];
+    assert_eq!(commits.unwrap(), expected);
 }
 
 #[test]
