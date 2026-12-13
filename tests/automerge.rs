@@ -41,10 +41,10 @@ fn green(repo: FakeRepo, sha: &str) -> FakeRepo {
 /// matched no account, and committed by `committer`.
 fn commit(sha: &str, author: Option<&str>, committer: &str, verified: bool) -> PullRequestCommit {
     PullRequestCommit {
-        sha: sha.to_string(),
         author: author.map(str::to_string),
         committer: Some(committer.to_string()),
         verified,
+        ..dependabot_commit(sha)
     }
 }
 

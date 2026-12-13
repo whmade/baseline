@@ -65,6 +65,10 @@ pub struct PullRequestCommit {
     /// Whether GitHub verified its signature, against the committer
     /// (`.commit.verification.verified`).
     pub verified: bool,
+    /// `.commit.message`.
+    pub message: String,
+    /// The sha of its tree (`.commit.tree.sha`).
+    pub tree: String,
 }
 
 /// A check run on a commit.

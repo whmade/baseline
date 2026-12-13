@@ -1,6 +1,7 @@
 //! A stateful in memory org implementing the GitHub port, for tests.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use anyhow::{Context, bail};
 
@@ -13,7 +14,8 @@ use super::{
 /// The default branch of every fake repo.
 pub const DEFAULT_BRANCH: &str = "main";
 
-/// The login the fake opens PRs as.
+/// The login the fake opens PRs and makes commits as, the check's
+/// included: run locally, the check commits as the maintainer.
 const MAINTAINER: &str = "whme";
 
 /// The id of the GitHub Actions app, which reports the check runs of
@@ -41,8 +43,11 @@ pub struct FakeRepo {
     /// Whether ruleset reads fail with `RefusedByPlan` even when public.
     refuses_rulesets: bool,
     rulesets: Vec<Ruleset>,
-    /// Every other branch: its name to its files.
-    branches: BTreeMap<String, BTreeMap<String, String>>,
+    /// Every other branch: its name to its commits that the default branch
+    /// lacks, oldest first, so the last is its head. It has at least one.
+    branches: BTreeMap<String, Vec<FakeCommit>>,
+    /// How many commits the fake made in the repo, which names the next one.
+    commit_count: u64,
     pull_requests: Vec<FakePullRequest>,
     /// Each stack's PR numbers, bottom first.
     stacks: Vec<Vec<u64>>,
@@ -73,6 +78,15 @@ pub struct DependabotPr {
     failed_merge: Option<FailedMerge>,
 }
 
+/// A commit on a branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FakeCommit {
+    /// The commit as `GET pulls/{number}/commits` lists it.
+    listed: PullRequestCommit,
+    /// Every file of the commit, by path.
+    files: BTreeMap<String, String>,
+}
+
 /// How GitHub answers each merge of a PR instead of merging it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum FailedMerge {
@@ -86,8 +100,6 @@ enum FailedMerge {
 struct FakePullRequest {
     pull_request: PullRequest,
     open: bool,
-    /// Oldest first.
-    commits: Vec<PullRequestCommit>,
     /// The head it was squash merged at, if it was merged.
     merged_head: Option<String>,
     /// The commit someone pushes when the merger asks for the merge.
@@ -146,7 +158,7 @@ impl FakeOrg {
             .iter()
             .find(|pr| pr.pull_request.number == number)
             .unwrap_or_else(|| panic!("{repo} has no PR #{number}"));
-        let head = &fake.branches[&pr.pull_request.head];
+        let head = fake.branch(&pr.pull_request.head).expect("the head branch");
         let base = fake.branch(&pr.pull_request.base).expect("the base branch");
         head.iter()
             .filter(|(path, content)| base.get(*path) != Some(*content))
@@ -163,7 +175,7 @@ impl FakeOrg {
             .iter()
             .find(|pr| pr.pull_request.number == number)
             .unwrap_or_else(|| panic!("{repo} has no PR #{number}"));
-        let head = &fake.branches[&pr.pull_request.head];
+        let head = fake.branch(&pr.pull_request.head).expect("the head branch");
         let base = fake.branch(&pr.pull_request.base).expect("the base branch");
         base.keys()
             .filter(|path| !head.contains_key(*path))
@@ -252,6 +264,7 @@ impl FakeRepo {
             refuses_rulesets: false,
             rulesets: Vec::new(),
             branches: BTreeMap::new(),
+            commit_count: 0,
             pull_requests: Vec::new(),
             stacks: Vec::new(),
             issues: Vec::new(),
@@ -267,13 +280,12 @@ impl FakeRepo {
         self
     }
 
-    /// Adds branch `name`: the default branch as it is so far, plus `files`.
+    /// Adds branch `name`: the default branch as it is so far, plus a commit
+    /// of the maintainer's that writes `files`.
     pub fn with_branch(mut self, name: &str, files: &[(&str, &str)]) -> Self {
-        let mut branch = self.files.clone();
-        for (path, content) in files {
-            branch.insert(path.to_string(), content.to_string());
-        }
-        self.branches.insert(name.to_string(), branch);
+        let files = with_files(&self.files, files);
+        let commit = self.commit("Edit by hand".to_string(), files);
+        self.branches.insert(name.to_string(), vec![commit]);
         self
     }
 
@@ -336,29 +348,63 @@ impl FakeRepo {
         commit: &Commit,
         deleted: &[String],
     ) -> anyhow::Result<()> {
-        let Some(from) = self.branch(from) else {
+        let Some(base) = self.branch(from) else {
             bail!("{} has no branch {from}", self.name);
         };
-        if let Some(path) = deleted.iter().find(|path| !from.contains_key(*path)) {
-            bail!("{} has no file {path} to delete", self.name);
-        }
+        let files = self.committed(base, commit, deleted)?;
         if self.branch(name).is_some() {
             bail!("branch {name} already exists in {}", self.name);
         }
-        let mut files = from.clone();
+        let mut commits = self.branches.get(from).cloned().unwrap_or_default();
+        commits.push(self.commit(commit.message.clone(), files));
+        self.branches.insert(name.to_string(), commits);
+        Ok(())
+    }
+
+    /// `files` with `commit` written over them and without `deleted`, each of
+    /// which must be among them.
+    fn committed(
+        &self,
+        files: &BTreeMap<String, String>,
+        commit: &Commit,
+        deleted: &[String],
+    ) -> anyhow::Result<BTreeMap<String, String>> {
+        if let Some(path) = deleted.iter().find(|path| !files.contains_key(*path)) {
+            bail!("{} has no file {path} to delete", self.name);
+        }
+        let mut files = files.clone();
         files.extend(commit.files.clone());
         for path in deleted {
             files.remove(path);
         }
-        self.branches.insert(name.to_string(), files);
-        Ok(())
+        Ok(files)
+    }
+
+    /// A new commit of the maintainer's of `files`, named after the repo's
+    /// commit count.
+    fn commit(&mut self, message: String, files: BTreeMap<String, String>) -> FakeCommit {
+        self.commit_count += 1;
+        let listed = PullRequestCommit {
+            sha: format!("{:040x}", self.commit_count),
+            author: Some(MAINTAINER.to_string()),
+            committer: Some(MAINTAINER.to_string()),
+            verified: false,
+            message,
+            tree: tree(&files),
+        };
+        FakeCommit { listed, files }
     }
 
     /// Adds `pr`, open, from a branch of its own into the default branch.
+    /// The branch holds its commits, each with the default branch's files.
     pub fn with_dependabot_pull_request(mut self, pr: DependabotPr) -> Self {
         let head_sha = pr.commits.last().expect("a commit").sha.clone();
         let head = format!("dependabot/{head_sha}");
-        self.branches.insert(head.clone(), self.files.clone());
+        let commits = pr.commits.into_iter().map(|listed| FakeCommit {
+            listed,
+            files: self.files.clone(),
+        });
+        self.branches.insert(head.clone(), commits.collect());
         let pull_request = PullRequest {
             number: 0,
             head,
@@ -371,7 +417,7 @@ impl FakeRepo {
             head_sha,
             from_fork: pr.from_fork,
         };
-        let added = self.add_pull_request(pull_request, pr.commits);
+        let added = self.add_pull_request(pull_request);
         added.push_before_merge = pr.push_before_merge;
         added.failed_merge = pr.failed_merge;
         self
@@ -413,19 +459,14 @@ impl FakeRepo {
         self
     }
 
-    /// Opens `pr` as the maintainer. The fake has no commits; a branch's
-    /// head commit is named after the branch.
+    /// Opens `pr` as the maintainer.
     fn open_pull_request(&mut self, pr: &NewPullRequest, base: &str) -> anyhow::Result<u64> {
-        if !self.branches.contains_key(&pr.head) {
-            bail!("{} has no branch {}", self.name, pr.head);
-        }
-        let head_sha = format!("{}-head", pr.head);
-        let commit = PullRequestCommit {
-            sha: head_sha.clone(),
-            author: Some(MAINTAINER.to_string()),
-            committer: Some(MAINTAINER.to_string()),
-            verified: false,
-        };
+        let head = self
+            .branches
+            .get(&pr.head)
+            .and_then(|commits| commits.last());
+        let head = head.with_context(|| format!("{} has no branch {}", self.name, pr.head))?;
+        let head_sha = head.listed.sha.clone();
         let pull_request = PullRequest {
             number: 0,
             head: pr.head.clone(),
@@ -438,24 +479,16 @@ impl FakeRepo {
             head_sha,
             from_fork: false,
         };
-        Ok(self
-            .add_pull_request(pull_request, vec![commit])
-            .pull_request
-            .number)
+        Ok(self.add_pull_request(pull_request).pull_request.number)
     }
 
     /// Adds `pr`, open, with the next number.
-    fn add_pull_request(
-        &mut self,
-        mut pr: PullRequest,
-        commits: Vec<PullRequestCommit>,
-    ) -> &mut FakePullRequest {
+    fn add_pull_request(&mut self, mut pr: PullRequest) -> &mut FakePullRequest {
         self.last_number += 1;
         pr.number = self.last_number;
         self.pull_requests.push(FakePullRequest {
             pull_request: pr,
             open: true,
-            commits,
             merged_head: None,
             push_before_merge: None,
             failed_merge: None,
@@ -488,7 +521,8 @@ impl FakeRepo {
         if name == DEFAULT_BRANCH {
             Some(&self.files)
         } else {
-            self.branches.get(name)
+            let commits = self.branches.get(name)?;
+            commits.last().map(|head| &head.files)
         }
     }
 }
@@ -578,7 +612,29 @@ pub fn dependabot_commit(sha: &str) -> PullRequestCommit {
         author: Some("dependabot[bot]".to_string()),
         committer: Some("web-flow".to_string()),
         verified: true,
+        message: "Bump a dependency".to_string(),
+        tree: format!("{sha}-tree"),
     }
+}
+
+/// `files` with `changes` written over them.
+fn with_files(
+    files: &BTreeMap<String, String>,
+    changes: &[(&str, &str)],
+) -> BTreeMap<String, String> {
+    let mut files = files.clone();
+    for (path, content) in changes {
+        files.insert(path.to_string(), content.to_string());
+    }
+    files
+}
+
+/// A stand-in for the sha of the git tree holding `files`: the same for the
+/// same files, another for others.
+fn tree(files: &BTreeMap<String, String>) -> String {
+    let mut hasher = DefaultHasher::new();
+    files.hash(&mut hasher);
+    format!("{:040x}", hasher.finish())
 }
 
 /// What GitHub set on the new `whmade/baseline` (probe of 2026-12-12).
@@ -715,15 +771,16 @@ impl GitHub for FakeOrg {
         repo: &Repo,
         number: u64,
     ) -> anyhow::Result<Vec<PullRequestCommit>> {
-        let prs = &self.repo(repo)?.pull_requests;
+        let fake = self.repo(repo)?;
+        let prs = &fake.pull_requests;
         let pr = prs.iter().find(|pr| pr.pull_request.number == number);
         let pr = pr.with_context(|| format!("{} has no PR #{number}", repo.name))?;
-        Ok(pr
-            .commits
-            .iter()
-            .take(MOST_LISTED_COMMITS)
-            .cloned()
-            .collect())
+        let base = fake.branches.get(&pr.pull_request.base);
+        let base = base.map(Vec::as_slice).unwrap_or_default();
+        let commits = fake.branches[&pr.pull_request.head].iter();
+        let commits = commits.filter(|commit| !base.contains(commit));
+        let listed = commits.map(|commit| commit.listed.clone());
+        Ok(listed.take(MOST_LISTED_COMMITS).collect())
     }
 
     fn list_check_runs(&self, repo: &Repo, sha: &str) -> anyhow::Result<Vec<CheckRun>> {
@@ -740,14 +797,18 @@ impl GitHub for FakeOrg {
     }
 
     fn squash_merge(&mut self, repo: &Repo, number: u64, sha: &str) -> anyhow::Result<()> {
-        let prs = &mut self.repo_mut(repo)?.pull_requests;
+        let fake = self.repo_mut(repo)?;
+        let prs = &mut fake.pull_requests;
         let pr = prs.iter_mut().find(|pr| pr.pull_request.number == number);
         let Some(pr) = pr.filter(|pr| pr.open) else {
             bail!("{} has no open PR #{number}", repo.name);
         };
-        if let Some(commit) = pr.push_before_merge.take() {
-            pr.pull_request.head_sha = commit.sha.clone();
-            pr.commits.push(commit);
+        if let Some(listed) = pr.push_before_merge.take() {
+            pr.pull_request.head_sha = listed.sha.clone();
+            let commits = fake.branches.get_mut(&pr.pull_request.head);
+            let commits = commits.expect("the head branch");
+            let files = commits.last().expect("a branch has a commit").files.clone();
+            commits.push(FakeCommit { listed, files });
         }
         if pr.pull_request.head_sha != sha {
             return Err(HeadMoved.into());
