@@ -1,0 +1,119 @@
+name: Port Release
+
+# Opens the PR "Version X.Y.Z" that ports a published release from its
+# X.Y-maintenance branch into main, so main's next release neither starts from
+# the old version nor lists the used-up news fragments again.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  port-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      # GitHub runs a release's workflows as they are at its tag. For a tag older
+      # than the caller, start the caller by hand: it then has the tag as input.
+      TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
+    steps:
+      - uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
+        with:
+          cache: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: main
+          # The tags, and the history that has the version's commit.
+          fetch-depth: 0
+
+      - name: Find the version's commit
+        id: version
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+
+          [[ $TAG =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]] || fail "The tag \"$TAG\" is not vX.Y.Z."
+          version=${BASH_REMATCH[1]}
+          git rev-parse --quiet --verify "refs/tags/$TAG" > /dev/null ||
+            fail "There is no tag $TAG; publish the release first."
+          # Not always the tagged commit: a fix may have followed it.
+          commit=$(git log --format=%H -G"^## ${version//./\\.}( |$)" "refs/tags/$TAG" -- CHANGELOG.md | tail -n 1)
+          [[ -n $commit ]] || fail "CHANGELOG.md of $TAG has no section for $version."
+          {
+            echo "version=$version"
+            echo "commit=$commit"
+          } >> "$GITHUB_OUTPUT"
+
+      # Not a merge or a cherry-pick: both conflict in CHANGELOG.md or
+      # Cargo.toml for a patch, as main has only squashed ports.
+      - uses: $/.github/actions/raise-rust-version
+        with:
+          version: ${{ steps.version.outputs.version }}
+      - name: Port the news fragments and the changelog
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          VERSION_COMMIT: ${{ steps.version.outputs.commit }}
+        run: |
+          git diff -z --name-only --no-renames --diff-filter=D "$VERSION_COMMIT^" "$VERSION_COMMIT" -- news |
+            xargs -0r git rm --quiet --ignore-unmatch --
+
+          git show "refs/tags/$TAG:CHANGELOG.md" > "$RUNNER_TEMP/released.md"
+          python3 -I - "$VERSION" "$RUNNER_TEMP/released.md" <<'PY'
+          import os, re, sys
+
+          def version_key(version):
+              return [int(part) for part in version.split(".")]
+
+          version, released = sys.argv[1:]
+          # The text before the first version, then one part per version.
+          intro, *sections = re.split(r"^(?=## )", open(released).read(), flags=re.M)
+          section = next(s for s in sections if s.split()[1] == version)
+          changelog = open("CHANGELOG.md").read() if os.path.exists("CHANGELOG.md") else intro
+          # Porting a release again changes nothing.
+          changelog = re.sub(rf"^## {re.escape(version)}\s.*?(?=^## |\Z)", "", changelog, flags=re.M | re.S)
+          position = len(changelog)
+          for heading in re.finditer(r"^## (\d+\.\d+\.\d+)\b", changelog, re.M):
+              if version_key(heading[1]) < version_key(version):
+                  position = heading.start()
+                  break
+          parts = [changelog[:position], section, changelog[position:]]
+          text = "\n\n".join(part.strip("\n") for part in parts if part.strip("\n"))
+          open("CHANGELOG.md", "w").write(text + "\n")
+          PY
+
+      - name: Push the branch and open the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git add --update
+          git add CHANGELOG.md
+          if git diff --cached --quiet; then
+            echo "main has $VERSION already." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          branch=release-$VERSION-main
+          ! git ls-remote --exit-code origin "refs/heads/$branch" > /dev/null || {
+            echo "::error::The branch $branch exists already; delete it to port $VERSION again."
+            exit 1
+          }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch --create "$branch"
+          git commit --message "Version $VERSION"
+          git push origin "$branch"
+          gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" \
+            --title "Version $VERSION" --label no-news-fragment-needed \
+            --body-file - <<BODY | tee -a "$GITHUB_STEP_SUMMARY"
+          Ports $VERSION from \`${VERSION%.*}-maintenance\`: raises the version if it is lower,
+          deletes the news fragments $VERSION used up and adds its section to
+          \`CHANGELOG.md\`.
+
+          Opened by [Port Release]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID).
+          BODY

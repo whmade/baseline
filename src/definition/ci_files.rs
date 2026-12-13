@@ -120,6 +120,7 @@ fn callers_pin_baseline_workflows_to_the_release_from_the_template_context() {
         called,
         BTreeSet::from([
             "reusable-news-fragment-check.yml",
+            "reusable-port-release.yml",
             "reusable-rust-checks.yml",
             "reusable-rust-release.yml",
             "reusable-sticky-pr-comment.yml",

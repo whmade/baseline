@@ -274,11 +274,11 @@ callers: the check moves no other file's pins.
 This repo runs its own reusable workflows by local path
 (`uses: ./.github/workflows/reusable-<name>.yml`), so its PRs exercise most workflow
 changes before they are released. Its callers therefore differ from the ones the check
-syncs, and `.github/baseline.yml` declares one ignore exception for each of the five.
+syncs, and `.github/baseline.yml` declares one ignore exception for each of the six.
 
 PRs don't cover these; a change to them is first tried after it is merged:
 
-- preparing and drafting a release, by the next release: a PR that changes the release
+- preparing, drafting and porting a release, by the next release: a PR that changes the release
   workflow only builds the archives;
 - the sticky PR comment, by the next PR: `post-pr-comment.yml` always runs as it is on `main`;
 - the label sync, by the next change to `.github/labels.yml` on `main` or a manual run;

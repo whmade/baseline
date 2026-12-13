@@ -99,6 +99,7 @@ fn the_rust_layer_adds_its_starters_and_its_ci_calls_the_rust_checks_caller() {
     assert_eq!(
         added,
         [
+            (".github/workflows/port-release.yml", FileKind::Caller),
             (".github/workflows/release.yml", FileKind::Caller),
             (".github/workflows/rust-checks.yml", FileKind::Caller),
             ("clippy.toml", FileKind::Starter),

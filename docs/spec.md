@@ -217,7 +217,7 @@ exceptions:
 
 ### Rust layer
 
-- **Synced callers:** Rust checks (`cargo fmt --check`, clippy with `-D warnings`, `cargo test --locked`, clippy and tests on the runners of the repo's `targets`); release (the repo's `targets`; drafts a GitHub release when a new version lands on an `X.Y-maintenance` branch, see Releases of Rust repos).
+- **Synced callers:** Rust checks (`cargo fmt --check`, clippy with `-D warnings`, `cargo test --locked`, clippy and tests on the runners of the repo's `targets`); release (the repo's `targets`; drafts a GitHub release when a new version lands on an `X.Y-maintenance` branch, see Releases of Rust repos); release port (opens the PR that ports a published release into `main`).
 - **Starter files:** a CI workflow that calls the Rust checks and ends in `ci-summary` (replaces the `base` CI starter); toolchain, rustfmt and clippy config; `.gitignore`.
 - No cargo-deny and no coverage in the shared layer.
 
@@ -306,8 +306,8 @@ exceptions:
 - In both, the CLI runs with `--hide-private`, since the log and the job summary of a public repo are public. Of a private repo they show only rows of the run summary, named "private repo": its counts in the check, the status of each update PR in the merger. An error on one says only that a private repo failed; Sentry gets it in full. The check's manual trigger keeps its repo input out of the log. Local runs show private repos unless given the flag.
 - CI for `baseline` itself: the Rust layer's checks, its own shared workflows by local path, and actionlint.
 - Prepare release: manual trigger with repo, branch and release type inputs. It opens the PRs as the App, so their CI runs, and the App's key stays in `baseline` (Releases of Rust repos).
-- Release of `baseline`: the shared release workflow by local path.
-- Reusable workflows: news fragment check, sticky PR comment, label sync, Rust checks and Rust release.
+- Release of `baseline` and its port into `main`: the shared workflows by local path.
+- Reusable workflows: news fragment check, sticky PR comment, label sync, Rust checks, Rust release and release port.
 
 ## Testing Decisions
 
@@ -325,7 +325,7 @@ exceptions:
   - private repos: refused calls become warnings and open nothing;
   - opt out with no layers; archived repos skipped; dry run writes nothing;
   - merger: guards respected; merges Dependabot's PRs and the check's updates, no other PR of the check; refuses PRs with any commit not made by their author or not verified, and PRs from forks; merges only the head commit it checked; merges only with all required checks of the release the repo follows passed; verifies checks itself on private repos; never merges failing or pending PRs.
-- **Workflow YAML** has no unit tests. It is covered by `baseline` running its own workflows in its CI, plus actionlint. No PR exercises a change to the sticky PR comment and label sync, which run only once it is on `main`, or to prepare release and the release's draft step, which only a real release runs. `baseline` builds for x86_64 Linux only, so none exercises the Rust checks and the release's builds on ARM, macOS and Windows runners either.
+- **Workflow YAML** has no unit tests. It is covered by `baseline` running its own workflows in its CI, plus actionlint. No PR exercises a change to the sticky PR comment and label sync, which run only once it is on `main`, or to prepare release, the release's draft step and the release port, which only a real release runs. `baseline` builds for x86_64 Linux only, so none exercises the Rust checks and the release's builds on ARM, macOS and Windows runners either.
 - **Prior art:** cssh-rs `xtask`, which keeps side effects behind traits and tests them against one mock "plus fakes that give it state". This spec leans fully on the stateful fake.
 
 ## Out of Scope
