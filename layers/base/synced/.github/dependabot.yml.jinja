@@ -56,12 +56,9 @@ updates:
       - no-news-fragment-needed
     cooldown:
       default-days: 7
-      exclude:
-        - "whmade/baseline*"
+    ignore:
+      - dependency-name: "whmade/baseline*"
     groups:
-      baseline:
-        patterns:
-          - "whmade/baseline*"
       actions-minor-and-patch:
         applies-to: version-updates
         update-types:

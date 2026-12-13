@@ -25,14 +25,18 @@ fn org_with_releases() -> FakeOrg {
     FakeOrg::new("whmade").with_release("baseline", "v1.4.0")
 }
 
+/// An adopted repo following v1.3.0, with the caller `content`.
+fn following_v1_3(name: &str, content: &str) -> FakeRepo {
+    FakeRepo::new(name)
+        .with_file(".github/baseline.yml", "release: v1.3.0\nlayers: [base]\n")
+        .with_file(CALLER_PATH, content)
+}
+
 #[test]
-fn a_caller_identical_except_for_an_older_pin_is_not_drift() {
+fn a_caller_calling_the_release_the_repo_follows_is_not_drift() {
     let definition = DefinitionDir::new().file(CALLER, CALLER_TEMPLATE);
-    let mut org = org_with_releases().with_repo(
-        FakeRepo::new("pinned")
-            .with_file(".github/baseline.yml", "layers: [base]\n")
-            .with_file(CALLER_PATH, &caller("v1.3.0", "lint")),
-    );
+    let mut org =
+        org_with_releases().with_repo(following_v1_3("pinned", &caller("v1.3.0", "lint")));
 
     let out = definition.check(&mut org, &["--dry-run"]);
 
@@ -41,13 +45,25 @@ fn a_caller_identical_except_for_an_older_pin_is_not_drift() {
 }
 
 #[test]
+fn a_caller_calling_any_other_ref_gets_a_drift_pr_back_to_the_release_the_repo_follows() {
+    for other in ["v1.2.0", "v1.4.0", "main"] {
+        let definition = DefinitionDir::new().file(CALLER, CALLER_TEMPLATE);
+        let mut org =
+            org_with_releases().with_repo(following_v1_3("moved", &caller(other, "lint")));
+
+        let out = definition.check(&mut org, &[]);
+
+        let drift_pr = *org.pull_requests("moved").first().expect(&out);
+        let files = org.pull_request_files("moved", drift_pr.number);
+        assert_eq!(files.get(CALLER_PATH), Some(&caller("v1.3.0", "lint")));
+    }
+}
+
+#[test]
 fn a_caller_whose_content_differs_beyond_the_pin_is_drift() {
     let definition = DefinitionDir::new().file(CALLER, CALLER_TEMPLATE);
-    let mut org = org_with_releases().with_repo(
-        FakeRepo::new("renamed")
-            .with_file(".github/baseline.yml", "layers: [base]\n")
-            .with_file(CALLER_PATH, &caller("v1.4.0", "check")),
-    );
+    let mut org =
+        org_with_releases().with_repo(following_v1_3("renamed", &caller("v1.3.0", "check")));
 
     let out = definition.check(&mut org, &["--dry-run"]);
 
@@ -56,21 +72,6 @@ fn a_caller_whose_content_differs_beyond_the_pin_is_drift() {
         "{out}"
     );
     let row = summary_row(&out, "renamed").expect("a summary row");
-    assert_eq!(row.drift_found, 1, "{out}");
-}
-
-#[test]
-fn a_caller_pinned_to_a_branch_instead_of_a_release_is_drift() {
-    let definition = DefinitionDir::new().file(CALLER, CALLER_TEMPLATE);
-    let mut org = org_with_releases().with_repo(
-        FakeRepo::new("unpinned")
-            .with_file(".github/baseline.yml", "layers: [base]\n")
-            .with_file(".github/workflows/lint.yml", &caller("main", "lint")),
-    );
-
-    let out = definition.check(&mut org, &["--dry-run"]);
-
-    let row = summary_row(&out, "unpinned").expect("a summary row");
     assert_eq!(row.drift_found, 1, "{out}");
 }
 
@@ -85,23 +86,6 @@ fn a_missing_caller_in_a_new_repos_bundle_is_pinned_to_the_latest_release() {
     assert_eq!(prs.len(), 1, "{out}");
     let files = org.pull_request_files("fresh", prs[0].number);
     assert_eq!(files.get(CALLER_PATH), Some(&caller("v1.4.0", "lint")));
-}
-
-#[test]
-fn a_caller_with_changed_content_gets_a_drift_pr_pinned_to_the_release_the_repo_follows() {
-    let definition = DefinitionDir::new().file(CALLER, CALLER_TEMPLATE);
-    let mut org = org_with_releases().with_repo(
-        FakeRepo::new("stale")
-            .with_file(".github/baseline.yml", "release: v1.3.0\nlayers: [base]\n")
-            .with_file(CALLER_PATH, &caller("v1.3.0", "check")),
-    );
-
-    let out = definition.check(&mut org, &[]);
-
-    let prs = org.pull_requests("stale");
-    assert_eq!(prs.len(), 1, "{out}");
-    let files = org.pull_request_files("stale", prs[0].number);
-    assert_eq!(files.get(CALLER_PATH), Some(&caller("v1.3.0", "lint")));
 }
 
 #[test]

@@ -88,7 +88,7 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 45. As the maintainer, I want labels defined in a synced labels file and applied by a synced workflow, so that every repo has the same labels, including the ones issue templates use.
 46. As the maintainer, I want the news fragment setup (fragment check, sticky PR comment, changelog config, fragments directory) in every repo, so that every change gets a changelog entry.
 47. As the maintainer, I want the Dependabot config rendered from the repo's layers, so that every repo updates its Actions and a Rust repo also updates its crates.
-48. As the maintainer, I want Dependabot to keep every caller's pinned `baseline` release up to date, with all `baseline` updates of a repo grouped into one PR, so that the check doesn't have to track versions and a release opens one PR per repo, not one per caller.
+48. As the maintainer, I want each repo's baseline file to name the `baseline` release it follows, and Dependabot to leave `baseline` alone, so that one line decides the release and no two callers can disagree.
 49. As the maintainer, I want a `.gitattributes` in every repo, so that line endings behave the same across platforms.
 50. As the maintainer, I want every repo to have a CI workflow ending in a `ci-summary` job, so that the ruleset can require the same check name everywhere.
 
@@ -111,8 +111,8 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 
 60. As the maintainer, I want repos to call shared workflows from `baseline` through small synced caller files, so that shared CI logic lives in one place.
 61. As the maintainer, I want every caller pinned to an exact `baseline` release, so that a workflow change never reaches a repo without a PR tested by that repo's own CI.
-62. As the maintainer, I want the check to ignore which release a caller is pinned to, so that version bumps are Dependabot's job and the check only reports callers whose content differs.
-63. As the maintainer, I want the check's PR for a caller whose content changed to also pin the latest release, so that a caller never ends up with new content on an old release.
+62. As the maintainer, I want a caller that calls another release than the repo follows to be drift, so that a pin changed by hand doesn't stay.
+63. As the maintainer, I want the check's PR for a caller to pin the release the repo follows, so that a caller never ends up with new content on an old release.
 64. As the maintainer, I want `baseline` to run its own shared workflows on its own PRs before a release, so that a broken workflow is caught before any repo is asked to adopt it.
 
 ### Private repos
@@ -182,7 +182,7 @@ exceptions:
     reason: e2e must gate merges here
 ```
 
-- `release` is the only place that names the release a repo follows: the check renders the callers' pins from it. The bundle PR writes the latest one.
+- `release` is the only place that names the release a repo follows: the check renders the callers' pins from it. The bundle PR writes the latest one. Only `baseline` itself names none, since its callers call its own workflows by local path.
 - `targets` lists the Rust targets the repo builds for: x86_64 and aarch64, each for Linux (musl), macOS and Windows. Without it, a repo builds for `x86_64-unknown-linux-musl` only. The reusable Rust workflows read it from the commit they run on, so a change takes effect in the PR that makes it, and the callers stay the same in every repo. The check only validates it.
 - `reason` is mandatory.
 - Without `expected`, the item is ignored.
@@ -206,7 +206,7 @@ exceptions:
   - labels file, plus a caller for the label sync workflow;
   - callers for the news fragment check and the sticky PR comment, plus the news fragment config (one file group);
   - `.gitattributes`;
-  - Dependabot config rendered from the layers (Actions for every repo, crates for `rust`), with all `whmade/baseline` updates grouped into one PR;
+  - Dependabot config rendered from the layers (Actions for every repo except `whmade/baseline`'s, crates for `rust`);
   - CLAUDE.md that only points at AGENTS.md;
   - Claude settings enabling the whmade marketplace and mattpocock-skills;
   - agent skills config files for issue tracker, triage labels and domain docs, with the repo name filled in.
@@ -252,10 +252,9 @@ exceptions:
 ### Callers and versions
 
 - `baseline` releases like every Rust repo (Releases of Rust repos).
-- Every caller in a repo is pinned to an exact release.
-- Dependabot owns the pinned release: it opens one grouped PR per repo when `baseline` publishes a release, and that PR carries the release notes. The merger treats it like any other Dependabot PR.
-- The check compares a caller's content with the pinned release masked out, so a caller on an older release is not drift.
-- When a caller's content itself changes (for example a new input), the check's drift PR updates the content and pins the latest release in the same change.
+- Every caller in a repo is pinned to the release its baseline file names (Per repo baseline file). GitHub resolves `uses:` without any expression, so the pin has to stand in each caller; the check renders it there.
+- Dependabot ignores `whmade/baseline`: it could move the callers' pins, but not the baseline file.
+- The check compares a caller in full, so a pin to any other release or ref is drift.
 - GitHub refuses to run a called workflow that asks for more permissions than its caller grants, so a caller grants a new permission before or together with the pin that needs it.
 - `baseline` calls its own workflows by local path (declared as an exception in its own baseline file), so its PRs exercise workflow changes before they are released. Testing Decisions lists the exceptions.
 
@@ -315,7 +314,7 @@ exceptions:
   - exceptions: ignore, `expected` matching, `expected` mismatch reported, invalid baseline file reported;
   - deduplication: open report suppresses a new one; closed report with persisting drift is reported again;
   - refresh: untouched drift PR refreshed, or closed once nothing is left to change; touched drift PR left alone;
-  - callers: an older pinned release alone is not drift; changed caller content is drift and its PR pins the latest release;
+  - callers: one pinned to any release or ref but the one the baseline file names is drift, as is changed content; the PR pins the release the file names;
   - private repos: refused calls become warnings and open nothing;
   - opt out with no layers; archived repos skipped; dry run writes nothing;
   - merger: guards respected; refuses PRs with any commit not made by Dependabot or not verified, and PRs from forks; merges only the head commit it checked; merges only with all required checks passed; verifies checks itself on private repos; never merges failing or pending PRs.
