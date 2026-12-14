@@ -117,20 +117,46 @@ fn a_bundle_pr_names_the_required_check_it_renames() {
 
 #[test]
 fn an_open_pr_gains_the_section_unless_someone_edited_it() {
-    let repo = repo(OWN, ruleset("CI gate", &["news"]));
-    let mut org = FakeOrg::new("whmade").with_repo(repo);
-    definition().check(&mut org, &[]);
-    let body = |org: &FakeOrg| org.pull_requests("repo")[0].body.clone();
-    let with = body(&org);
-    let section = format!("{}\n## Diverge\n", comply(&org, 0));
-    let without = with.replace(&section, "\n## Diverge\n");
-    assert_ne!(with, without);
-    let edited = format!("Ours\n\n{without}");
-    for (before, after) in [(&without, &with), (&edited, &edited), (&with, &with)] {
-        edit(&mut org, before);
+    let new = || repo(OWN, ruleset("CI gate", &["news"]));
+    let adopted = new().with_file(".github/baseline.yml", ADOPTED);
+    for repo in [new(), adopted] {
+        let mut org = FakeOrg::new("whmade").with_repo(repo);
         definition().check(&mut org, &[]);
-        assert_eq!(body(&org), *after);
+        let body = |org: &FakeOrg| org.pull_requests("repo")[0].body.clone();
+        let with = body(&org);
+        let section = format!("{}\n## Diverge\n", comply(&org, 0));
+        let without = with.replace(&section, "\n## Diverge\n");
+        assert_ne!(with, without);
+        let edited = format!("Ours\n\n{without}");
+        for (before, after) in [(&without, &with), (&edited, &edited), (&with, &with)] {
+            edit(&mut org, before);
+            definition().check(&mut org, &[]);
+            assert_eq!(body(&org), *after);
+        }
     }
+}
+
+#[test]
+fn a_file_pr_names_the_renamed_check_and_in_a_stack_only_the_one_renaming_it_does() {
+    let repo = repo(OWN, ruleset("CI gate", &["news"]));
+    let repo = repo.with_file(".github/baseline.yml", ADOPTED);
+    let mut org = FakeOrg::new("whmade").with_repo(repo);
+    let mut stacked = org.clone();
+    let groups = format!("- files: [below.toml, {WORKFLOW}, above.toml]\n");
+    let grouped = definition()
+        .file("layers/base/synced/below.toml", "")
+        .file("layers/base/synced/above.toml", "")
+        .file("layers/base/groups.yml", &groups);
+
+    definition().check(&mut org, &[]);
+    grouped.check(&mut stacked, &[]);
+
+    assert_eq!(comply(&org, 0), SECTION);
+    assert_eq!(stacked.stacks("repo"), [[1, 2, 3]]);
+    assert_eq!(
+        [0, 1, 2].map(|index| comply(&stacked, index)),
+        ["", comply(&org, 0), ""]
+    );
 }
 
 #[test]
