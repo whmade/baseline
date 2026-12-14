@@ -2,6 +2,20 @@
 
 <!-- changelogging: start -->
 
+## 1.1.0 (2026-12-14)
+
+### Features
+
+- Added two comments to the issue that requested a release of baseline: a link to
+  the release run once the version's PR is merged, and a link to the draft, to
+  verify and publish, once the run has drafted it.
+
+### Bug Fixes
+
+- The CI of the PR that ports a release of baseline into `main` now starts without
+  an approval. In other repos it still needs one, as only baseline has the App's
+  key.
+
 ## 1.0.0 (2026-12-14)
 
 ### Security
