@@ -1,5 +1,7 @@
 name: Sync Labels
 
+# Deletes labels that neither .github/labels.yml nor .github/repo-labels.yml names.
+
 on:
   workflow_call:
 
@@ -9,10 +11,37 @@ permissions:
 
 jobs:
   sync-labels:
+    # Another branch may lack labels that main names, and would delete them.
+    if: github.ref == 'refs/heads/main'
+    # At once, an older commit's sync could delete the labels a newer one adds.
+    concurrency:
+      group: sync-labels
     runs-on: ubuntu-latest
+    env:
+      REPO_LABELS: .github/repo-labels.yml
     steps:
+      # Lists the directory, so that a missing file is an answer and not an error.
+      - name: Look for the repo's own labels
+        id: repo-labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Also finds a misnamed file, such as repo-labels.yaml: the labeler then fails.
+          found=$(gh api "repos/$GITHUB_REPOSITORY/contents/.github?ref=$GITHUB_SHA" \
+            --jq 'any(.[]; .path | test("^\\.github/repo-labels"; "i"))')
+          case $found in
+            true) echo "path=$REPO_LABELS" >> "$GITHUB_OUTPUT" ;;
+            false) echo "No $REPO_LABELS: this repo has no labels of its own." ;;
+            *)
+              echo "::error::Can't tell whether $REPO_LABELS exists."
+              exit 1
+              ;;
+          esac
+
       - name: Sync labels
         uses: crazy-max/ghaction-github-labeler@v7.0.0
         with:
-          files: .github/labels.yml
-          skip-delete: true
+          files: |
+            .github/labels.yml
+            ${{ steps.repo-labels.outputs.path }}
+          skip-delete: false

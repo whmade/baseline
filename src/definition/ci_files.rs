@@ -16,6 +16,9 @@ use crate::reporter;
 /// The latest `baseline` release the files are rendered with.
 const RELEASE: &str = "v1.2.3";
 
+/// The file a repo names labels of its own in.
+const REPO_LABELS: &str = ".github/repo-labels.yml";
+
 fn render(repo: &str, layers: &[&str]) -> Vec<ExpectedFile> {
     let definition =
         Definition::load(Path::new(env!("CARGO_MANIFEST_DIR"))).expect("the real definition loads");
@@ -229,6 +232,35 @@ fn the_labels_file_defines_every_label_the_baseline_applies() {
         missing.is_empty(),
         "labels missing from labels.yml: {missing:?}"
     );
+}
+
+#[test]
+fn a_change_to_either_file_the_label_sync_reads_starts_it() {
+    let files = render("plain", &["base"]);
+    let sync = reusable_workflow("reusable-sync-labels.yml");
+    let job = &sync["jobs"]["sync-labels"];
+    let repo_labels = job["env"]["REPO_LABELS"].as_str().expect("a path");
+    let read = job["steps"]
+        .as_sequence()
+        .expect("steps")
+        .iter()
+        .find_map(|step| step["with"]["files"].as_str())
+        .expect("a list of files")
+        .replace("${{ steps.repo-labels.outputs.path }}", repo_labels);
+    let read: Vec<&str> = read.lines().collect();
+    let path = ".github/workflows/sync-labels.yml";
+
+    assert_eq!(read, [".github/labels.yml", REPO_LABELS]);
+    for caller in [content(&files, path), &baseline_file(path)] {
+        assert_eq!(strings(&yaml(caller)["on"]["push"]["paths"]), read);
+    }
+}
+
+#[test]
+fn the_labels_a_repo_keeps_of_its_own_are_never_synced() {
+    let files = render("rusty", &["base", "rust"]);
+
+    assert!(files.iter().all(|file| file.path != REPO_LABELS));
 }
 
 fn baseline_file(path: &str) -> String {

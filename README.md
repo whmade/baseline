@@ -289,6 +289,21 @@ workflow otherwise (the spec says why, under [Callers and
 versions](docs/spec.md#callers-and-versions)). Call baseline's workflows only through the synced
 callers: the check moves no other file's pins.
 
+## Labels
+
+Every repo has the labels of the synced `.github/labels.yml`. A repo keeps labels of its own in
+`.github/repo-labels.yml`, which has the same format and which the check never compares. When
+either file changes on `main`, the label sync creates and updates their labels and **deletes
+every other label**. That also takes it off every issue and PR for good.
+
+- Name a label with its exact spelling, case included: if the file has `bug`, the sync deletes
+  `Bug`, and the run can still pass.
+- Name it in one of the files only, and give it a color, or the sync fails without changing a label.
+- Don't re-run an old sync: it reads both files as they were then, and deletes the labels added
+  since.
+- The label sync of baseline v0.1.0 deletes nothing. A repo that follows it and has labels of its
+  own needs the file before it merges the update to a later release.
+
 ## This repo's CI
 
 This repo runs its own reusable workflows by local path
@@ -301,7 +316,7 @@ PRs don't cover these; a change to them is first tried after it is merged:
 - preparing, drafting and porting a release, by the next release: a PR that changes the release
   workflow only builds the archives;
 - the sticky PR comment, by the next PR: `post-pr-comment.yml` always runs as it is on `main`;
-- the label sync, by the next change to `.github/labels.yml` on `main` or a manual run;
+- the label sync, by the next change to a [label file](#labels) on `main` or a manual run;
 - the Rust checks and the release's builds on ARM, macOS and Windows runners, by the repos
   that list such [targets](#targets): this repo builds for x86_64 Linux only.
 
@@ -336,6 +351,10 @@ exceptions:
 
 A Rust repo that builds for more than x86_64 Linux also lists its [targets](#targets) there.
 git-foo releases all six today, and the bundle PR replaces its `release.yml`.
+
+Before merging the bundle PR, move the repo's own [labels](#labels) to `.github/repo-labels.yml`
+in it. The PR replaces `.github/labels.yml`, and the label sync it starts deletes every label
+that neither file names.
 
 Every report names the check id to use and carries an exception entry ready to paste.
 Expected exceptions:

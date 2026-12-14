@@ -32,10 +32,12 @@ When a skill says "publish to the issue tracker", run the draft gate, then
 
 - **Title** of a new issue: `<scope>: <summary>` with a lowercase scope
   naming the area; reuse scopes from existing issues.
-- **Labels**: the ones from `.github/labels.yml` that fit; that file is
-  synced, so a new label needs a PR to `{{ owner }}/baseline`. Wayfinder
-  maps and tickets carry only their
-  `wayfinder:*` label.
+- **Labels**: the ones that fit from `.github/labels.yml` and, if it
+  exists, `.github/repo-labels.yml`. A new label for this repo alone goes
+  in `.github/repo-labels.yml`; one for every repo needs a PR to
+  `{{ owner }}/baseline`, since `.github/labels.yml` is synced. A label in
+  neither file, such as one created by hand, gets deleted. Wayfinder maps
+  and tickets carry only their `wayfinder:*` label.
 
 ## Operations
 

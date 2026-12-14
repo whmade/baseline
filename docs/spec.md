@@ -85,7 +85,7 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 42. As the maintainer of claude-marketplace, I want to keep MIT by declaring an exception, so that the plugin ecosystem's license convention still holds there.
 43. As an outside contributor, I want a SECURITY.md, bug and feature issue templates and a PR template in every repo, so that I know how to report problems and propose changes anywhere in the org.
 44. As the maintainer, I want those community files to be real files in each repo, kept in sync by the check, so that they show up in clones and agents can read them.
-45. As the maintainer, I want labels defined in a synced labels file and applied by a synced workflow, so that every repo has the same labels, including the ones issue templates use.
+45. As the maintainer, I want labels defined in a synced labels file and applied by a synced workflow, so that every repo has the same labels, including the ones issue templates use, plus any it names in a file of its own.
 46. As the maintainer, I want the news fragment setup (fragment check, sticky PR comment, changelog config, fragments directory) in every repo, so that every change gets a changelog entry.
 47. As the maintainer, I want the Dependabot config rendered from the repo's layers, so that every repo updates its Actions and a Rust repo also updates its crates.
 48. As the maintainer, I want each repo's baseline file to name the `baseline` release it follows, and one PR per repo that raises it together with the callers when a release is out, so that one line decides the release and no two callers can disagree.
@@ -204,7 +204,7 @@ exceptions:
 - **Synced files:**
   - Apache 2.0 `LICENSE`;
   - SECURITY.md, bug and feature issue templates, PR template;
-  - labels file, plus a caller for the label sync workflow;
+  - labels file, plus a caller for the label sync workflow. A repo names labels of its own in an optional `.github/repo-labels.yml`, which is neither synced nor drift;
   - callers for the news fragment check and the sticky PR comment, plus the news fragment config (one file group);
   - `.gitattributes`;
   - Dependabot config rendered from the layers (Actions for every repo except `whmade/baseline`'s, crates for `rust`);
@@ -318,6 +318,7 @@ exceptions:
 - Prepare release: manual trigger with repo, branch and release type inputs, and a call by the workflow that runs when the App is assigned to an issue of the release form. It opens the PR as the App, so its CI runs, and the App's key stays in `baseline` (Releases of Rust repos).
 - Release of `baseline` and its port into `main`: the shared workflows by local path.
 - Reusable workflows: news fragment check, sticky PR comment, label sync, Rust checks, Rust release and release port.
+- The label sync deletes every label that neither the synced labels file nor the repo's own names (maintainer's decision, 2026-12-14). That also takes the label off every issue and PR for good, which is why a repo such as cssh-rs, with 14 labels of its own, needs the second file. The sync takes that file as missing only if GitHub's listing of `.github` lacks it; if the listing fails or has the file under a similar name, such as `repo-labels.yaml`, the sync fails without deleting anything. It runs only on `main`, since another branch may lack labels.
 
 ## Testing Decisions
 
