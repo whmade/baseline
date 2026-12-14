@@ -1,6 +1,6 @@
 //! Names the checks a PR renames although the repo's rulesets require them:
 //! the old name never reports on the PR, so GitHub blocks its merge until the
-//! commands given with them have changed the rulesets.
+//! steps given with them have changed the rulesets.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,8 +8,10 @@ use serde_json::Value;
 use serde_norway::Value as Yaml;
 
 use super::{file_deletion, file_write, ruleset_fix};
+use crate::check_id::CheckId;
 use crate::drift::Drift;
 use crate::github::{Repo, Ruleset};
+use crate::repo_file;
 use crate::ruleset;
 
 /// Starts the section about renamed checks, which ends at the next
@@ -19,8 +21,9 @@ const HEADING: &str = "### Renamed required checks";
 const WORKFLOWS: &str = ".github/workflows/";
 
 /// The checks the rulesets of `repo` require, what decides whether a PR
-/// renames one, and what the settings issue offers to change the rulesets:
-/// the `fix` and the deletion of those that are `extra`.
+/// renames one, what the settings issue offers to change the rulesets (the
+/// `fix` and the deletion of those that are `extra`), and the checks that
+/// only an edit of the repo's exception changes.
 pub struct RequiredChecks<'a> {
     repo: &'a Repo,
     /// The files on the default branch, by path: only those at paths the
@@ -30,6 +33,8 @@ pub struct RequiredChecks<'a> {
     rulesets: &'a [Ruleset],
     /// The baseline's ruleset, without the repo's exceptions.
     baseline: Option<&'a Value>,
+    /// That ruleset with the checks an exception lists, if one does.
+    excepted: Option<&'a Value>,
     /// How to give the repo that ruleset with its exceptions, if it lacks any of it.
     fix: Option<ruleset::Fix>,
     /// The ids of the repo's other rulesets that no exception keeps.
@@ -57,6 +62,7 @@ impl<'a> RequiredChecks<'a> {
         files: &'a BTreeMap<String, String>,
         rulesets: &'a [Ruleset],
         baseline: Option<&'a Value>,
+        excepted: Option<&'a Value>,
         drifts: &[Drift],
     ) -> Self {
         let extra = drifts.iter().filter_map(|drift| match drift {
@@ -68,6 +74,7 @@ impl<'a> RequiredChecks<'a> {
             files,
             rulesets,
             baseline,
+            excepted,
             fix: ruleset_fix(drifts).cloned(),
             extra: extra.collect(),
         }
@@ -104,9 +111,9 @@ impl<'a> RequiredChecks<'a> {
         )
     }
 
-    /// How to replace the `blocking` rulesets, which require an old name of
-    /// the `renamed` checks, by the commands of the settings issue. Empty if
-    /// an exception keeps an old name required.
+    /// How to stop the `blocking` rulesets from requiring an old name of the
+    /// `renamed` checks: by the commands of the settings issue, or by hand
+    /// where none does it, as when an exception keeps the name.
     fn steps(&self, renamed: &[Renamed], blocking: &[&Ruleset]) -> String {
         let fix = self.fix.as_ref();
         let fixed = fix.map(|fix| self.required(&fix.standard));
@@ -114,14 +121,21 @@ impl<'a> RequiredChecks<'a> {
         let kept = renamed.iter().any(|check| fixed.contains(&check.old));
         let replaced = |id| fix.is_some_and(|fix| fix.existing == Some(id));
         let changes = |it: &&Ruleset| replaced(it.id) || self.extra.contains(&it.id);
-        if kept || !blocking.iter().all(changes) {
-            return String::new();
-        }
+        let (by_command, by_hand): (Vec<&Ruleset>, Vec<&Ruleset>) =
+            blocking.iter().partition(|it| !kept && changes(it));
+        let fix = fix.filter(|_| !by_command.is_empty());
+        let sent = fix.map(|_| fixed).unwrap_or_default();
+        let edited = by_hand.iter().flat_map(|it| self.required(&it.body));
+        let edited: Vec<&str> = edited.collect();
         let rulesets = self.rulesets.iter();
         let required: Vec<&str> = rulesets.flat_map(|it| self.required(&it.body)).collect();
         // A new name that is required already blocks other PRs without the steps.
-        let starts = |new: &str| fixed.contains(&new) && !required.contains(&new);
-        let blocks = |check: &Renamed| check.new.is_some_and(starts);
+        let blocks = |check: &Renamed| {
+            // By hand, the new name takes the place of the old one.
+            let requires = |new: &str| sent.contains(&new) || edited.contains(&check.old);
+            let starts = |new: &str| !required.contains(&new) && requires(new);
+            check.new.is_some_and(starts)
+        };
         let mut steps = String::from("\nDo this right before merging this PR, not earlier");
         if renamed.iter().any(blocks) {
             steps += ": from then on, the new name blocks every other PR until this one is merged";
@@ -135,17 +149,47 @@ impl<'a> RequiredChecks<'a> {
             };
             steps += &step(&how, &fix.gh_api_command(self.repo));
         }
-        for ruleset in blocking.iter().filter(|it| self.extra.contains(&it.id)) {
+        for ruleset in by_command.iter().filter(|it| self.extra.contains(&it.id)) {
             // Last, so that the branch is never without a ruleset.
             let how = fix.map_or("Delete", |_| "Once that has worked, delete");
             let how = format!("{how} the ruleset {}", ruleset.body["name"]);
             steps += &step(&how, &ruleset::delete_command(self.repo, ruleset.id));
         }
+        if by_hand.is_empty() {
+            return steps;
+        }
+        steps += "\nChange this by hand:\n\n";
+        // First, since the PR's checks run again once it has that change.
+        let excepted = edits(renamed, &self.listed());
+        if !excepted.is_empty() {
+            let check_id = CheckId::ruleset(ruleset::REQUIRED_STATUS_CHECKS);
+            let place = format!("`{check_id}` in `{}`, in this PR", repo_file::PATH);
+            steps += &format!("- The exception for {place}: {excepted}.\n");
+        }
+        for Ruleset { body, .. } in by_hand {
+            let (name, edits) = (&body["name"], edits(renamed, &self.required(body)));
+            steps += &format!("- The ruleset {name} under Settings > Rules > Rulesets: {edits}.\n");
+        }
+        if let Some(fix) = self.fix.as_ref().filter(|_| kept) {
+            steps += &format!(
+                "\nDon't run the command that settings issues give for the ruleset {}: it still \
+                 requires an old name. Close those issues once this PR is merged; the next check \
+                 reports what still differs then, with a new command.\n",
+                fix.standard["name"],
+            );
+        }
         steps
     }
 
-    /// The checks a ruleset requires and a workflow reports until a PR that
-    /// fixes `drifts` changes it, if no other workflow then reports them.
+    /// The names an exception lists as the checks to require, if one does.
+    fn listed(&self) -> Vec<&'a str> {
+        let listed = self.excepted.map(|it| self.required(it));
+        listed.unwrap_or_default()
+    }
+
+    /// The checks a ruleset or an exception requires and a workflow reports
+    /// until a PR that fixes `drifts` changes it, if no other workflow then
+    /// reports them.
     fn renamed(&self, drifts: &[Drift]) -> Vec<Renamed<'a>> {
         let mut after = self.files.clone();
         after.extend(drifts.iter().filter_map(file_write));
@@ -162,7 +206,8 @@ impl<'a> RequiredChecks<'a> {
         });
         let changed: Vec<(Vec<Job>, Vec<Job>)> = changed.collect();
         let rulesets = self.rulesets.iter();
-        let names: BTreeSet<&str> = rulesets.flat_map(|it| self.required(&it.body)).collect();
+        let names = rulesets.flat_map(|it| self.required(&it.body));
+        let names: BTreeSet<&str> = names.chain(self.listed()).collect();
         let baseline = self.baseline.map(|it| self.required(it));
         let baseline = baseline.unwrap_or_default();
         let gone = names.into_iter().filter(|name| !report(&after, name));
@@ -230,6 +275,18 @@ fn new_name<'a>(old: &str, before: &[Job], now: &[Job], baseline: &[&'a str]) ->
         ([new], ..) | (_, [new], [Job { calls: false, .. }]) => Some(new),
         _ => None,
     }
+}
+
+/// What to change where the checks `names` are required, some of them by the
+/// old name of a `renamed` one.
+fn edits(renamed: &[Renamed], names: &[&str]) -> String {
+    let old = renamed.iter().filter(|check| names.contains(&check.old));
+    let edits = old.map(|Renamed { old, new }| match new {
+        Some(new) if names.contains(new) => format!("remove `{old}`"),
+        Some(new) => format!("replace `{old}` with `{new}`"),
+        None => format!("replace `{old}` with its new name, or remove it if it has none"),
+    });
+    edits.collect::<Vec<_>>().join("; ")
 }
 
 /// What to do (`how`) and the command that does it.
