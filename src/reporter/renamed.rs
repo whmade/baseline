@@ -1,12 +1,13 @@
 //! Names the checks a PR renames although the repo's rulesets require them:
-//! the old name never reports on the PR, so GitHub blocks its merge.
+//! the old name never reports on the PR, so GitHub blocks its merge until the
+//! commands given with them have changed the rulesets.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use serde_norway::Value as Yaml;
 
-use super::{file_deletion, file_write};
+use super::{file_deletion, file_write, ruleset_fix};
 use crate::drift::Drift;
 use crate::github::{Repo, Ruleset};
 use crate::ruleset;
@@ -17,17 +18,22 @@ const HEADING: &str = "### Renamed required checks";
 
 const WORKFLOWS: &str = ".github/workflows/";
 
-/// The checks the rulesets of `repo` require, and what decides whether a PR
-/// renames one.
+/// The checks the rulesets of `repo` require, what decides whether a PR
+/// renames one, and what the settings issue offers to change the rulesets:
+/// the `fix` and the deletion of those that are `extra`.
 pub struct RequiredChecks<'a> {
-    pub repo: &'a Repo,
+    repo: &'a Repo,
     /// The files on the default branch, by path: only those at paths the
     /// baseline has or retired. So a check that another workflow of the
     /// repo's own reports under the same name counts as renamed.
-    pub files: &'a BTreeMap<String, String>,
-    pub rulesets: &'a [Ruleset],
+    files: &'a BTreeMap<String, String>,
+    rulesets: &'a [Ruleset],
     /// The baseline's ruleset, without the repo's exceptions.
-    pub baseline: Option<&'a Value>,
+    baseline: Option<&'a Value>,
+    /// How to give the repo that ruleset with its exceptions, if it lacks any of it.
+    fix: Option<ruleset::Fix>,
+    /// The ids of the repo's other rulesets that no exception keeps.
+    extra: Vec<u64>,
 }
 
 struct Renamed<'a> {
@@ -45,22 +51,47 @@ struct Job {
 }
 
 impl<'a> RequiredChecks<'a> {
+    /// `drifts` are those of the repo that no exception ignores.
+    pub fn new(
+        repo: &'a Repo,
+        files: &'a BTreeMap<String, String>,
+        rulesets: &'a [Ruleset],
+        baseline: Option<&'a Value>,
+        drifts: &[Drift],
+    ) -> Self {
+        let extra = drifts.iter().filter_map(|drift| match drift {
+            Drift::ExtraRuleset { id, .. } => Some(*id),
+            _ => None,
+        });
+        Self {
+            repo,
+            files,
+            rulesets,
+            baseline,
+            fix: ruleset_fix(drifts).cloned(),
+            extra: extra.collect(),
+        }
+    }
+
     /// The section for the body of a PR that fixes `drifts`, all of them
-    /// files': which required checks it renames. Empty if it renames none.
+    /// files': which required checks it renames and how to get it merged.
+    /// Empty if it renames none.
     pub fn section(&self, drifts: &[Drift]) -> String {
         let renamed = self.renamed(drifts);
         let mut listed = String::new();
-        for Ruleset { body, .. } in self.rulesets {
-            let names = self.required(body);
+        let mut blocking = Vec::new();
+        for ruleset in self.rulesets {
+            let names = self.required(&ruleset.body);
             let checks = renamed.iter().filter(|check| names.contains(&check.old));
             let checks: Vec<String> = checks.map(Renamed::listed).collect();
             if !checks.is_empty() {
-                let (name, checks) = (&body["name"], checks.join(" and "));
+                let (name, checks) = (&ruleset.body["name"], checks.join(" and "));
                 listed += &format!("- The ruleset {name} requires {checks}.\n");
+                blocking.push(ruleset);
             }
         }
-        if listed.is_empty() {
-            return listed;
+        if blocking.is_empty() {
+            return String::new();
         }
         format!(
             "\n{HEADING}\n\
@@ -68,8 +99,49 @@ impl<'a> RequiredChecks<'a> {
              This repo's rulesets require checks that no longer report under these \
              names once this PR changes their workflow, so GitHub blocks its merge:\n\
              \n\
-             {listed}"
+             {listed}{steps}",
+            steps = self.steps(&renamed, &blocking),
         )
+    }
+
+    /// How to replace the `blocking` rulesets, which require an old name of
+    /// the `renamed` checks, by the commands of the settings issue. Empty if
+    /// an exception keeps an old name required.
+    fn steps(&self, renamed: &[Renamed], blocking: &[&Ruleset]) -> String {
+        let fix = self.fix.as_ref();
+        let fixed = fix.map(|fix| self.required(&fix.standard));
+        let fixed = fixed.unwrap_or_default();
+        let kept = renamed.iter().any(|check| fixed.contains(&check.old));
+        let replaced = |id| fix.is_some_and(|fix| fix.existing == Some(id));
+        let changes = |it: &&Ruleset| replaced(it.id) || self.extra.contains(&it.id);
+        if kept || !blocking.iter().all(changes) {
+            return String::new();
+        }
+        let rulesets = self.rulesets.iter();
+        let required: Vec<&str> = rulesets.flat_map(|it| self.required(&it.body)).collect();
+        // A new name that is required already blocks other PRs without the steps.
+        let starts = |new: &str| fixed.contains(&new) && !required.contains(&new);
+        let blocks = |check: &Renamed| check.new.is_some_and(starts);
+        let mut steps = String::from("\nDo this right before merging this PR, not earlier");
+        if renamed.iter().any(blocks) {
+            steps += ": from then on, the new name blocks every other PR until this one is merged";
+        }
+        steps += ".\n";
+        if let Some(fix) = fix {
+            let name = &fix.standard["name"];
+            let how = match fix.existing {
+                None => format!("Create the ruleset {name}"),
+                Some(_) => format!("Replace the ruleset {name} with the baseline's"),
+            };
+            steps += &step(&how, &fix.gh_api_command(self.repo));
+        }
+        for ruleset in blocking.iter().filter(|it| self.extra.contains(&it.id)) {
+            // Last, so that the branch is never without a ruleset.
+            let how = fix.map_or("Delete", |_| "Once that has worked, delete");
+            let how = format!("{how} the ruleset {}", ruleset.body["name"]);
+            steps += &step(&how, &ruleset::delete_command(self.repo, ruleset.id));
+        }
+        steps
     }
 
     /// The checks a ruleset requires and a workflow reports until a PR that
@@ -158,6 +230,11 @@ fn new_name<'a>(old: &str, before: &[Job], now: &[Job], baseline: &[&'a str]) ->
         ([new], ..) | (_, [new], [Job { calls: false, .. }]) => Some(new),
         _ => None,
     }
+}
+
+/// What to do (`how`) and the command that does it.
+fn step(how: &str, command: &str) -> String {
+    format!("\n{how}:\n\n```sh\n{command}\n```\n")
 }
 
 /// Whether one of `jobs` reports the check `name`.
