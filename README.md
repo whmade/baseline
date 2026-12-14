@@ -207,6 +207,10 @@ under [Releases of Rust repos](docs/spec.md#releases-of-rust-repos).
    with an archive and its `.sha256` per target, and the changelog section as notes. Review it
    on the Releases page and publish it. For a patch of an older minor version, untick "Set as
    the latest release"; in baseline the check would otherwise give new repos that patch.
+
+   The draft's target is the maintenance branch, so publishing tags the branch's latest commit. If
+   the branch got a commit after the draft, the archives don't have it: delete the draft and
+   re-run all jobs of that commit's "Release" run, which drafts the release again.
 4. **Merge the port.** Publishing starts `port-release.yml`, which opens a second PR "Version
    X.Y.Z", from the maintenance branch's release into `main`: it raises the version if it is
    lower, deletes the used-up news fragments and adds the changelog section. Select "Approve

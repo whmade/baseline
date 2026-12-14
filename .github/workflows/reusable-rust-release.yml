@@ -159,7 +159,8 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      # A draft creates no tag; GitHub creates $TAG on publishing.
+      # A draft creates no tag; on publishing, GitHub creates $TAG on the latest
+      # commit of the maintenance branch, the only kind this job runs on.
       - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -171,5 +172,5 @@ jobs:
             exit 1
           fi
           gh release create "$TAG" dist/* \
-            --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_REF_NAME" \
             --title "$TAG" --notes-file notes.md
