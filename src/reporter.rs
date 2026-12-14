@@ -692,10 +692,7 @@ impl InvalidFileIssue<'_> {
 /// How to comply with every ruleset item among `drifts` of `repo` at once,
 /// after their entries; `None` without any. All of them share the fix.
 fn ruleset_comply(drifts: &[Drift], repo: &Repo) -> Option<String> {
-    let fix = drifts.iter().find_map(|drift| match drift {
-        Drift::ChangedRulesetItem { fix, .. } => Some(fix),
-        _ => None,
-    })?;
+    let fix = ruleset_fix(drifts)?;
     let name = &fix.standard["name"];
     let (ui, how) = match fix.existing {
         None => (
@@ -717,6 +714,14 @@ fn ruleset_comply(drifts: &[Drift], repo: &Repo) -> Option<String> {
          Rulesets > {ui}, or {how}:\n\n```sh\n{}\n```\n",
         fix.gh_api_command(repo),
     ))
+}
+
+/// The fix that all ruleset items among `drifts` share; `None` without any.
+fn ruleset_fix(drifts: &[Drift]) -> Option<&ruleset::Fix> {
+    drifts.iter().find_map(|drift| match drift {
+        Drift::ChangedRulesetItem { fix, .. } => Some(fix),
+        _ => None,
+    })
 }
 
 /// The exception that keeps a drifted setting as it is: it expects the

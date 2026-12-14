@@ -1,4 +1,5 @@
-//! A PR that renames a check the repo's rulesets require says so.
+//! A PR that renames a check the repo's rulesets require says so, and how to
+//! get it merged.
 
 #[allow(
     dead_code,
@@ -66,6 +67,19 @@ const SECTION: &str = "\n### Renamed required checks\n\n\
     this PR changes their workflow, so GitHub blocks its merge:\n\n\
     - The ruleset \"CI gate\" requires `news` (now `news / check`).\n";
 
+/// When to take the steps that follow.
+const WHEN: &str = "\nDo this right before merging this PR, not earlier: from then on, the new \
+    name blocks every other PR until this one is merged.\n";
+
+/// What `comply` says after `SECTION` without the ruleset it sends, and that.
+fn steps(comply: &str) -> (String, Value) {
+    let steps = comply.strip_prefix(SECTION).expect("the section");
+    let (before, rest) = steps.split_once("<<'EOF'\n").expect("a heredoc");
+    let (sent, after) = rest.split_once("\nEOF\n").expect("the heredoc's end");
+    let sent = serde_json::from_str(sent).expect("JSON");
+    (format!("{before}{after}"), sent)
+}
+
 /// The baseline file of an adopted repo.
 const ADOPTED: &str = "release: v1.0.0\nlayers: [base]\n";
 
@@ -105,14 +119,20 @@ fn an_open_pr_loses_the_section_once_it_renames_no_required_check_unless_someone
 }
 
 #[test]
-fn a_bundle_pr_names_the_required_check_it_renames() {
+fn a_bundle_pr_names_the_renamed_check_and_how_to_replace_the_ruleset_requiring_it() {
     let repo = repo(OWN, ruleset("CI gate", &["ci-summary", "news"]));
     let repo = repo.with_ruleset(ruleset("Other", &["ci-summary"]));
     let mut org = FakeOrg::new("whmade").with_repo(repo);
 
     definition().check(&mut org, &[]);
 
-    assert_eq!(comply(&org, 0), SECTION);
+    let (steps, sent) = steps(comply(&org, 0));
+    let expected = "\nCreate the ruleset \"baseline\":\n\n\
+                    ```sh\ngh api -X POST repos/whmade/repo/rulesets --input - ```\n\n\
+                    Once that has worked, delete the ruleset \"CI gate\":\n\n\
+                    ```sh\ngh api -X DELETE repos/whmade/repo/rulesets/1\n```\n";
+    assert_eq!(steps, format!("{WHEN}{expected}"));
+    assert_eq!(sent, standard());
 }
 
 #[test]
@@ -151,7 +171,7 @@ fn a_file_pr_names_the_renamed_check_and_in_a_stack_only_the_one_renaming_it_doe
     definition().check(&mut org, &[]);
     grouped.check(&mut stacked, &[]);
 
-    assert_eq!(comply(&org, 0), SECTION);
+    assert!(comply(&org, 0).starts_with(SECTION), "{}", comply(&org, 0));
     assert_eq!(stacked.stacks("repo"), [[1, 2, 3]]);
     assert_eq!(
         [0, 1, 2].map(|index| comply(&stacked, index)),
@@ -200,6 +220,73 @@ fn a_check_gets_a_new_name_only_if_it_is_certain() {
 
         let expected = format!("- The ruleset \"CI gate\" requires {listed}.\n");
         assert!(comply(&org, 0).contains(&expected), "{}", comply(&org, 0));
+    }
+}
+
+#[test]
+fn a_ruleset_named_as_the_baselines_is_replaced_and_one_besides_a_current_one_deleted() {
+    let definition = definition();
+    let mut org = FakeOrg::new("whmade").with_repo(repo(OWN, ruleset("baseline", &["news"])));
+    let current = repo(OWN, ruleset("CI gate", &["news"])).with_ruleset(standard());
+    let mut applied = FakeOrg::new("whmade").with_repo(current);
+
+    definition.check(&mut org, &[]);
+    definition.check(&mut applied, &[]);
+
+    let section = comply(&org, 0).replace("\"baseline\" requires", "\"CI gate\" requires");
+    let (steps, sent) = steps(&section);
+    let expected = "\nReplace the ruleset \"baseline\" with the baseline's:\n\n\
+                    ```sh\ngh api -X PUT repos/whmade/repo/rulesets/1 --input - ```\n";
+    assert_eq!(steps, format!("{WHEN}{expected}"));
+    assert_eq!(sent, standard());
+    // The new name blocks the other PRs already.
+    let expected = "\nDo this right before merging this PR, not earlier.\n\n\
+                    Delete the ruleset \"CI gate\":\n\n\
+                    ```sh\ngh api -X DELETE repos/whmade/repo/rulesets/1\n```\n";
+    assert_eq!(comply(&applied, 0), format!("{SECTION}{expected}"));
+}
+
+#[test]
+fn a_check_the_baseline_requires_under_no_new_name_is_named_without_one() {
+    let standard = ruleset("baseline", &["ci-summary"]).to_string();
+    let definition = definition().file("layers/base/ruleset.json", &standard);
+    let mut org = FakeOrg::new("whmade").with_repo(repo(OWN, ruleset("CI gate", &["news"])));
+
+    definition.check(&mut org, &[]);
+
+    let comply = comply(&org, 0);
+    let expected = "requires `news`.\n\nDo this right before merging this PR, not earlier.\n";
+    assert!(comply.contains(expected), "{comply}");
+}
+
+#[test]
+fn the_new_name_blocks_other_prs_only_if_a_ruleset_then_requires_it() {
+    let ignoring = "exceptions: [{check: ruleset:required_status_checks, reason: ours}]\n";
+    let repo = repo(OWN, ruleset("CI gate", &["news"]));
+    let repo = repo.with_file(".github/baseline.yml", &format!("{ADOPTED}{ignoring}"));
+    let mut org = FakeOrg::new("whmade").with_repo(repo);
+
+    definition().check(&mut org, &[]);
+
+    let comply = comply(&org, 0);
+    assert!(comply.contains("not earlier.\n\nCreate"), "{comply}");
+}
+
+#[test]
+fn a_pr_gives_no_command_while_an_exception_keeps_the_old_name_required() {
+    for kept in [
+        "{check: 'ruleset:extra:CI gate', reason: ours}",
+        // The baseline's ruleset would require the old name again.
+        "{check: ruleset:required_status_checks, expected: [news], reason: ours}",
+    ] {
+        let file = format!("{ADOPTED}exceptions: [{kept}]\n");
+        let repo = repo(OWN, ruleset("CI gate", &["news"]));
+        let repo = repo.with_file(".github/baseline.yml", &file);
+        let mut org = FakeOrg::new("whmade").with_repo(repo);
+
+        definition().check(&mut org, &[]);
+
+        assert_eq!(comply(&org, 0), SECTION, "{kept}");
     }
 }
 
