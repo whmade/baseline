@@ -10,6 +10,14 @@ use crate::github::{Repo, Visibility};
 
 /// The real layers rendered for `whmade/sample-repo`, by path.
 fn render(layers: &[&str]) -> BTreeMap<String, (FileKind, String)> {
+    render_with(layers, &BTreeMap::new())
+}
+
+/// Like [`render`], with the repo's `additions`.
+fn render_with(
+    layers: &[&str],
+    additions: &BTreeMap<String, String>,
+) -> BTreeMap<String, (FileKind, String)> {
     let definition =
         Definition::load(Path::new(env!("CARGO_MANIFEST_DIR"))).expect("the layers load");
     let repo = Repo {
@@ -21,7 +29,7 @@ fn render(layers: &[&str]) -> BTreeMap<String, (FileKind, String)> {
     };
     let layers: Vec<String> = layers.iter().map(|layer| layer.to_string()).collect();
     definition
-        .render(&repo, &layers, Some("v1.0.0"), &BTreeMap::new())
+        .render(&repo, &layers, Some("v1.0.0"), additions)
         .expect("the layers render")
         .into_iter()
         .map(|file| (file.path, (file.kind, file.content)))
@@ -141,6 +149,27 @@ fn the_rust_layer_replaces_the_claude_settings_and_the_gitignore() {
     assert!(content(&rust, settings).contains(official));
     assert_eq!(content(&base, ".gitignore"), "/.scratch/\n");
     assert_eq!(content(&rust, ".gitignore"), "/target\n/.scratch/\n");
+}
+
+#[test]
+fn the_dependabot_config_and_the_bug_report_take_additions() {
+    let dependabot = ".github/dependabot.yml";
+    let bug_report = ".github/ISSUE_TEMPLATE/bug_report.md";
+    let fields = "- Windows\n    - Edition: [e.g. Windows 10 Pro]\n";
+    let pip = "- package-ecosystem: pip\n  directory: /automation\n";
+    let additions =
+        [(dependabot, pip), (bug_report, fields)].map(|(path, text)| (path.into(), text.into()));
+
+    let plain = render(&["base", "rust"]);
+    let added = render_with(&["base", "rust"], &additions.into());
+
+    let config = content(&plain, dependabot);
+    let entry = "\n  - package-ecosystem: pip\n    directory: /automation\n";
+    assert_eq!(content(&added, dependabot), format!("{config}{entry}"));
+    let version = "- sample-repo Version: [e.g. 0.1.0]\n";
+    let next_section = "\n**Additional context**\n";
+    assert!(content(&plain, bug_report).contains(&format!("{version}{next_section}")));
+    assert!(content(&added, bug_report).contains(&format!("{version}{fields}{next_section}")));
 }
 
 #[test]
