@@ -1,6 +1,7 @@
 //! Merger: selects green update PRs, Dependabot's and the check's for the
 //! baseline release, and decides which to merge.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io::Write;
 
@@ -251,7 +252,7 @@ fn baseline_file(
             let Ok(file) = repo_file::parse(&text) else {
                 return Ok(None);
             };
-            // An unknown check id can't loosen the required checks.
+            // Neither an unknown check id nor an addition can loosen the required checks.
             let exception_problems = file.exception_problems(|_| true);
             let release_problem = file.release_problem(repo, |release| releases.may_have(release));
             if release_problem.is_some() || !exception_problems.is_empty() {
@@ -268,6 +269,7 @@ fn baseline_file(
                 cargo_flags: None,
                 archive: None,
                 release_notes: None,
+                additions: BTreeMap::new(),
                 exceptions: Vec::new(),
             }
         }

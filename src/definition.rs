@@ -86,6 +86,9 @@ pub struct ExpectedFile {
     pub path: String,
     pub kind: FileKind,
     pub content: String,
+    /// Whether the check keeps it in sync and its template has a place for
+    /// the repo's additions.
+    pub takes_additions: bool,
 }
 
 /// A file a repo must not have.
@@ -141,11 +144,15 @@ impl Definition {
     /// The files `repo` must have under `layers`. When two layers define the
     /// same path, the later layer wins. Templates see `baseline_release`,
     /// the release callers pin; without one, a template using it fails.
+    /// `additions` maps paths to the repo's texts; a template sees as
+    /// `additions` only the text for its own file, without whitespace at its
+    /// end, or an empty one.
     pub fn render(
         &self,
         repo: &Repo,
         layers: &[String],
         baseline_release: Option<&str>,
+        additions: &BTreeMap<String, String>,
     ) -> anyhow::Result<Vec<ExpectedFile>> {
         let context = context! {
             owner => &repo.owner,
@@ -160,18 +167,28 @@ impl Definition {
                 .get(layer)
                 .with_context(|| format!("the baseline definition has no layer {layer}"))?;
             for file in files {
-                let content = match &file.content {
-                    Content::Verbatim(content) => content.clone(),
-                    Content::Template(name) => self
-                        .templates
-                        .get_template(name)?
-                        .render(&context)
-                        .with_context(|| format!("rendering {name} for {}", repo.name))?,
+                let (content, takes_additions) = match &file.content {
+                    Content::Verbatim(content) => (content.clone(), false),
+                    Content::Template(name) => {
+                        let template = self.templates.get_template(name)?;
+                        let added = additions.get(&file.path).map_or("", String::as_str);
+                        let content = template
+                            .render(context! {
+                                additions => added.trim_end(),
+                                ..context.clone()
+                            })
+                            .with_context(|| format!("rendering {name} for {}", repo.name))?;
+                        let variables = template.undeclared_variables(false);
+                        // Nobody would notice later changes to those of a starter file.
+                        let synced = file.kind != FileKind::Starter;
+                        (content, synced && variables.contains("additions"))
+                    }
                 };
                 let rendered = ExpectedFile {
                     path: file.path.clone(),
                     kind: file.kind,
                     content,
+                    takes_additions,
                 };
                 expected.insert(file.path.clone(), rendered);
             }

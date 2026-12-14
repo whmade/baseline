@@ -187,6 +187,19 @@ fn a_repo_with_an_invalid_baseline_file_requires_unknown_checks() {
 }
 
 #[test]
+fn an_unknown_check_id_or_a_refused_addition_leaves_the_required_checks_known() {
+    let file = "release: v1.0.0\nlayers: [base]\nadditions:\n  gone.yml: more\n\
+                exceptions:\n  - check: file:gone.yml\n    reason: Not ours\n";
+    let repo = FakeRepo::new("app").with_file(".github/baseline.yml", file);
+    let mut org = FakeOrg::new("whmade").with_repo(repo);
+
+    let out = definition().automerge(&mut org, &[]);
+
+    let expected = "## whmade/app\n\nRequired checks: ci-summary, news / check\n";
+    assert!(out.contains(expected), "{out}");
+}
+
+#[test]
 fn a_dependabot_pr_whose_required_checks_passed_is_squash_merged_at_the_head_it_checked() {
     // Skipped passes, and checks that aren't required don't count.
     let repo = FakeRepo::new("app")

@@ -147,6 +147,7 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 - **Layer:** a named part of the baseline. `base` applies to every repo; `rust` adds Rust specifics. When two layers define a file at the same path, the later layer wins (the `rust` CI starter replaces the `base` one).
 - **Synced file:** must match the baseline's version, rendered for the repo.
 - **Starter file:** must exist; its content is never compared after that.
+- **Addition:** text that a repo's baseline file adds to a synced file.
 - **Retired file:** must not exist. It may name the file that replaces it.
 - **File group:** synced files that only work together, with a declared order.
 - **Setting:** one prescribed value among repo settings, ruleset rules, security toggles and Actions settings.
@@ -169,7 +170,7 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 
 ### Per repo baseline file
 
-Each repo has one baseline file (in the repo's `.github` directory) declaring the `baseline` release it follows, its layers, the Rust targets it builds for, the flags it adds to the Rust checks, its archives, its release notes and its exceptions. The shape agreed during design:
+Each repo has one baseline file (in the repo's `.github` directory) declaring the `baseline` release it follows, its layers, the Rust targets it builds for, the flags it adds to the Rust checks, its archives, its release notes, its additions to synced files and its exceptions. The shape agreed during design:
 
 ```yaml
 release: v0.1.0
@@ -196,6 +197,10 @@ exceptions:
 - `cargo-flags` lists the flags the repo adds to `cargo fmt`, `cargo clippy` and `cargo test` in the Rust checks, each optional. They go after the command's own flags, for clippy before `-- -D warnings`, and each item stays one argument. They are per repo because no flag fits all: `--all-features` breaks a repo whose features exclude each other. Like `targets`, the reusable workflow reads them from the commit it runs on, and the check only validates them.
 - `archive` sets the name of a release's archives, without the extension, and the files next to the binary. Each key is optional; without both, an archive is `<binary>-<target>` and holds only the binary. The release workflow reads them like `targets`, and the check only validates them. The name must have `{{TARGET}}`, since the archives of all targets end up in one directory, and no character GitHub replaces in the name of a release asset, or the `.sha256` would name a file that doesn't exist. No two files may have the same name, since they lie next to each other. PR builds and manual runs use the name too, so every build needs a version in `Cargo.toml`.
 - `release-notes` names a template for the notes of a release, in which `{{VERSION}}` and `{{CHANGELOG}}` stand for the version and its changelog section; without it, the notes are that section. Only a push to a maintenance branch drafts a release, so the job that reads the key also fails if the template doesn't exist: the PR that sets a wrong path fails.
+- `additions` maps the path of a synced file to text the repo adds to it (maintainer's decision, 2026-12-14).
+  - The file's template decides where the text goes, with the variable `additions`, so a file can take some without a change to the CLI. The text is inserted as is, never evaluated as a template; only whitespace at its end is dropped.
+  - The check renders the file with the additions and compares it in full, so its PRs, refreshes and updates carry them over. An addition is therefore in the baseline file and in the synced file: a repo changes the two in one PR, or only the baseline file and lets the check's PR bring the synced file along. An ignore exception for the whole file stays the last resort, since the repo then misses every later change to it.
+  - Additions for a path that takes none in the repo's release and layers make the baseline file invalid. No file of v1.1.0 or older takes any.
 - `reason` is mandatory.
 - Without `expected`, the item is ignored.
 - With `expected`, the item is compared against that value instead of the baseline's. `expected` applies to settings; files and updates (`release:vX.Y.Z`) take ignore exceptions only.
@@ -301,7 +306,7 @@ exceptions:
 - Merges a candidate with squash once every required check has passed. The required checks are those of the ruleset of the release the repo follows, adjusted by the repo's `expected` exception if it has one.
 - On public repos GitHub enforces the ruleset on the App like on anyone else; the App has no bypass. On private repos, where Free enforces no ruleset, the merger verifies the required checks itself.
 - Never merges with failing or pending required checks. Up to a week of delay is accepted: a PR that isn't ready waits for the next run.
-- Merges nothing in a repo whose required checks come out empty or unknown, for example: a repo that opts out, ignores `ruleset:required_status_checks` or has no ruleset requires none, and one with an invalid baseline file has unknown ones.
+- Merges nothing in a repo whose required checks come out empty or unknown, for example: a repo that opts out, ignores `ruleset:required_status_checks` or has no ruleset requires none, and one with an invalid baseline file has unknown ones. It passes over unknown check ids in exceptions and additions for a path that takes none, though the check reports the file as invalid: neither can loosen the required checks.
 - A check the ruleset pins to an app passes only on that app's check runs. A commit status never passes it, because the REST API doesn't say which app set a status.
 - A merge request that fails skips that PR with the error, and the run goes on with the other PRs and repos; the next run checks the PR from the start. That covers GitHub refusing the merge, for example for a conflict or a ruleset it enforces, with GitHub's reason, as well as a 5xx or a network error.
 - An error reading a repo's PRs, their commits or their checks still fails the run.
@@ -319,7 +324,7 @@ exceptions:
 - One Rust binary, `baseline`, with subcommands `check` (optional repo filter, dry run flag, a flag for the updates alone) and `automerge`, and for both a flag that hides private repos. Locally it uses the maintainer's `gh` login; in CI it uses an App installation token, given as `GH_TOKEN`, which wins whenever it is set and not empty.
 - Modules:
   - **Baseline definition:** loads layers, file kinds, file groups, retired files, settings and the ruleset, and renders files for a given repo.
-  - **Repo baseline file:** parses and validates the release, layers, targets, cargo flags, archives, release notes and exceptions.
+  - **Repo baseline file:** parses and validates the release, layers, targets, cargo flags, archives, release notes, additions and exceptions.
   - **Drift engine:** a pure function from the rendered baseline, the repo's actual state and its exceptions to a list of drift items with check ids.
   - **Reporter:** turns drift items plus the existing marked PRs and issues into actions (open PR, open stack, open issue, refresh PR, update its title and body, close PR, open bundle) and renders their text.
   - **Merger:** selects candidates and decides which to merge.
@@ -347,6 +352,7 @@ exceptions:
   - new repo: one bundle PR and one bundle issue; layer detection for empty, Rust and non Rust repos;
   - adopted repo: one PR per file, one issue per setting; file groups as stacks in order, chained with a warning where the repo has no stacked PRs; rename as one PR;
   - exceptions: ignore, `expected` matching, `expected` mismatch reported, invalid baseline file reported;
+  - additions: rendered where the template places them, kept by refreshes and updates, reported for a path that takes none;
   - deduplication: open report suppresses a new one; closed report with persisting drift is reported again;
   - refresh: untouched drift PR refreshed, or closed once nothing is left to change; touched drift PR left alone;
   - releases: a repo is offered nothing newer than the release it follows, and the rest of a release once it follows that; a new repo gets the latest; one naming a release that doesn't exist is reported; `baseline` against its own definition;

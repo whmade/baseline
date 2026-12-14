@@ -1,8 +1,8 @@
 //! Repo baseline file: the `.github/baseline.yml` declaring the release a
-//! repo follows, its layers, Rust targets, cargo flags, archives, release notes
-//! and exceptions.
+//! repo follows, its layers, Rust targets, cargo flags, archives, release notes,
+//! additions and exceptions.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
 use serde::de::DeserializeOwned;
@@ -56,6 +56,9 @@ pub struct RepoBaselineFile {
     #[expect(dead_code, reason = "like `targets`")]
     #[serde(default, rename = "release-notes", deserialize_with = "release_notes")]
     pub release_notes: Option<String>,
+    /// What the repo adds to synced files, by their paths.
+    #[serde(default, deserialize_with = "one_text_per_path")]
+    pub additions: BTreeMap<String, String>,
     #[serde(default)]
     pub exceptions: Vec<Exception>,
 }
@@ -235,6 +238,17 @@ fn unusable_path(path: &str) -> bool {
     path.is_empty() || path.contains(char::is_control)
 }
 
+/// Rejects a path listed twice, whose last text would silently replace the
+/// others, and one without a text.
+fn one_text_per_path<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, String>, D::Error> {
+    let additions = serde_norway::Mapping::deserialize(deserializer)?;
+    serde_norway::from_value(additions.into()).map_err(|error| {
+        de::Error::custom(format!("`additions` needs a text for each path: {error}"))
+    })
+}
+
 impl RepoBaselineFile {
     /// What is wrong with the release `repo` follows; `exists` tells whether
     /// a tag may be a release. Only a repo that opts out names none, and
@@ -267,6 +281,19 @@ impl RepoBaselineFile {
             problems.push(format!("the first layer must be `{BASE_LAYER}`"));
         }
         problems
+    }
+
+    /// What makes the additions invalid; `takes` tells whether the file at a
+    /// path takes any.
+    pub fn addition_problems(&self, takes: impl Fn(&str) -> bool) -> Vec<String> {
+        let refused = self.additions.keys().filter(|path| !takes(path));
+        let problem = |path| {
+            format!(
+                "`{path}` takes no additions in the release and layers of this repo: fix the \
+                 path, move to a release where it does, or remove it from `additions`"
+            )
+        };
+        refused.map(problem).collect()
     }
 
     /// What makes the exceptions invalid; `known` tells whether a check id is

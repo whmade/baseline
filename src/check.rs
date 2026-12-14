@@ -145,6 +145,7 @@ fn check_repo(
                 cargo_flags: None,
                 archive: None,
                 release_notes: None,
+                additions: BTreeMap::new(),
                 exceptions: Vec::new(),
             };
             (RepoStatus::New, file)
@@ -158,7 +159,7 @@ fn check_repo(
     if status == RepoStatus::Adopted && !problems.is_empty() {
         return report_invalid_file(options, github, repo, &problems, out);
     }
-    let expected = definition.render(repo, layers, release)?;
+    let expected = definition.render(repo, layers, release, &file.additions)?;
     let mut expected_settings = definition.settings(layers);
     let file_ids = expected.iter().map(|item| CheckId::file(&item.path));
     let setting_ids = expected_settings.keys().copied().map(CheckId::setting);
@@ -176,6 +177,11 @@ fn check_repo(
     let extra = |id: &CheckId| standard.is_some() && id.is_extra_ruleset();
     let mut problems =
         file.exception_problems(|id| known.contains(id) || extra(id) || id.is_release());
+    let takes_additions = |path: &str| {
+        let mut files = expected.iter();
+        files.any(|file| file.path == path && file.takes_additions)
+    };
+    problems.extend(file.addition_problems(takes_additions));
     let settings = expected_settings.iter_mut();
     problems.extend(file.apply_expected(settings.map(|(&s, value)| (CheckId::setting(s), value))));
     let items = ruleset_items
@@ -417,7 +423,7 @@ fn offer_update(
     let Some(newest) = options.releases.definition(repo, Some(to))? else {
         return Ok(());
     };
-    let new = newest.render(repo, &file.layers, Some(to))?;
+    let new = newest.render(repo, &file.layers, Some(to), &file.additions)?;
     let update = UpdatePr::new((from, expected), (to, &new), text, files)
         .with_context(|| format!("raising the release in {}", repo_file::PATH))?;
     if file.ignores(&update.check_id()) {
