@@ -275,6 +275,21 @@ Each item is one argument, also with spaces in it. The flags go after the comman
 rustfmt or the test binary instead of cargo need a `--` before them, as above. `clippy` takes flags
 for cargo only: `-- -D warnings` follows them.
 
+### Archives
+
+An archive is named `<binary>-<target>` and holds only the binary, unless `.github/baseline.yml`
+sets another name or adds files:
+
+```yaml
+archive:
+  name: git-foo-v{{VERSION}}-{{TARGET}}  # without .zip or .tar.gz
+  files: [README.md, docs/guide.md]
+```
+
+`{{VERSION}}` is the version in `Cargo.toml`. The name must have `{{TARGET}}`, and besides these
+two only letters, digits, `.`, `_` and `-`. The files are paths from the repo root and lie next to
+the binary in the archive, without their directories. Missing files and equal names fail the build.
+
 ### Verify an archive
 
 To verify a downloaded archive (only public repos have the attestation):
@@ -344,6 +359,7 @@ PRs don't cover these; a change to them is first tried after it is merged:
   PR that changes the release workflow only builds the archives;
 - the sticky PR comment, by the next PR: `post-pr-comment.yml` always runs as it is on `main`;
 - the label sync, by the next change to a [label file](#labels) on `main` or a manual run;
+- an [archive](#archives) name and files that a repo sets, by the repos that do: this one doesn't;
 - the Rust checks and the release's builds on ARM, macOS and Windows runners, by the repos
   that list such [targets](#targets): this repo builds for x86_64 Linux only;
 - the flags of the Rust checks, by the repos that add [cargo flags](#cargo-flags): this repo adds

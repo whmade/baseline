@@ -12,28 +12,27 @@ permissions:
   contents: read
 
 jobs:
-  find-unreleased-version:
+  config:
     # The push that creates a maintenance branch neither builds nor
     # releases: its commit is main's, without the version's PR.
-    if: github.event_name == 'push' && !github.event.created
+    if: ${{ !github.event.created }}
     runs-on: ubuntu-latest
-    permissions:
-      # Only users with push access see draft releases.
-      contents: write
     outputs:
       version: ${{ steps.version.outputs.version }}
-      unreleased: ${{ steps.version.outputs.unreleased }}
+      targets: ${{ steps.targets.outputs.targets }}
+      archive-name: ${{ steps.archive.outputs.archive-name }}
+      archive-files: ${{ steps.archive.outputs.archive-files }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          sparse-checkout: Cargo.toml
+          sparse-checkout: |
+            .github/baseline.yml
+            Cargo.toml
           sparse-checkout-cone-mode: false
-      - name: Check if the version in Cargo.toml has a release
+      - name: Read the version
         id: version
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(python3 -c '
+          version=$(python3 -I -c '
           import sys, tomllib
           cargo = tomllib.load(open("Cargo.toml", "rb"))
           version = cargo.get("package", {}).get("version")
@@ -42,8 +41,49 @@ jobs:
           if not version:
               sys.exit("::error::Cargo.toml has no version in [package] or [workspace.package].")
           print(version)')
-          tag="v$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: $/.github/actions/rust-targets
+        id: targets
+      - name: Read `archive` in the baseline file
+        id: archive
+        run: |
+          file=.github/baseline.yml
+          [[ -f $file ]] || file=/dev/null
+          config=$(yq --output-format json '.' "$file")
+          # `Archive` in src/repo_file.rs has the same rules, for the check.
+          # The files are separated by tabs, for the build's bash 3.2 on macOS.
+          outputs=$(jq --raw-output '
+            .archive // {}
+            | if keys - ["files", "name"] != [] then error("unknown key in `archive`") else . end
+            | (.name | if . == null then ""
+                elif contains("{{TARGET}}") | not then error("`archive.name` lacks `{{TARGET}}`")
+                elif gsub("\\{\\{(VERSION|TARGET)\\}\\}"; "-") | test("[^A-Za-z0-9._-]")
+                then error("`archive.name` has characters a release asset can\u0027t have: \(.)")
+                else . end) as $name
+            | (.files // [] | map(
+                if test("^$|\\p{Cc}") then error("unsupported path in `archive.files`: \(tojson)")
+                else . end)) as $files
+            | "archive-name=\($name)", "archive-files=\($files | join("\t"))"
+          ' <<< "$config")
+          echo "$outputs" | tee -a "$GITHUB_OUTPUT"
+
+  find-unreleased-version:
+    if: github.event_name == 'push'
+    needs: config
+    runs-on: ubuntu-latest
+    permissions:
+      # Only users with push access see draft releases.
+      contents: write
+    outputs:
+      unreleased: ${{ steps.version.outputs.unreleased }}
+    steps:
+      - name: Check if the version in Cargo.toml has a release
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.config.outputs.version }}
+        run: |
+          tag="v$VERSION"
           tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
           if grep -qxF "$tag" <<< "$tags"; then
             echo "$tag already has a release." >> "$GITHUB_STEP_SUMMARY"
@@ -52,22 +92,9 @@ jobs:
             echo "unreleased=true" >> "$GITHUB_OUTPUT"
           fi
 
-  targets:
-    if: ${{ !github.event.created }}
-    runs-on: ubuntu-latest
-    outputs:
-      targets: ${{ steps.targets.outputs.targets }}
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          sparse-checkout: .github/baseline.yml
-          sparse-checkout-cone-mode: false
-      - uses: $/.github/actions/rust-targets
-        id: targets
-
   build:
     name: build ${{ matrix.target }}
-    needs: targets
+    needs: config
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -76,7 +103,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.targets.outputs.targets) }}
+        include: ${{ fromJSON(needs.config.outputs.targets) }}
     defaults:
       run:
         shell: bash
@@ -97,16 +124,33 @@ jobs:
       - name: Build
         run: cargo build --locked --release --target "$TARGET"
       - name: Package
+        env:
+          VERSION: ${{ needs.config.outputs.version }}
+          ARCHIVE_NAME: ${{ needs.config.outputs.archive-name }}
+          ARCHIVE_FILES: ${{ needs.config.outputs.archive-files }}
         run: |
-          mkdir dist
-          cd "target/$TARGET/release"
+          archive=${ARCHIVE_NAME:-$BINARY-$TARGET}
+          archive=${archive//'{{VERSION}}'/$VERSION}
+          archive=${archive//'{{TARGET}}'/$TARGET}
           if [[ $RUNNER_OS == Windows ]]; then
-            archive=$BINARY-$TARGET.zip
-            7z a "../../../dist/$archive" "$BINARY.exe"
+            binary=$BINARY.exe archive=$archive.zip pack=(7z a)
           else
-            archive=$BINARY-$TARGET.tar.gz
-            tar czf "../../../dist/$archive" "$BINARY"
+            binary=$BINARY archive=$archive.tar.gz pack=(tar czf)
           fi
+          IFS=$'\t' read -ra files <<< "$ARCHIVE_FILES"
+          mkdir dist target/archive
+          names=()
+          for file in "target/$TARGET/release/$binary" "${files[@]}"; do
+            name=${file##*/}
+            if [[ ! -f ./$file || -e target/archive/$name ]]; then
+              echo "::error::$file is missing, or the archive already has a file named $name."
+              exit 1
+            fi
+            cp "./$file" target/archive/
+            names+=("$name")
+          done
+          cd target/archive
+          "${pack[@]}" "../../dist/$archive" -- "${names[@]}"
           echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
       - name: Checksum
         working-directory: dist
@@ -130,16 +174,16 @@ jobs:
 
   release:
     if: needs.find-unreleased-version.outputs.unreleased == 'true'
-    needs: [find-unreleased-version, build]
+    needs: [config, find-unreleased-version, build]
     runs-on: ubuntu-latest
     # With the check below, two runs can't draft the same version twice.
     concurrency:
-      group: rust-release-${{ needs.find-unreleased-version.outputs.version }}
+      group: rust-release-${{ needs.config.outputs.version }}
     permissions:
       contents: write
     env:
-      VERSION: ${{ needs.find-unreleased-version.outputs.version }}
-      TAG: v${{ needs.find-unreleased-version.outputs.version }}
+      VERSION: ${{ needs.config.outputs.version }}
+      TAG: v${{ needs.config.outputs.version }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:

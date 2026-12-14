@@ -177,6 +177,45 @@ fn a_repo_may_add_flags_to_some_of_the_cargo_commands() {
 }
 
 #[test]
+fn a_repo_may_set_the_name_and_the_files_of_its_archives() {
+    let archives = [
+        "{ name: 'app-v{{VERSION}}-{{TARGET}}', files: [README.md, docs/guide.md] }",
+        "{ name: 'app_{{TARGET}}' }",
+        "{ files: [LICENSE] }",
+    ];
+    for archive in archives {
+        let text = format!("release: v1.0.0\nlayers: [base, rust]\narchive: {archive}\n");
+        let mut org = FakeOrg::new("whmade").with_repo(adopted("app", &text));
+
+        let out = license_and_wiki().check(&mut org, &["--dry-run"]);
+
+        let valid = row("base, rust", 3, 3, 0);
+        assert_eq!(summary_row(&out, "app"), Some(valid), "{out}");
+    }
+}
+
+#[test]
+fn an_archive_the_release_cannot_build_gets_an_issue_naming_the_problem() {
+    let characters = "`archive.name` may hold only letters, digits, `.`, `_` and `-` \
+                      besides `{{VERSION}}` and `{{TARGET}}`";
+    let path = "`archive.files` has a path that is empty or has control characters";
+    let cases = [
+        ("name: 'v{{VERSION}}'", "`archive.name` lacks `{{TARGET}}`"),
+        ("name: 'my app-{{TARGET}}'", characters),
+        ("name: '{{VERSON}}-{{TARGET}}'", characters),
+        ("files: ['']", path),
+        (r#"files: ["a\tb"]"#, path),
+        ("files: [a/b.md, b.md]", "has two files named `b.md`"),
+        ("flies: [README.md]", "archive: unknown field `flies`"),
+    ];
+    for (archive, problem) in cases {
+        let body = invalid_file_issue(&format!("layers: [base, rust]\narchive: {{ {archive} }}\n"));
+
+        assert!(body.contains(problem), "{archive}: {body}");
+    }
+}
+
+#[test]
 fn an_exception_expecting_a_value_the_setting_cannot_have_gets_an_issue() {
     let body = invalid_file_issue(
         "release: v1.0.0\nlayers: [base]\n\
