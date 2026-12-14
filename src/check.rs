@@ -272,7 +272,10 @@ fn check_repo(
     // So the squash message command sends the repo's own title if it is ignored.
     expected_settings.retain(|&setting, _| !file.ignores(&CheckId::setting(setting)));
     let baseline = definition.ruleset(layers);
-    let required = RequiredChecks::new(repo, &actual.files, &rulesets, baseline, &drifts);
+    let check_id = CheckId::ruleset(ruleset::REQUIRED_STATUS_CHECKS);
+    let excepted = standard.as_ref().filter(|_| file.expects(&check_id));
+    let files = &actual.files;
+    let required = RequiredChecks::new(repo, files, &rulesets, baseline, excepted, &drifts);
     let open_prs = github.list_open_pull_requests(repo)?;
     let open_issues = github.list_open_issues(repo)?;
     let prs = open_prs

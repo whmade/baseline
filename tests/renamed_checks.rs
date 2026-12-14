@@ -7,6 +7,8 @@
 )]
 mod common;
 
+use std::slice;
+
 use baseline::github::GitHub;
 use baseline::github::fake::{FakeOrg, FakeRepo};
 use common::DefinitionDir;
@@ -270,24 +272,86 @@ fn the_new_name_blocks_other_prs_only_if_a_ruleset_then_requires_it() {
 
     let comply = comply(&org, 0);
     assert!(comply.contains("not earlier.\n\nCreate"), "{comply}");
+
+    // By hand, too, the new name blocks nothing more if it is required already.
+    let keeping = "{check: 'ruleset:extra:CI gate', reason: ours}";
+    let org = excepting(keeping, &[ruleset("CI gate", &["news"]), standard()]);
+    let comply = self::comply(&org, 0);
+    assert!(comply.contains("not earlier.\n\nChange this"), "{comply}");
+}
+
+/// An org after the check of its repo, which has `exceptions` and `rulesets`
+/// and whose workflow also reports `lint`.
+fn excepting(exceptions: &str, rulesets: &[Value]) -> FakeOrg {
+    let file = format!("{ADOPTED}exceptions: [{exceptions}]\n");
+    let workflow = format!("{OWN}  lint:\n    runs-on: ubuntu-latest\n");
+    let repo = FakeRepo::new("repo").with_file(WORKFLOW, &workflow);
+    let repo = repo.with_file(".github/baseline.yml", &file);
+    let repo = rulesets.iter().cloned().fold(repo, FakeRepo::with_ruleset);
+    let mut org = FakeOrg::new("whmade").with_repo(repo);
+    definition().check(&mut org, &[]);
+    org
+}
+
+/// What the PR of `excepting` says after `WHEN`.
+fn excepted(exceptions: &str, rulesets: &[Value]) -> String {
+    let org = excepting(exceptions, rulesets);
+    let (_, steps) = comply(&org, 0).split_once(WHEN).expect("steps");
+    steps.to_string()
 }
 
 #[test]
-fn a_pr_gives_no_command_while_an_exception_keeps_the_old_name_required() {
-    for kept in [
-        "{check: 'ruleset:extra:CI gate', reason: ours}",
+fn a_name_an_exception_keeps_is_to_be_replaced_by_hand() {
+    let keeping = "{check: 'ruleset:extra:CI gate', reason: ours}";
+    let ignoring = "{check: ruleset:required_status_checks, reason: ours}";
+    let listing = "{check: ruleset:required_status_checks, expected: [news], reason: ours}";
+    let both =
+        "{check: ruleset:required_status_checks, expected: [news, news / check], reason: ours}";
+    // No ruleset requires `lint` yet, but the baseline's would.
+    let other =
+        "{check: ruleset:required_status_checks, expected: [lint, news / check], reason: ours}";
+    let [gate, baseline] = ["CI gate", "baseline"].map(|name| ruleset(name, &["news"]));
+    let by_hand = "\nChange this by hand:\n\n";
+    let outdated = "\nDon't run the command that settings issues give for the ruleset \
+                    \"baseline\": it still requires an old name. Close those issues once this PR \
+                    is merged; the next check reports what still differs then, with a new \
+                    command.\n";
+    let in_ruleset = |name| {
+        format!(
+            "- The ruleset \"{name}\" under Settings > Rules > Rulesets: replace `news` with \
+             `news / check`.\n"
+        )
+    };
+    let in_exception = "- The exception for `ruleset:required_status_checks` in \
+                        `.github/baseline.yml`, in this PR: ";
+    let replace = format!("{in_exception}replace `news` with `news / check`.\n");
+    let remove = format!("{in_exception}remove `news`.\n");
+    let uncertain = "replace `lint` with its new name, or remove it if it has none";
+    let unsure = format!("{in_exception}{uncertain}.\n");
+    // Its command keeps the checks, as they are ignored.
+    let mut all = baseline.clone();
+    all["conditions"]["ref_name"]["include"] = json!(["~ALL"]);
+    for (exceptions, ruleset, name, first, last) in [
+        (keeping, &gate, "CI gate", "", ""),
+        (ignoring, &baseline, "baseline", "", ""),
+        (ignoring, &all, "baseline", "", outdated),
+        (listing, &baseline, "baseline", &replace, ""),
         // The baseline's ruleset would require the old name again.
-        "{check: ruleset:required_status_checks, expected: [news], reason: ours}",
+        (listing, &gate, "CI gate", &replace, outdated),
+        (both, &gate, "CI gate", &remove, outdated),
+        (other, &gate, "CI gate", &unsure, outdated),
     ] {
-        let file = format!("{ADOPTED}exceptions: [{kept}]\n");
-        let repo = repo(OWN, ruleset("CI gate", &["news"]));
-        let repo = repo.with_file(".github/baseline.yml", &file);
-        let mut org = FakeOrg::new("whmade").with_repo(repo);
-
-        definition().check(&mut org, &[]);
-
-        assert_eq!(comply(&org, 0), SECTION, "{kept}");
+        let steps = excepted(exceptions, slice::from_ref(ruleset));
+        let expected = format!("{by_hand}{first}{}{last}", in_ruleset(name));
+        assert_eq!(steps, expected, "{exceptions}");
     }
+
+    let steps = excepted(keeping, &[gate, baseline]);
+    let command = "\nReplace the ruleset \"baseline\" with the baseline's:\n\n\
+                   ```sh\ngh api -X PUT repos/whmade/repo/rulesets/2 ";
+    assert!(steps.starts_with(command), "{steps}");
+    let expected = format!("\n```\n{by_hand}{}", in_ruleset("CI gate"));
+    assert!(steps.ends_with(&expected), "{steps}");
 }
 
 #[test]
