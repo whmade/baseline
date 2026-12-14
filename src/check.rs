@@ -275,6 +275,7 @@ fn check_repo(
         repo,
         files: &actual.files,
         rulesets: &rulesets,
+        baseline: definition.ruleset(layers),
     };
     let open_prs = github.list_open_pull_requests(repo)?;
     let open_issues = github.list_open_issues(repo)?;

@@ -26,6 +26,14 @@ pub struct RequiredChecks<'a> {
     /// repo's own reports under the same name counts as renamed.
     pub files: &'a BTreeMap<String, String>,
     pub rulesets: &'a [Ruleset],
+    /// The baseline's ruleset, without the repo's exceptions.
+    pub baseline: Option<&'a Value>,
+}
+
+struct Renamed<'a> {
+    old: &'a str,
+    /// The name the baseline requires instead, if it is certain.
+    new: Option<&'a str>,
 }
 
 /// A job of a workflow, as far as the checks it reports go.
@@ -43,11 +51,12 @@ impl<'a> RequiredChecks<'a> {
         let renamed = self.renamed(drifts);
         let mut listed = String::new();
         for Ruleset { body, .. } in self.rulesets {
-            let mut checks = self.required(body);
-            checks.retain(|name| renamed.contains(name));
+            let names = self.required(body);
+            let checks = renamed.iter().filter(|check| names.contains(&check.old));
+            let checks: Vec<String> = checks.map(Renamed::listed).collect();
             if !checks.is_empty() {
-                let (name, checks) = (&body["name"], checks.join("` and `"));
-                listed += &format!("- The ruleset {name} requires `{checks}`.\n");
+                let (name, checks) = (&body["name"], checks.join(" and "));
+                listed += &format!("- The ruleset {name} requires {checks}.\n");
             }
         }
         if listed.is_empty() {
@@ -65,7 +74,7 @@ impl<'a> RequiredChecks<'a> {
 
     /// The checks a ruleset requires and a workflow reports until a PR that
     /// fixes `drifts` changes it, if no other workflow then reports them.
-    fn renamed(&self, drifts: &[Drift]) -> Vec<&'a str> {
+    fn renamed(&self, drifts: &[Drift]) -> Vec<Renamed<'a>> {
         let mut after = self.files.clone();
         after.extend(drifts.iter().filter_map(file_write));
         for path in drifts.iter().filter_map(file_deletion) {
@@ -74,14 +83,23 @@ impl<'a> RequiredChecks<'a> {
         after.retain(|path, _| path.starts_with(WORKFLOWS));
         let after: Vec<Job> = after.values().flat_map(|text| jobs(text)).collect();
         let changed = drifts.iter().filter_map(|drift| match drift {
-            Drift::ChangedFile { path, .. } if path.starts_with(WORKFLOWS) => self.files.get(path),
+            Drift::ChangedFile { path, expected, .. } if path.starts_with(WORKFLOWS) => {
+                Some((jobs(self.files.get(path)?), jobs(expected)))
+            }
             _ => None,
         });
-        let before: Vec<Job> = changed.flat_map(|text| jobs(text)).collect();
+        let changed: Vec<(Vec<Job>, Vec<Job>)> = changed.collect();
         let rulesets = self.rulesets.iter();
         let names: BTreeSet<&str> = rulesets.flat_map(|it| self.required(&it.body)).collect();
-        let renamed = |name: &&str| report(&before, name) && !report(&after, name);
-        names.into_iter().filter(renamed).collect()
+        let baseline = self.baseline.map(|it| self.required(it));
+        let baseline = baseline.unwrap_or_default();
+        let gone = names.into_iter().filter(|name| !report(&after, name));
+        let renamed = gone.filter_map(|old| {
+            let (before, now) = changed.iter().find(|(before, _)| report(before, old))?;
+            let new = new_name(old, before, now, &baseline);
+            Some(Renamed { old, new })
+        });
+        renamed.collect()
     }
 
     /// The names of the checks `ruleset` makes GitHub require on the default
@@ -117,6 +135,29 @@ pub fn without_section(body: &str) -> String {
         return format!("{before}{}", &rest[end..]);
     }
     body
+}
+
+impl Renamed<'_> {
+    fn listed(&self) -> String {
+        let new = self.new.map(|new| format!(" (now `{new}`)"));
+        format!("`{}`{}", self.old, new.unwrap_or_default())
+    }
+}
+
+/// Which of the `baseline` checks, all required, replaces `old` once its
+/// workflow has the jobs `now` instead of `before`. `None` unless it is
+/// certain, since `old` may just be gone: either the job of that name now
+/// calls a workflow, or the only job, which called none, made way for a
+/// workflow that reports a single required check.
+fn new_name<'a>(old: &str, before: &[Job], now: &[Job], baseline: &[&'a str]) -> Option<&'a str> {
+    let mut reported = baseline.to_vec();
+    reported.retain(|name| report(now, name));
+    let mut called = reported.clone();
+    called.retain(|name| name.starts_with(&format!("{old} / ")));
+    match (&called[..], &reported[..], before) {
+        ([new], ..) | (_, [new], [Job { calls: false, .. }]) => Some(new),
+        _ => None,
+    }
 }
 
 /// Whether one of `jobs` reports the check `name`.
