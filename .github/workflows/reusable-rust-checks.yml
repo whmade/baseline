@@ -15,12 +15,16 @@ jobs:
         with:
           components: rustfmt
           cache: false
-      - run: cargo fmt --all --check
+      - uses: $/.github/actions/cargo-flags
+        id: cargo-flags
+      - run: cargo fmt --all --check ${{ steps.cargo-flags.outputs.fmt }}
 
   targets:
     runs-on: ubuntu-latest
     outputs:
       runners: ${{ steps.targets.outputs.runners }}
+      clippy-flags: ${{ steps.cargo-flags.outputs.clippy }}
+      test-flags: ${{ steps.cargo-flags.outputs.test }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -28,6 +32,9 @@ jobs:
           sparse-checkout-cone-mode: false
       - uses: $/.github/actions/rust-targets
         id: targets
+      # Read here, as the runners of the matrix may lack yq.
+      - uses: $/.github/actions/cargo-flags
+        id: cargo-flags
 
   clippy-and-test:
     needs: targets
@@ -36,10 +43,14 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.targets.outputs.runners) }}
+    # The cargo flags are quoted for bash; the default on Windows is PowerShell.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
         with:
           components: clippy
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test --locked --workspace
+      - run: cargo clippy --locked --workspace --all-targets ${{ needs.targets.outputs.clippy-flags }} -- -D warnings
+      - run: cargo test --locked --workspace ${{ needs.targets.outputs.test-flags }}

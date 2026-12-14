@@ -1,0 +1,38 @@
+name: Cargo Flags
+description: >-
+  Reads the flags a repo adds to each cargo command of the Rust checks from
+  the checked out .github/baseline.yml. Each output has the flags quoted for
+  bash, to be put into a `run` as they are, and is empty without any.
+
+outputs:
+  fmt:
+    description: The flags for `cargo fmt`.
+    value: ${{ steps.cargo-flags.outputs.fmt }}
+  clippy:
+    description: The flags for `cargo clippy`.
+    value: ${{ steps.cargo-flags.outputs.clippy }}
+  test:
+    description: The flags for `cargo test`.
+    value: ${{ steps.cargo-flags.outputs.test }}
+
+runs:
+  using: composite
+  steps:
+    - id: cargo-flags
+      shell: bash
+      run: |
+        file=.github/baseline.yml
+        [[ -f $file ]] || file=/dev/null
+        # The check takes an unquoted `1` as text; the tag has yq take it as text too.
+        flags=$(yq --output-format json '
+          .["cargo-flags"] // {} | explode(.) | (.[][] | select(kind == "scalar")) tag = "!!str"
+        ' "$file")
+        # `CargoFlags` in src/repo_file.rs has the same commands, for the check.
+        jq --raw-output '
+          ["fmt", "clippy", "test"] as $commands
+          | (keys - $commands | .[0] // empty | error("cargo-flags has no command \(.)")),
+            ($commands[] as $command
+            | .[$command] | if . == null then [] end
+            | if type == "array" and all(type == "string") then "\($command)=\(@sh)"
+              else error("cargo-flags.\($command) is no list of strings: \(tojson)") end)
+        ' <<< "$flags" | tee -a "$GITHUB_OUTPUT"

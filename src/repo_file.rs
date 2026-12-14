@@ -1,5 +1,5 @@
 //! Repo baseline file: the `.github/baseline.yml` declaring the release a
-//! repo follows, its layers, Rust targets and exceptions.
+//! repo follows, its layers, Rust targets, cargo flags and exceptions.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -43,6 +43,12 @@ pub struct RepoBaselineFile {
     )]
     #[serde(default, deserialize_with = "some_targets")]
     pub targets: Option<Vec<Target>>,
+    #[expect(
+        dead_code,
+        reason = "parsed only to validate it; the workflow reads the file itself"
+    )]
+    #[serde(default, rename = "cargo-flags")]
+    pub cargo_flags: Option<CargoFlags>,
     #[serde(default)]
     pub exceptions: Vec<Exception>,
 }
@@ -63,6 +69,20 @@ pub enum Target {
     WindowsX86_64,
     #[serde(rename = "aarch64-pc-windows-msvc")]
     WindowsAarch64,
+}
+
+/// The flags the reusable Rust checks add to each cargo command;
+/// `.github/actions/cargo-flags` has the same commands.
+#[expect(dead_code, reason = "parsed only to validate them")]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CargoFlags {
+    #[serde(default)]
+    fmt: Vec<String>,
+    #[serde(default)]
+    clippy: Vec<String>,
+    #[serde(default)]
+    test: Vec<String>,
 }
 
 /// An entry of `exceptions:`: the repo diverges from the baseline on the

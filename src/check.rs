@@ -142,6 +142,7 @@ fn check_repo(
                 release: latest.map(str::to_string),
                 layers: repo_file::detect_layers(has_rust_marker),
                 targets: None,
+                cargo_flags: None,
                 exceptions: Vec::new(),
             };
             (RepoStatus::New, file)

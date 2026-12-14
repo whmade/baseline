@@ -259,6 +259,22 @@ targets:
 
 These six are the ones the workflows support.
 
+### Cargo flags
+
+The Rust checks run the same `cargo fmt`, `cargo clippy` and `cargo test` in every repo. A repo
+adds flags to any of the three in its `.github/baseline.yml`:
+
+```yaml
+cargo-flags:
+  fmt: [--, --config, max_width=120]
+  clippy: [--all-features]
+  test: [--all-features]
+```
+
+Each item is one argument, also with spaces in it. The flags go after the command's own. Flags for
+rustfmt or the test binary instead of cargo need a `--` before them, as above. `clippy` takes flags
+for cargo only: `-- -D warnings` follows them.
+
 ### Verify an archive
 
 To verify a downloaded archive (only public repos have the attestation):
@@ -329,7 +345,9 @@ PRs don't cover these; a change to them is first tried after it is merged:
 - the sticky PR comment, by the next PR: `post-pr-comment.yml` always runs as it is on `main`;
 - the label sync, by the next change to a [label file](#labels) on `main` or a manual run;
 - the Rust checks and the release's builds on ARM, macOS and Windows runners, by the repos
-  that list such [targets](#targets): this repo builds for x86_64 Linux only.
+  that list such [targets](#targets): this repo builds for x86_64 Linux only;
+- the flags of the Rust checks, by the repos that add [cargo flags](#cargo-flags): this repo adds
+  none.
 
 Pre-submit CI runs the Rust checks and actionlint. The actionlint version in
 `.github/workflows/pre-submit.yml` is pinned by hand: Dependabot can't bump it, so update it
