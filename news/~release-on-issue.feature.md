@@ -1,2 +1,2 @@
-Added a release form: open an issue with it in whmade/baseline and assign the
-baseline App to prepare the release; the issue then links its PR.
+Added a release form: open an issue with it in whmade/baseline and add the label
+`start-release` to prepare the release; the issue then links its PR.
