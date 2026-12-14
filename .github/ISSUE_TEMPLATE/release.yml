@@ -15,6 +15,7 @@ body:
       # Kept by hand: GitHub can't fill a form's options from the org's repos.
       options:
         - baseline
+        - cssh-rs
     validations:
       required: true
   - type: input
