@@ -7,6 +7,11 @@ name: Port Release
 
 on:
   workflow_call:
+    secrets:
+      # Publishing starts this only in the released repo, and only baseline has
+      # the key. Elsewhere GITHUB_TOKEN opens the PR, so its CI needs an approval.
+      BASELINE_APP_PRIVATE_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -24,6 +29,7 @@ jobs:
       # GitHub runs a release's workflows as they are at its tag. For a tag older
       # than the caller, start the caller by hand: it then has the tag as input.
       TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
+      HAS_APP_KEY: ${{ secrets.BASELINE_APP_PRIVATE_KEY != '' }}
     steps:
       - uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
         with:
@@ -88,9 +94,19 @@ jobs:
           open("CHANGELOG.md", "w").write(text + "\n")
           PY
 
+      # Only opens the PR, which takes write access to its branch. git pushes with
+      # the GITHUB_TOKEN of the checkout.
+      - if: env.HAS_APP_KEY == 'true'
+        uses: actions/create-github-app-token@v3.4.0
+        id: app-token
+        with:
+          client-id: ${{ vars.BASELINE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BASELINE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       - name: Push the branch and open the PR
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           git add --update

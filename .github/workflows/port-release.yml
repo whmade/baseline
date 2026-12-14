@@ -16,3 +16,5 @@ jobs:
       contents: write
       pull-requests: write
     uses: ./.github/workflows/reusable-port-release.yml
+    secrets:
+      BASELINE_APP_PRIVATE_KEY: ${{ secrets.BASELINE_APP_PRIVATE_KEY }}

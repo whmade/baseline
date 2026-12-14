@@ -209,9 +209,10 @@ under [Releases of Rust repos](docs/spec.md#releases-of-rust-repos).
    the latest release"; in baseline the check would otherwise give new repos that patch.
 4. **Merge the port.** Publishing starts `port-release.yml`, which opens a second PR "Version
    X.Y.Z", from the maintenance branch's release into `main`: it raises the version if it is
-   lower, deletes the used-up news fragments and adds the changelog section. Select "Approve
-   workflows to run" on it to start its CI, and merge it before preparing the next release from
-   `main`. It carries no fixes: a fix made on a maintenance branch needs its own PR into `main`.
+   lower, deletes the used-up news fragments and adds the changelog section. If its CI waits for an
+   approval, as in every repo but baseline, select "Approve workflows to run" on it. Merge it
+   before preparing the next release from `main`. It carries no fixes: a fix made on a maintenance
+   branch needs its own PR into `main`.
    Merging it also closes the issue the version was prepared from. Close any other release issue,
    such as one you gave up on, by hand.
 
