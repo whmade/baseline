@@ -692,7 +692,7 @@ fn execute(
         }
         Action::OpenPr(pr) => {
             let branch = free_branch(github, repo, &pr.branch())?;
-            let pull_request = pr.pull_request(branch);
+            let pull_request = pr.pull_request(branch, required);
             open_pr(github, repo, &pull_request, &pr.commit(), &pr.deleted())?
         }
         Action::OpenBundleIssue(bundle) => {
@@ -710,7 +710,7 @@ fn execute(
             for pr in prs {
                 let branch = free_branch(github, repo, &pr.branch())?;
                 stack.push(StackedPullRequest {
-                    pull_request: pr.pull_request(branch),
+                    pull_request: pr.pull_request(branch, required),
                     commit: pr.commit(),
                     deleted: pr.deleted(),
                 });

@@ -65,7 +65,11 @@ fn reword(pr: &OpenPr, drifts: &[Drift], drifted: &[CheckId], section: &str) -> 
         let titles = written.iter().map(FilePr::title);
         let title = follow(&pr.pull_request.title, now.title(), titles);
         let bodies = written.iter().map(|pr| pr.body(covered.clone(), ""));
-        let body = follow(&pr.pull_request.body, now.body(covered.clone(), ""), bodies);
+        let body = follow(
+            &pr.pull_request.body,
+            now.body(covered.clone(), section),
+            bodies,
+        );
         (title, body, format!("PR for {now}"))
     };
     (title.is_some() || body.is_some()).then_some(Rewording {

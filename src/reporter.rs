@@ -360,11 +360,13 @@ impl FilePr {
     }
 
     /// The PR to open from `head`, a branch holding `commit()`.
-    pub fn pull_request(&self, head: String) -> NewPullRequest {
+    pub fn pull_request(&self, head: String, required: &RequiredChecks) -> NewPullRequest {
+        let drifts: Vec<Drift> = self.drifts().cloned().collect();
+        let covered = drifts.iter().map(Drift::check_id);
         NewPullRequest {
             head,
             title: self.title(),
-            body: self.body(self.drifts().map(Drift::check_id).collect(), ""),
+            body: self.body(covered.collect(), &required.section(&drifts)),
         }
     }
 
