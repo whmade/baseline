@@ -1,0 +1,63 @@
+name: Release Progress
+
+# Comments on the issue that requested a release of this repo: links the release
+# run once the version's PR is merged, and the draft once that run has made it.
+# Another repo's release starts no workflow here, so its issue gets no comments.
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [requested, completed]
+    branches: ["*-maintenance"]
+
+permissions: {}
+
+jobs:
+  comment:
+    # Only a push releases, not a PR or a manual run.
+    if: >-
+      github.event.workflow_run.event == 'push'
+      && (github.event.action == 'requested' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      # Only users with push access see draft releases.
+      contents: write
+      issues: write
+      pull-requests: read
+    steps:
+      - name: Comment on the release issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ACTION: ${{ github.event.action }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          skip() { echo "No comment: $1" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
+
+          # The branch's latest, not the run's own: a fix may follow before the draft.
+          version_pr=$(gh pr list --state merged --base "$BRANCH" --limit 100 \
+            --json headRefName,isCrossRepository,mergeCommit,body --jq '
+              first(.[] | select((.isCrossRepository | not) and (.headRefName | test("^release-[0-9]+[.][0-9]+[.][0-9]+$"))))
+              | .headRefName + " " + .mergeCommit.oid + " " + (.body | capture("Requested in (?<issue>whmade/baseline#[0-9]+)").issue)')
+          [[ -n $version_pr ]] || skip "no issue requested the version on $BRANCH."
+          read -r release_branch version_commit issue <<< "$version_pr"
+          tag=v${release_branch#release-}
+
+          if [[ $ACTION == requested ]]; then
+            [[ $version_commit == "$COMMIT" ]] || skip "the push didn't merge the PR of $tag."
+            comment="The PR is merged, which started [the release run]($RUN_URL). It builds $tag and drafts the release."
+          else
+            # The run also succeeds without drafting, if $tag has a release already.
+            conclusion=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs" --jq '.jobs[] | select(.name == "release / release").conclusion')
+            [[ $conclusion == success ]] || skip "the run drafted no release."
+            draft_url=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.draft and .tag_name == \"$tag\").html_url")
+            [[ -n $draft_url ]] || skip "$tag is no draft anymore."
+            comment="$tag is drafted: $draft_url
+
+          Please verify and publish it. The [README]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY#release) has what to look at and the step after that."
+          fi
+          gh issue comment "${issue#*#}" --body "$comment"

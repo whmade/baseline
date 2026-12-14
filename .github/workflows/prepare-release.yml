@@ -269,7 +269,7 @@ jobs:
           elif [[ $BRANCH == main ]]; then
             catch_up=" Also brings \`$MAINTENANCE_BRANCH\` up to \`main\` if it is behind."
           fi
-          # Port Release and the plan of the next attempt look for this sentence.
+          # Port Release, Release Progress and the plan of the next attempt look for this sentence.
           requested=${ISSUE:+ Requested in $GITHUB_REPOSITORY#$ISSUE.}
           git push --atomic origin "${branches[@]}"
           url=$(gh pr create --repo "whmade/$REPO" --base "$MAINTENANCE_BRANCH" --head "$RELEASE_BRANCH" \
