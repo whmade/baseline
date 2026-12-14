@@ -12,6 +12,7 @@ use crate::repo_file::{self, RepoBaselineFile, RepoStatus};
 use crate::ruleset;
 
 mod refresh;
+mod renamed;
 mod update;
 mod wording;
 
@@ -211,16 +212,18 @@ impl BundlePr {
 
     /// The PR to open from `head`, a branch holding `commit()`.
     pub fn pull_request(&self, head: String) -> NewPullRequest {
+        let covered = self.drifts.iter().map(Drift::check_id);
         NewPullRequest {
             head,
             title: BUNDLE_PR_TITLE.to_string(),
-            body: self.body(self.drifts.iter().map(Drift::check_id).collect()),
+            body: self.body(covered.collect(), ""),
         }
     }
 
     /// The body, with a marker that covers `covered`: the files the PR was
-    /// opened for, some of which may be no drift anymore.
-    fn body(&self, covered: Vec<CheckId>) -> String {
+    /// opened for, some of which may be no drift anymore. `section`
+    /// is the one about renamed checks, empty if it renames none.
+    fn body(&self, covered: Vec<CheckId>, section: &str) -> String {
         let check_ids = self.drifts.iter().map(Drift::check_id);
         let exceptions: Vec<(CheckId, Option<String>)> = check_ids
             .filter(|check_id| *check_id != CheckId::file(repo_file::PATH))
@@ -252,6 +255,7 @@ impl BundlePr {
              ## Comply\n\
              \n\
              Merge this PR.\n\
+             {section}\
              {keep_additions}\
              {diverge}\
              \n\
@@ -359,13 +363,14 @@ impl FilePr {
         NewPullRequest {
             head,
             title: self.title(),
-            body: self.body(self.drifts().map(Drift::check_id).collect()),
+            body: self.body(self.drifts().map(Drift::check_id).collect(), ""),
         }
     }
 
     /// The body, with a marker that covers `covered`: the files the PR was
-    /// opened for, some of which may be no drift anymore.
-    fn body(&self, covered: Vec<CheckId>) -> String {
+    /// opened for, some of which may be no drift anymore. `section`
+    /// is the one about renamed checks, empty if it renames none.
+    fn body(&self, covered: Vec<CheckId>, section: &str) -> String {
         let check_ids: Vec<CheckId> = self.drifts().map(Drift::check_id).collect();
         let (what, expected, actual, keep) = match &self.drift {
             Drift::MissingFile { path, .. } => (
@@ -420,6 +425,7 @@ impl FilePr {
              ## Comply\n\
              \n\
              Merge this PR.\n\
+             {section}\
              {keep_additions}\
              \n\
              ## Diverge\n\
