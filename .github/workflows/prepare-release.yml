@@ -25,7 +25,7 @@ on:
         type: choice
         options: [patch, minor, major]
         required: true
-  # For another workflow of this repo. The form above describes the inputs.
+  # For another workflow of this repo. The form above describes the other inputs.
   workflow_call:
     inputs:
       repo:
@@ -37,6 +37,10 @@ on:
       release-type:
         type: string
         required: true
+      issue:
+        description: Number of this repo's issue that requests the release.
+        type: string
+        default: ""
     secrets:
       BASELINE_APP_PRIVATE_KEY:
         required: true
@@ -214,6 +218,7 @@ jobs:
           MAINTENANCE_BRANCH: ${{ steps.plan.outputs.maintenance-branch }}
           CREATE_MAINTENANCE_BRANCH: ${{ steps.plan.outputs.create-maintenance-branch }}
           RELEASE_BRANCH: ${{ steps.plan.outputs.release-branch }}
+          ISSUE: ${{ inputs.issue }}
         run: |
           branches=("$RELEASE_BRANCH")
           catch_up=""
@@ -223,13 +228,15 @@ jobs:
           elif [[ $BRANCH == main ]]; then
             catch_up=" Also brings \`$MAINTENANCE_BRANCH\` up to \`main\` if it is behind."
           fi
+          # Port Release looks for this sentence.
+          requested=${ISSUE:+ Requested in $GITHUB_REPOSITORY#$ISSUE.}
           git push --atomic origin "${branches[@]}"
           url=$(gh pr create --repo "whmade/$REPO" --base "$MAINTENANCE_BRANCH" --head "$RELEASE_BRANCH" \
             --title "Version $VERSION" --label no-news-fragment-needed --body-file - <<BODY
           Sets the version to $VERSION, updates \`Cargo.lock\` and moves the news
           fragments into the $VERSION section of \`CHANGELOG.md\`.$catch_up
 
-          Opened by [Prepare Release]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID).
+          Opened by [Prepare Release]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID).$requested
           BODY
           )
           echo "$url" | tee -a "$GITHUB_STEP_SUMMARY"

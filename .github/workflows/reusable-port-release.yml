@@ -2,7 +2,8 @@ name: Port Release
 
 # Opens the PR "Version X.Y.Z" that ports a published release from its
 # X.Y-maintenance branch into main, so main's next release neither starts from
-# the old version nor lists the used-up news fragments again.
+# the old version nor lists the used-up news fragments again. Merging the PR
+# closes the issue that requested the release.
 
 on:
   workflow_call:
@@ -103,6 +104,11 @@ jobs:
             echo "::error::The branch $branch exists already; delete it to port $VERSION again."
             exit 1
           }
+          # This repo's token can't close an issue in baseline, merging the PR can.
+          # Not from the version's commit: not every repo squashes with the PR's text.
+          issue=$(gh pr list --repo "$GITHUB_REPOSITORY" --state merged --head "release-$VERSION" --json body \
+            --jq '.[0].body // "" | capture("Requested in (?<issue>whmade/baseline#[0-9]+)").issue')
+          closes=${issue:+Closes $issue.}
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch --create "$branch"
@@ -116,4 +122,6 @@ jobs:
           \`CHANGELOG.md\`.
 
           Opened by [Port Release]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID).
+
+          $closes
           BODY

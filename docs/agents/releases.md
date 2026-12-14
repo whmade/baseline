@@ -42,8 +42,9 @@ lists `baseline`, the user can also open the issue there. Then continue with ste
 3. Ask the user whether to start; approving the issue didn't cover that. Once
    they say yes, add the label:
    `gh issue edit <n> --repo whmade/baseline --add-label start-release`.
-4. Wait for the answer on the issue. Done when the workflow has closed it with
-   a link to the PR "Version X.Y.Z" in this repo. If it comments that the
+4. Wait for the answer on the issue, which comes after the comment that nothing
+   has started yet. Done when the workflow has commented with a link to the PR
+   "Version X.Y.Z" in this repo; the issue stays open. If it comments that the
    release wasn't prepared, report the reason, from the comment or the run it
    links, and ask the user before trying again. The workflow has removed the
    label by then; adding it again is the next try. If no answer comes within
@@ -52,4 +53,5 @@ lists `baseline`, the user can also open the issue there. Then continue with ste
 The rest is the user's to do or to ask for, step by step: merging that PR starts
 the release, and the
 [README of `whmade/baseline`](https://github.com/whmade/baseline#release)
-has the steps after it.
+has the steps after it. The last one, merging the port into `main`, closes the
+issue.
