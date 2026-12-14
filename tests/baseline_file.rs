@@ -118,6 +118,21 @@ fn a_baseline_file_listing_a_target_the_workflows_do_not_build_gets_an_issue() {
 }
 
 #[test]
+fn a_baseline_file_adding_to_a_file_twice_or_nothing_gets_an_issue() {
+    for (entries, problem) in [
+        (
+            "  a.yml: one\n  a.yml: two\n",
+            "additions: duplicate entry with key \"a.yml\"",
+        ),
+        ("  a.yml: ~\n", "`additions` needs a text for each path: "),
+    ] {
+        let body = invalid_file_issue(&format!("layers: [base]\nadditions:\n{entries}"));
+
+        assert!(body.contains(problem), "{body}");
+    }
+}
+
+#[test]
 fn a_baseline_file_listing_no_target_gets_an_issue() {
     let body = invalid_file_issue("layers: [base, rust]\ntargets: []\n");
 

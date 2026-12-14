@@ -21,7 +21,7 @@ fn render(layers: &[&str]) -> BTreeMap<String, (FileKind, String)> {
     };
     let layers: Vec<String> = layers.iter().map(|layer| layer.to_string()).collect();
     definition
-        .render(&repo, &layers, Some("v1.0.0"))
+        .render(&repo, &layers, Some("v1.0.0"), &BTreeMap::new())
         .expect("the layers render")
         .into_iter()
         .map(|file| (file.path, (file.kind, file.content)))

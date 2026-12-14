@@ -4,7 +4,7 @@
 //! workflow reading it, its label and the agents doc on releases agree, and
 //! that the Rust checks add the cargo flags a baseline file may list.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -32,7 +32,7 @@ fn render(repo: &str, layers: &[&str]) -> Vec<ExpectedFile> {
     };
     let layers: Vec<String> = layers.iter().map(ToString::to_string).collect();
     definition
-        .render(&repo, &layers, Some(RELEASE))
+        .render(&repo, &layers, Some(RELEASE), &BTreeMap::new())
         .expect("the real definition renders")
 }
 
