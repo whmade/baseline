@@ -309,7 +309,7 @@ fn the_release_workflow_reads_the_release_form_of_the_maintainers_issues_only() 
 }
 
 #[test]
-fn the_release_port_finds_the_issue_in_the_pr_prepare_release_opens() {
+fn the_issue_prepare_release_names_in_its_pr_is_the_one_read_from_it() {
     let prepare = baseline_file(".github/workflows/prepare-release.yml");
     let port = baseline_file(".github/workflows/reusable-port-release.yml");
 
@@ -320,7 +320,9 @@ fn the_release_port_finds_the_issue_in_the_pr_prepare_release_opens() {
         .split_once("$GITHUB_REPOSITORY#$ISSUE")
         .expect("an issue");
     let reads = format!("capture(\"{words}(?<issue>whmade/baseline#[0-9]+)\")");
-    assert!(port.contains(&reads), "no {reads}");
+    for workflow in [&prepare, &port] {
+        assert!(workflow.contains(&reads), "no {reads}");
+    }
     assert!(prepare.contains("release_branch=release-$version"));
     assert!(port.contains("--head \"release-$VERSION\""));
 }
