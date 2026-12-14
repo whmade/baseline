@@ -64,7 +64,7 @@ fn comply(org: &FakeOrg, index: usize) -> &str {
 const SECTION: &str = "\n### Renamed required checks\n\n\
     This repo's rulesets require checks that no longer report under these names once \
     this PR changes their workflow, so GitHub blocks its merge:\n\n\
-    - The ruleset \"CI gate\" requires `news`.\n";
+    - The ruleset \"CI gate\" requires `news` (now `news / check`).\n";
 
 /// The baseline file of an adopted repo.
 const ADOPTED: &str = "release: v1.0.0\nlayers: [base]\n";
@@ -157,6 +157,50 @@ fn a_file_pr_names_the_renamed_check_and_in_a_stack_only_the_one_renaming_it_doe
         [0, 1, 2].map(|index| comply(&stacked, index)),
         ["", comply(&org, 0), ""]
     );
+}
+
+#[test]
+fn a_check_gets_a_new_name_only_if_it_is_certain() {
+    let two = format!("{OWN}  lint:\n    runs-on: ubuntu-latest\n");
+    let dynamic = format!("{OWN}  lint:\n    name: ${{{{ github.job }}}}\n");
+    let one = "jobs:\n  lint: {}\n".to_string();
+    let caller = "jobs:\n  ci:\n    uses: ./own.yml\n".to_string();
+    let check = ["ci-summary", "news / check"];
+    let checks = ["news / check", "news / lint"];
+    for (workflow, required, baseline, listed) in [
+        (
+            two,
+            ["news", "lint"],
+            check,
+            "`lint` and `news` (now `news / check`)",
+        ),
+        (
+            one.clone(),
+            ["lint", "ci"],
+            check,
+            "`lint` (now `news / check`)",
+        ),
+        (
+            dynamic.replace("news", "own"),
+            ["own", "ci"],
+            check,
+            "`own`",
+        ),
+        // Its workflow may have more jobs than the one that is required.
+        (caller, ["ci / lint", "lint"], check, "`ci / lint`"),
+        (one, ["lint", "ci"], checks, "`lint`"),
+        (OWN.to_string(), ["news", "ci"], checks, "`news`"),
+    ] {
+        let repo = repo(&workflow, ruleset("CI gate", &required));
+        let mut org = FakeOrg::new("whmade").with_repo(repo);
+        let standard = ruleset("baseline", &baseline).to_string();
+        let definition = definition().file("layers/base/ruleset.json", &standard);
+
+        definition.check(&mut org, &[]);
+
+        let expected = format!("- The ruleset \"CI gate\" requires {listed}.\n");
+        assert!(comply(&org, 0).contains(&expected), "{}", comply(&org, 0));
+    }
 }
 
 #[test]
