@@ -248,7 +248,7 @@ exceptions:
 - The maintainer publishes the draft. Only then does GitHub create the tag `vX.Y.Z`.
 - **Port release** then opens a second PR "Version X.Y.Z", into `main`: it raises the version if it is lower, deletes the news fragments the release used up and adds the version's changelog section. Without it, the next release from `main` would start from the old version and list those fragments again. The port comes from the maintenance branch and only after publishing (maintainer's decision, 2026-12-13).
   - It takes all three from the released tag and commits them on a branch off `main`. `X.Y-maintenance` itself can't be the PR's head: the ruleset allows only squash merges, so for git `main` never has the earlier ports, and each patch would conflict in `CHANGELOG.md`.
-  - It runs in the released repo, since publishing starts workflows only there, and with `GITHUB_TOKEN`, since the App's key stays in `baseline`. GitHub holds back the [CI of such a PR](https://docs.github.com/en/actions/concepts/security/github_token) until the maintainer approves it on the PR. The repo has to let Actions create PRs (Settings, Actions, General), as every repo of whmade does today.
+  - It runs in the released repo, since publishing starts workflows only there. In `baseline` the App opens the PR, so its CI runs at once (maintainer's decision, 2026-12-14). The App could open it in any other repo too, but only from `baseline`, where its key stays and where publishing in another repo starts nothing. So there `GITHUB_TOKEN` opens it: GitHub holds back the [CI of such a PR](https://docs.github.com/en/actions/concepts/security/github_token) until the maintainer approves it on the PR, and the repo has to let Actions create PRs (Settings, Actions, General), as every repo of whmade does today.
   - GitHub runs the workflows as they are at the released tag. For a tag without the caller, the maintainer starts the port by hand with the tag as input.
 
 ### The check
@@ -300,7 +300,7 @@ exceptions:
 
 - Owned by whmade, installed on all repos.
 - Permissions: Administration read, Contents write, Pull requests write, Issues write, Workflows write, Checks read, Commit statuses read, Metadata read.
-- Its client ID is an Actions variable and its private key an Actions secret of `baseline` only. The check, the merger and prepare release use them there.
+- Its client ID is an Actions variable and its private key an Actions secret of `baseline` only. The check, the merger, prepare release and the port of `baseline`'s own releases use them there.
 
 ### CLI structure
 
@@ -322,7 +322,7 @@ exceptions:
 - In both, the CLI runs with `--hide-private`, since the log and the job summary of a public repo are public. Of a private repo they show only rows of the run summary, named "private repo": its counts in the check, the status of each update PR in the merger. An error on one says only that a private repo failed; Sentry gets it in full. The check's manual trigger keeps its repo input out of the log. Local runs show private repos unless given the flag.
 - CI for `baseline` itself: the Rust layer's checks, its own shared workflows by local path, and actionlint.
 - Prepare release: manual trigger with repo, branch and release type inputs, and a call by the workflow that comments on new issues of the release form, once one gets the label `start-release`. It opens the PR as the App, so its CI runs, and the App's key stays in `baseline` (Releases of Rust repos).
-- Release of `baseline` and its port into `main`: the shared workflows by local path.
+- Release of `baseline` and its port into `main`: the shared workflows by local path. The port gets the App's key.
 - Reusable workflows: news fragment check, sticky PR comment, label sync, Rust checks, Rust release and release port.
 - The label sync deletes every label that neither the synced labels file nor the repo's own names (maintainer's decision, 2026-12-14). That also takes the label off every issue and PR for good, which is why a repo such as cssh-rs, with 14 labels of its own, needs the second file. The sync takes that file as missing only if GitHub's listing of `.github` lacks it; if the listing fails or has the file under a similar name, such as `repo-labels.yaml`, the sync fails without deleting anything. It runs only on `main`, since another branch may lack labels.
 

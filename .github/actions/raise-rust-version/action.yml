@@ -11,9 +11,10 @@ inputs:
 runs:
   using: composite
   steps:
-    # Runs no code of the checkout, for the sake of Prepare Release, whose job
-    # has the App's key: Python imports nothing from it (-I), and cargo runs
-    # outside of it, where it ignores rust-toolchain.toml and .cargo/config.toml.
+    # Runs no code of the checkout, for the sake of Prepare Release and baseline's
+    # Port Release, whose jobs have the App's key: Python imports nothing from it
+    # (-I), and cargo runs outside of it, where it ignores rust-toolchain.toml and
+    # .cargo/config.toml.
     - shell: bash
       env:
         VERSION: ${{ inputs.version }}

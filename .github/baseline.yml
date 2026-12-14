@@ -24,4 +24,5 @@ exceptions:
   - check: file:.github/workflows/port-release.yml
     reason: >-
       Calls the reusable workflow by local path, so a release is ported by
-      the workflow of its own commit.
+      the workflow of its own commit, and gives it the App's key, so the
+      port's CI waits for no approval.
