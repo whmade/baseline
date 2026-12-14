@@ -225,9 +225,12 @@ under [Releases of Rust repos](docs/spec.md#releases-of-rust-repos).
 Publishing creates the tag `vX.Y.Z`. Never push such a tag by hand: it starts no release, but
 "Prepare Release" takes the version as released.
 
-To prepare a version again while its PR isn't merged, close the PR and delete the branch
-`release-X.Y.Z` first. A minor or major version starts from `main` again, so its new PR also
-updates the `X.Y-maintenance` of the first attempt to `main`.
+To prepare a version again while its PR isn't merged, add the label again, or close the issue and
+open a new one. "Prepare Release" then deletes `release-X.Y.Z`, which closes the old PR, and opens
+a new one. For a minor or major version it also recreates an `X.Y-maintenance` that is behind
+`main`, which closes any other open PR into it. In a public repo the ruleset lets only the
+maintainer delete that branch, so the run stops and shows the command for it; run it, then add the
+label again.
 
 A PR that changes `release.yml` or `.github/baseline.yml`, or a manual run of `release.yml`,
 builds without releasing.

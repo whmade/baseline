@@ -4,8 +4,8 @@ name: Prepare Release
 # stays in this repo. Opens the PR "Version X.Y.Z" into the repo's
 # X.Y-maintenance branch: minor and major releases from main, patch releases
 # from X.Y-maintenance. Port Release ports the release into main once it is
-# published. Preparing a minor or major version again also brings the
-# X.Y-maintenance branch of the earlier attempt up to main.
+# published. Preparing a version again replaces the branches of the earlier
+# attempt, unless another open issue asked for that one.
 # Pushes and opens the PR as the baseline App, so that it runs CI; the CI of a
 # GITHUB_TOKEN PR waits for an approval.
 
@@ -51,6 +51,7 @@ on:
 
 permissions:
   contents: read
+  issues: read
 
 # Not github.workflow, which names the caller in a called workflow.
 concurrency:
@@ -104,7 +105,10 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          # The App's token covers only the released repo.
+          ISSUES_TOKEN: ${{ github.token }}
           RELEASE_TYPE: ${{ inputs.release-type }}
+          ISSUE: ${{ inputs.issue }}
         run: |
           fail() { echo "::error::$1"; exit 1; }
 
@@ -157,24 +161,43 @@ jobs:
           fi
           existing=$(git ls-remote origin "refs/heads/$maintenance_branch")
           commits=(HEAD)
+          leftovers=()
+          outdated_commit=""
+          create_maintenance_branch=true
           if [[ -n $existing ]]; then
-            create_maintenance_branch=false
             git fetch --depth 1 origin "$maintenance_branch"
             commits+=(FETCH_HEAD)
-          else
-            create_maintenance_branch=true
+            comparison=$(gh api "repos/whmade/$REPO/compare/$(git rev-parse HEAD)...$(git rev-parse FETCH_HEAD)" --jq .status)
+            # "behind" means it has no commit that main lacks.
+            if [[ $BRANCH == main && $comparison == behind ]]; then
+              leftovers+=("$maintenance_branch")
+              outdated_commit=$(git rev-parse FETCH_HEAD)
+            else
+              create_maintenance_branch=false
+            fi
           fi
           # A merged PR of an earlier attempt used up the news fragments.
           ! git grep -qE "^## ${version//./\\.}( |$)" "${commits[@]}" -- CHANGELOG.md ||
             fail "CHANGELOG.md has a section for $version already: the PR of an earlier attempt is merged."
           release_branch=release-$version
           ! git ls-remote --exit-code origin "refs/heads/$release_branch" > /dev/null ||
-            fail "The branch $release_branch exists already; delete it to prepare $version again."
+            leftovers+=("$release_branch")
+          if [[ ${#leftovers[@]} -gt 0 ]]; then
+            earlier_issue=$(gh pr list --repo "whmade/$REPO" --state all --head "$release_branch" --json body,isCrossRepository \
+              --jq 'map(select(.isCrossRepository | not))[0].body // "" | capture("Requested in (?<issue>whmade/baseline#[0-9]+)").issue')
+            if [[ -n $earlier_issue && $earlier_issue != "$GITHUB_REPOSITORY#$ISSUE" ]]; then
+              state=$(GH_TOKEN=$ISSUES_TOKEN gh issue view "${earlier_issue#*#}" --repo "$GITHUB_REPOSITORY" --json state --jq .state)
+              [[ $state != OPEN ]] ||
+                fail "$earlier_issue asked for $version too and is still open. Prepare it from there, or close that issue first."
+            fi
+          fi
           {
             echo "version=$version"
             echo "maintenance-branch=$maintenance_branch"
             echo "create-maintenance-branch=$create_maintenance_branch"
             echo "release-branch=$release_branch"
+            echo "leftovers=${leftovers[*]}"
+            echo "outdated-commit=$outdated_commit"
           } >> "$GITHUB_OUTPUT"
           echo "Preparing $version of $REPO on $release_branch, for $maintenance_branch." | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -218,8 +241,26 @@ jobs:
           MAINTENANCE_BRANCH: ${{ steps.plan.outputs.maintenance-branch }}
           CREATE_MAINTENANCE_BRANCH: ${{ steps.plan.outputs.create-maintenance-branch }}
           RELEASE_BRANCH: ${{ steps.plan.outputs.release-branch }}
+          LEFTOVERS: ${{ steps.plan.outputs.leftovers }}
+          OUTDATED_COMMIT: ${{ steps.plan.outputs.outdated-commit }}
           ISSUE: ${{ inputs.issue }}
         run: |
+          if [[ -n $LEFTOVERS ]]; then
+            read -ra leftovers <<< "$LEFTOVERS"
+            # The lease refuses if the maintenance branch got a commit since the plan.
+            git push --atomic --force-with-lease="$MAINTENANCE_BRANCH:$OUTDATED_COMMIT" origin --delete "${leftovers[@]}" || {
+              error="Could not delete ${LEFTOVERS// / and } of an earlier attempt; the log says why."
+              if [[ -n $OUTDATED_COMMIT ]]; then
+                error+=" If the ruleset refused it, run \"gh api --method DELETE repos/whmade/$REPO/git/refs/heads/$MAINTENANCE_BRANCH\" as the maintainer, then prepare $VERSION again."
+              fi
+              echo "::error::$error"
+              exit 1
+            }
+            echo "Deleted ${LEFTOVERS// / and } of an earlier attempt." | tee -a "$GITHUB_STEP_SUMMARY"
+            # GitHub closes it too, but maybe not before the new PR is opened.
+            gh pr list --repo "whmade/$REPO" --state open --head "$RELEASE_BRANCH" --json url,isCrossRepository \
+              --jq '.[] | select(.isCrossRepository | not).url' | xargs --no-run-if-empty --max-args=1 gh pr close
+          fi
           branches=("$RELEASE_BRANCH")
           catch_up=""
           if [[ $CREATE_MAINTENANCE_BRANCH == true ]]; then
@@ -228,7 +269,7 @@ jobs:
           elif [[ $BRANCH == main ]]; then
             catch_up=" Also brings \`$MAINTENANCE_BRANCH\` up to \`main\` if it is behind."
           fi
-          # Port Release looks for this sentence.
+          # Port Release and the plan of the next attempt look for this sentence.
           requested=${ISSUE:+ Requested in $GITHUB_REPOSITORY#$ISSUE.}
           git push --atomic origin "${branches[@]}"
           url=$(gh pr create --repo "whmade/$REPO" --base "$MAINTENANCE_BRANCH" --head "$RELEASE_BRANCH" \
