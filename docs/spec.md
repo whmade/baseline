@@ -87,7 +87,7 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 44. As the maintainer, I want those community files to be real files in each repo, kept in sync by the check, so that they show up in clones and agents can read them.
 45. As the maintainer, I want labels defined in a synced labels file and applied by a synced workflow, so that every repo has the same labels, including the ones issue templates use, plus any it names in a file of its own.
 46. As the maintainer, I want the news fragment setup (fragment check, sticky PR comment, changelog config, fragments directory) in every repo, so that every change gets a changelog entry.
-47. As the maintainer, I want the Dependabot config rendered from the repo's layers, so that every repo updates its Actions and a Rust repo also updates its crates.
+47. As the maintainer, I want the Dependabot config rendered from the repo's layers, so that every repo updates its Actions and a Rust repo also updates its crates, plus whatever the repo adds in its baseline file.
 48. As the maintainer, I want each repo's baseline file to name the `baseline` release it follows, and one PR per repo that raises it together with the callers when a release is out, so that one line decides the release and no two callers can disagree.
 49. As the maintainer, I want a `.gitattributes` in every repo, so that line endings behave the same across platforms.
 50. As the maintainer, I want every repo to have a CI workflow ending in a `ci-summary` job, so that the ruleset can require the same check name everywhere.
@@ -184,6 +184,9 @@ archive:
   name: git-foo-v{{VERSION}}-{{TARGET}}
   files: [README.md, LICENSE]
 release-notes: templates/release_notes.md
+additions:
+  .github/ISSUE_TEMPLATE/bug_report.md: |
+    - Terminal Emulator: [e.g. CMD.exe]
 exceptions:
   - check: file:LICENSE
     reason: MIT, matching the Claude plugin ecosystem
@@ -198,6 +201,7 @@ exceptions:
 - `archive` sets the name of a release's archives, without the extension, and the files next to the binary. Each key is optional; without both, an archive is `<binary>-<target>` and holds only the binary. The release workflow reads them like `targets`, and the check only validates them. The name must have `{{TARGET}}`, since the archives of all targets end up in one directory, and no character GitHub replaces in the name of a release asset, or the `.sha256` would name a file that doesn't exist. No two files may have the same name, since they lie next to each other. PR builds and manual runs use the name too, so every build needs a version in `Cargo.toml`.
 - `release-notes` names a template for the notes of a release, in which `{{VERSION}}` and `{{CHANGELOG}}` stand for the version and its changelog section; without it, the notes are that section. Only a push to a maintenance branch drafts a release, so the job that reads the key also fails if the template doesn't exist: the PR that sets a wrong path fails.
 - `additions` maps the path of a synced file to text the repo adds to it (maintainer's decision, 2026-12-14).
+  - `.github/dependabot.yml` takes more `updates` entries, `.github/ISSUE_TEMPLATE/bug_report.md` more fields in its "Versions" list.
   - The file's template decides where the text goes, with the variable `additions`, so a file can take some without a change to the CLI. The text is inserted as is, never evaluated as a template; only whitespace at its end is dropped.
   - The check renders the file with the additions and compares it in full, so its PRs, refreshes and updates carry them over. An addition is therefore in the baseline file and in the synced file: a repo changes the two in one PR, or only the baseline file and lets the check's PR bring the synced file along. An ignore exception for the whole file stays the last resort, since the repo then misses every later change to it.
   - Additions for a path that takes none in the repo's release and layers make the baseline file invalid. No file of v1.1.0 or older takes any.

@@ -359,6 +359,33 @@ every other label**. That also takes it off every issue and PR for good.
 - The label sync of baseline v0.1.0 deletes nothing. A repo that follows it and has labels of its
   own needs the file before it merges the update to a later release.
 
+## Additions to synced files
+
+A repo adds to a synced file in its `.github/baseline.yml`. The baseline's part stays in sync:
+
+```yaml
+release: v1.2.0
+layers: [base, rust]
+additions:
+  .github/dependabot.yml: |
+    - package-ecosystem: pip
+      directory: /automation
+      schedule:
+        interval: weekly
+  .github/ISSUE_TEMPLATE/bug_report.md: |
+    - Terminal Emulator: [e.g. CMD.exe]
+```
+
+These two files take additions, from v1.2.0 on: `dependabot.yml` after its last `updates` entry
+and a blank line, the bug report at the end of its "Versions" list. The text goes in as is, in
+`dependabot.yml` indented to match. For any other path the check reports the baseline file as
+invalid.
+
+An addition is in `.github/baseline.yml` and in the synced file. Change the two in one PR, or only
+`.github/baseline.yml` and let the check's PR bring the synced file along. If the text is elsewhere
+in the synced file, the next check opens a PR that moves it. An exception for the whole file stays
+the last resort: the repo then misses every later change to it.
+
 ## This repo's CI
 
 This repo runs its own reusable workflows by local path
@@ -410,6 +437,8 @@ exceptions:
 
 A Rust repo that builds for more than x86_64 Linux also lists its [targets](#targets) there.
 git-foo releases all six today, and the bundle PR replaces its `release.yml`.
+If the bundle PR drops a repo's own part of a file that takes
+[additions](#additions-to-synced-files), add it back there as an addition.
 
 Before merging the bundle PR, move the repo's own [labels](#labels) to `.github/repo-labels.yml`
 in it. The PR replaces `.github/labels.yml`, and the label sync it starts deletes every label
