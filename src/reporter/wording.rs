@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use super::refresh::{file_drifts, followed};
+use super::renamed::without_section;
 use super::{BUNDLE_PR_TITLE, BundlePr, FilePr, OpenPr, file_prs};
 use crate::check_id::CheckId;
 use crate::drift::{self, Drift};
@@ -34,17 +35,18 @@ pub fn rewordings(
     let reworded = followed.filter_map(|pr| {
         let drifts = reported.get(&pr.pull_request.number);
         let drifts = file_drifts(drifts.map_or(&[], Vec::as_slice));
-        reword(pr, &drifts.cloned().collect::<Vec<_>>(), drifted)
+        reword(pr, &drifts.cloned().collect::<Vec<_>>(), drifted, "")
     });
     reworded.collect()
 }
 
 /// The rewording of `pr`, which now reports `drifts`: a new title and body,
 /// each only if the PR still has what the check writes for other drift.
-fn reword(pr: &OpenPr, drifts: &[Drift], drifted: &[CheckId]) -> Option<Rewording> {
+/// `section` is the one about renamed checks it now gets.
+fn reword(pr: &OpenPr, drifts: &[Drift], drifted: &[CheckId], section: &str) -> Option<Rewording> {
     let covered = Marker::find(&pr.pull_request.body)?.check_ids;
     let (title, body, named) = if pr.bundle {
-        let body = bundle_body(pr, drifts, covered);
+        let body = bundle_body(pr, drifts, covered, section);
         (None, body, format!("bundle PR \"{BUNDLE_PR_TITLE}\""))
     } else {
         let reports = |id: &CheckId| drifts.iter().any(|drift| drift.check_id() == *id);
@@ -60,8 +62,8 @@ fn reword(pr: &OpenPr, drifts: &[Drift], drifted: &[CheckId]) -> Option<Rewordin
         let written = written_for(&covered);
         let titles = written.iter().map(FilePr::title);
         let title = follow(&pr.pull_request.title, now.title(), titles);
-        let bodies = written.iter().map(|pr| pr.body(covered.clone()));
-        let body = follow(&pr.pull_request.body, now.body(covered.clone()), bodies);
+        let bodies = written.iter().map(|pr| pr.body(covered.clone(), ""));
+        let body = follow(&pr.pull_request.body, now.body(covered.clone(), ""), bodies);
         (title, body, format!("PR for {now}"))
     };
     (title.is_some() || body.is_some()).then_some(Rewording {
@@ -73,9 +75,15 @@ fn reword(pr: &OpenPr, drifts: &[Drift], drifted: &[CheckId]) -> Option<Rewordin
 }
 
 /// The new body of the bundle PR `pr`, opened for the files `covered`, if it
-/// has one: without those that are no drift anymore. The kind of drift each
-/// file had, and whether it took additions, is read back from its body.
-fn bundle_body(pr: &OpenPr, drifts: &[Drift], covered: Vec<CheckId>) -> Option<String> {
+/// has one: without those that are no drift anymore, and with the `section`
+/// about renamed checks. The kind of drift each file had, and whether it took
+/// additions, is read back from its body.
+fn bundle_body(
+    pr: &OpenPr,
+    drifts: &[Drift],
+    covered: Vec<CheckId>,
+    section: &str,
+) -> Option<String> {
     let body = pr.pull_request.body.replace("\r\n", "\n");
     let listed = |id: &CheckId| {
         let path = id.path()?;
@@ -92,13 +100,17 @@ fn bundle_body(pr: &OpenPr, drifts: &[Drift], covered: Vec<CheckId>) -> Option<S
     };
     let written = covered.iter().filter_map(listed).collect();
     let now = covered.iter().filter_map(now).collect();
-    let [written, now] = [written, now].map(|drifts| BundlePr { drifts }.body(covered.clone()));
+    let [written, now] = [(written, ""), (now, section)]
+        .map(|(drifts, section)| BundlePr { drifts }.body(covered.clone(), section));
     follow(&body, now, [written].into_iter())
 }
 
 /// `now`, if `current` is another text and one of those `written` by the check.
+/// Those have no section about renamed checks, which depends on more than the
+/// drift, so it doesn't count.
 fn follow(current: &str, now: String, mut written: impl Iterator<Item = String>) -> Option<String> {
-    let unedited = written.any(|text| same(&text, current));
+    let bare = without_section(current);
+    let unedited = written.any(|text| same(&text, &bare));
     (unedited && !same(&now, current)).then_some(now)
 }
 
