@@ -6,7 +6,7 @@ use std::fmt;
 
 use super::refresh::{file_drifts, followed};
 use super::renamed::without_section;
-use super::{BUNDLE_PR_TITLE, BundlePr, FilePr, OpenPr, file_prs};
+use super::{BUNDLE_PR_TITLE, BundlePr, FilePr, OpenPr, RequiredChecks, file_prs};
 use crate::check_id::CheckId;
 use crate::drift::{self, Drift};
 use crate::marker::Marker;
@@ -30,12 +30,14 @@ pub fn rewordings(
     waiting: &BTreeMap<u64, Vec<Drift>>,
     drifted: &[CheckId],
     prs: &[OpenPr],
+    required: &RequiredChecks,
 ) -> Vec<Rewording> {
     let followed = prs.iter().filter(|pr| followed(waiting, prs, pr));
     let reworded = followed.filter_map(|pr| {
         let drifts = reported.get(&pr.pull_request.number);
         let drifts = file_drifts(drifts.map_or(&[], Vec::as_slice));
-        reword(pr, &drifts.cloned().collect::<Vec<_>>(), drifted, "")
+        let drifts: Vec<Drift> = drifts.cloned().collect();
+        reword(pr, &drifts, drifted, &required.section(&drifts))
     });
     reworded.collect()
 }

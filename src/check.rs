@@ -15,7 +15,7 @@ use crate::github::{
 use crate::marker::{Kind, Marker, OpenReports, Scope};
 use crate::release::{BASELINE_REPO, Releases};
 use crate::repo_file::{RepoBaselineFile, RepoStatus};
-use crate::reporter::{Action, Changes, OpenPr, Settled, UpdatePr};
+use crate::reporter::{Action, Changes, OpenPr, RequiredChecks, Settled, UpdatePr};
 use crate::summary::{HIDDEN, PRIVATE_REPO, RepoSummary, RunSummary};
 use crate::{monitoring, repo_file, reporter, ruleset};
 
@@ -246,9 +246,11 @@ fn check_repo(
     }
     let (mut drifts, mut warnings) = drift::detect(&expected, &expected_settings, &actual);
     drifts.extend(drift::detect_retired(&retired, &actual));
+    let mut rulesets = Vec::new();
     if let Some(standard) = &standard {
         match github.read_rulesets(repo) {
-            Ok(rulesets) => {
+            Ok(read) => {
+                rulesets = read;
                 let ignored = |check_id: &CheckId| file.ignores(check_id);
                 drifts.extend(drift::detect_extra_rulesets(standard, &rulesets));
                 drifts.extend(drift::detect_ruleset(standard, &rulesets, ignored));
@@ -269,6 +271,11 @@ fn check_repo(
     warnings.retain(|warning| !file.ignores(&warning.check_id));
     // So the squash message command sends the repo's own title if it is ignored.
     expected_settings.retain(|&setting, _| !file.ignores(&CheckId::setting(setting)));
+    let required = RequiredChecks {
+        repo,
+        files: &actual.files,
+        rulesets: &rulesets,
+    };
     let open_prs = github.list_open_pull_requests(repo)?;
     let open_issues = github.list_open_issues(repo)?;
     let prs = open_prs
@@ -353,7 +360,8 @@ fn check_repo(
             writeln!(out, "Refreshed #{number}: {refresh}\n")?;
         }
     }
-    for rewording in reporter::rewordings(&plan.already_reported, &plan.waiting, &drifted, &prs) {
+    let waiting = &plan.waiting;
+    for rewording in reporter::rewordings(reported, waiting, &drifted, &prs, &required) {
         if options.dry_run {
             writeln!(out, "Would update {rewording}\n")?;
         } else {
@@ -376,7 +384,7 @@ fn check_repo(
         if options.dry_run {
             writeln!(out, "Would open {action}\n")?;
         } else {
-            let opened = execute(github, repo, &action, &expected_settings, &file)?;
+            let opened = execute(github, repo, &action, &expected_settings, &file, &required)?;
             let listed = numbered(&opened.numbers);
             writeln!(out, "Opened {listed}: {action}\n")?;
             if opened.chained {
@@ -674,11 +682,12 @@ fn execute(
     action: &Action,
     expected_settings: &BTreeMap<Setting, SettingValue>,
     file: &RepoBaselineFile,
+    required: &RequiredChecks,
 ) -> anyhow::Result<Opened> {
     let prs = match action {
         Action::OpenBundlePr(bundle) => {
             let branch = free_branch(github, repo, reporter::BUNDLE_BRANCH)?;
-            let pr = bundle.pull_request(branch);
+            let pr = bundle.pull_request(branch, required);
             open_pr(github, repo, &pr, &bundle.commit(), &bundle.deleted())?
         }
         Action::OpenPr(pr) => {

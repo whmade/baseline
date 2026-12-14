@@ -17,6 +17,7 @@ mod update;
 mod wording;
 
 pub use refresh::{Changes, OpenPr, Settled, closings, paths, refreshes};
+pub use renamed::RequiredChecks;
 pub use update::{UpdatePr, is_outdated, update_id};
 pub use wording::rewordings;
 
@@ -211,12 +212,12 @@ impl BundlePr {
     }
 
     /// The PR to open from `head`, a branch holding `commit()`.
-    pub fn pull_request(&self, head: String) -> NewPullRequest {
+    pub fn pull_request(&self, head: String, required: &RequiredChecks) -> NewPullRequest {
         let covered = self.drifts.iter().map(Drift::check_id);
         NewPullRequest {
             head,
             title: BUNDLE_PR_TITLE.to_string(),
-            body: self.body(covered.collect(), ""),
+            body: self.body(covered.collect(), &required.section(&self.drifts)),
         }
     }
 

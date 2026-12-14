@@ -103,3 +103,84 @@ fn an_open_pr_loses_the_section_once_it_renames_no_required_check_unless_someone
         }
     }
 }
+
+#[test]
+fn a_bundle_pr_names_the_required_check_it_renames() {
+    let repo = repo(OWN, ruleset("CI gate", &["ci-summary", "news"]));
+    let repo = repo.with_ruleset(ruleset("Other", &["ci-summary"]));
+    let mut org = FakeOrg::new("whmade").with_repo(repo);
+
+    definition().check(&mut org, &[]);
+
+    assert_eq!(comply(&org, 0), SECTION);
+}
+
+#[test]
+fn an_open_pr_gains_the_section_unless_someone_edited_it() {
+    let repo = repo(OWN, ruleset("CI gate", &["news"]));
+    let mut org = FakeOrg::new("whmade").with_repo(repo);
+    definition().check(&mut org, &[]);
+    let body = |org: &FakeOrg| org.pull_requests("repo")[0].body.clone();
+    let with = body(&org);
+    let section = format!("{}\n## Diverge\n", comply(&org, 0));
+    let without = with.replace(&section, "\n## Diverge\n");
+    assert_ne!(with, without);
+    let edited = format!("Ours\n\n{without}");
+    for (before, after) in [(&without, &with), (&edited, &edited), (&with, &with)] {
+        edit(&mut org, before);
+        definition().check(&mut org, &[]);
+        assert_eq!(body(&org), *after);
+    }
+}
+
+#[test]
+fn a_pr_that_renames_no_required_check_says_nothing_about_it() {
+    let gate = || ruleset("CI gate", &["news"]);
+    let with = |key: &str, value: &str| {
+        let mut gate = gate();
+        gate[key] = json!(value);
+        gate
+    };
+    let job = |line: &str| format!("jobs:\n  news:\n    {line}\n");
+    for (workflow, ruleset) in [
+        (OWN.to_string(), with("enforcement", "disabled")),
+        (OWN.to_string(), with("target", "tag")),
+        (OWN.to_string(), ruleset("CI gate", &["lint"])),
+        (
+            job("uses: ./own.yml"),
+            ruleset("CI gate", &["news / check"]),
+        ),
+        (job("name: News"), gate()),
+        (job("name: ${{ github.job }}"), gate()),
+        ("name: No jobs\n".to_string(), gate()),
+        ("jobs: [\n".to_string(), gate()),
+    ] {
+        let mut org = FakeOrg::new("whmade").with_repo(repo(&workflow, ruleset));
+        definition().check(&mut org, &[]);
+        assert_eq!(comply(&org, 0), "", "{workflow}");
+    }
+    // Another workflow of the same PR reports the old name.
+    let mut org = FakeOrg::new("whmade").with_repo(repo(OWN, gate()));
+    let other = "layers/base/synced/.github/workflows/other.yml";
+    definition().file(other, OWN).check(&mut org, &[]);
+    assert_eq!(comply(&org, 0), "");
+}
+
+#[test]
+fn only_a_ruleset_targeting_the_default_branch_counts() {
+    for (include, exclude, counts) in [
+        ("~ALL", "refs/heads/old", true),
+        ("refs/heads/main", "refs/heads/old", true),
+        ("refs/heads/*-maintenance", "refs/heads/old", false),
+        ("~ALL", "~DEFAULT_BRANCH", false),
+        ("~ALL", "refs/heads/main", false),
+    ] {
+        let mut gate = ruleset("CI gate", &["news"]);
+        gate["conditions"]["ref_name"] = json!({"include": [include], "exclude": [exclude]});
+        let mut org = FakeOrg::new("whmade").with_repo(repo(OWN, gate));
+
+        definition().check(&mut org, &[]);
+
+        assert_eq!(comply(&org, 0).starts_with(SECTION), counts, "{include}");
+    }
+}
