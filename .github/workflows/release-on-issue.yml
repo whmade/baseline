@@ -1,10 +1,11 @@
 name: Release on Issue
 
-# Comments on a new issue of the form "Release" how to start the release, and
-# prepares it once someone adds the label `start-release`, linking the version's
-# PR on the issue. Merging the port into main closes the issue (Port Release).
-# Only the maintainer's open issues count. The issue lives in this repo, since
-# one in another repo can't start a workflow here without a credential there.
+# Comments on a new issue of the form "Release" how to start the release. Once
+# someone adds the label `start-release`, moves the issue to "In progress",
+# prepares the release and links the version's PR on the issue. Merging the port
+# into main closes the issue (Port Release). Only the maintainer's open issues
+# count. The issue lives in this repo, since one in another repo can't start a
+# workflow here without a credential there.
 
 on:
   issues:
@@ -84,6 +85,20 @@ jobs:
             echo "branch=$(field "Branch")"
             echo "release-type=$(field "Release type")"
           } | tee -a "$GITHUB_OUTPUT"
+
+  # A job of its own, so that the release goes on if it fails.
+  mark-in-progress:
+    if: needs.read-request.outputs.allowed == 'true'
+    needs: read-request
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Set the issue's status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE" --raw-field status="In progress" --jq .status.name
 
   prepare-release:
     if: needs.read-request.outputs.allowed == 'true'
