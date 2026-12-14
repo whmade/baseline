@@ -57,7 +57,12 @@ pub enum Drift {
     /// content.
     MissingFile { path: String, expected: String },
     /// A synced file's content differs from `expected`, the rendered one.
-    ChangedFile { path: String, expected: String },
+    ChangedFile {
+        path: String,
+        expected: String,
+        /// Whether the repo's baseline file can add to it.
+        takes_additions: bool,
+    },
     /// A retired file exists.
     RetiredFile {
         path: String,
@@ -98,6 +103,18 @@ impl Drift {
     pub fn replaced_by(&self) -> Option<&str> {
         match self {
             Drift::RetiredFile { replaced_by, .. } => replaced_by.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// The path of a changed file that the repo can add to, if it is one.
+    pub fn path_taking_additions(&self) -> Option<&str> {
+        match self {
+            Drift::ChangedFile {
+                path,
+                takes_additions: true,
+                ..
+            } => Some(path),
             _ => None,
         }
     }
@@ -147,9 +164,11 @@ pub fn detect(
             let expected = file.content.clone();
             match actual.files.get(&file.path) {
                 None => Some(Drift::MissingFile { path, expected }),
-                Some(content) if differs(file, content) => {
-                    Some(Drift::ChangedFile { path, expected })
-                }
+                Some(content) if differs(file, content) => Some(Drift::ChangedFile {
+                    path,
+                    expected,
+                    takes_additions: file.takes_additions,
+                }),
                 Some(_) => None,
             }
         })

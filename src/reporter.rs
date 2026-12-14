@@ -252,13 +252,50 @@ impl BundlePr {
              ## Comply\n\
              \n\
              Merge this PR.\n\
+             {keep_additions}\
              {diverge}\
              \n\
              {marker}",
             baseline_file = repo_file::PATH,
+            keep_additions = keep_additions(&self.drifts),
             diverge = diverge(&exceptions),
         )
     }
+}
+
+/// How to keep what the repo adds to those files of `drifts` that take
+/// additions; empty without any.
+fn keep_additions(drifts: &[Drift]) -> String {
+    let paths: Vec<&str> = drifts
+        .iter()
+        .filter_map(Drift::path_taking_additions)
+        .collect();
+    if paths.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\
+         ## Keep additions\n\
+         \n\
+         If this PR drops something this repo added to `{files}`, put it back into \
+         the file and add it to `{baseline_file}`, both in this PR before merging. \
+         Extend its `additions:` key or the file's entry there if it already has \
+         one, and leave out an entry you don't need:\n\
+         \n\
+         ```yaml\n\
+         {snippet}\
+         ```\n\
+         \n\
+         Indent the text's first line like the placeholder and shift its other \
+         lines as far.\n\
+         \n\
+         The rest of the file then stays in sync. The check has a fixed place for \
+         the text in the file: if it is elsewhere, the next check opens a PR that \
+         moves it.\n",
+        files = paths.join("` or `"),
+        baseline_file = repo_file::PATH,
+        snippet = repo_file::additions_snippet(&paths),
+    )
 }
 
 /// How to keep the files of `exceptions` as they are; empty without any.
@@ -383,6 +420,7 @@ impl FilePr {
              ## Comply\n\
              \n\
              Merge this PR.\n\
+             {keep_additions}\
              \n\
              ## Diverge\n\
              \n\
@@ -396,6 +434,7 @@ impl FilePr {
              \n\
              {marker}",
             ids = ids.join(", "),
+            keep_additions = keep_additions(slice::from_ref(&self.drift)),
             baseline_file = repo_file::PATH,
             snippet = repo_file::exceptions_snippet(&[(excepted, None)]),
         )
@@ -431,7 +470,7 @@ impl fmt::Display for FilePr {
 /// The path and content to write to resolve a file drift, if it writes.
 fn file_write(drift: &Drift) -> Option<(String, String)> {
     match drift {
-        Drift::MissingFile { path, expected } | Drift::ChangedFile { path, expected } => {
+        Drift::MissingFile { path, expected } | Drift::ChangedFile { path, expected, .. } => {
             Some((path.clone(), expected.clone()))
         }
         Drift::RetiredFile { .. } => None,

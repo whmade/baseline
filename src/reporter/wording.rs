@@ -9,6 +9,7 @@ use super::{BUNDLE_PR_TITLE, BundlePr, FilePr, OpenPr, file_prs};
 use crate::check_id::CheckId;
 use crate::drift::{self, Drift};
 use crate::marker::Marker;
+use crate::repo_file;
 
 /// New text for an open PR whose drift changed.
 pub struct Rewording {
@@ -73,11 +74,13 @@ fn reword(pr: &OpenPr, drifts: &[Drift], drifted: &[CheckId]) -> Option<Rewordin
 
 /// The new body of the bundle PR `pr`, opened for the files `covered`, if it
 /// has one: without those that are no drift anymore. The kind of drift each
-/// file had is read back from the list in its body.
+/// file had, and whether it took additions, is read back from its body.
 fn bundle_body(pr: &OpenPr, drifts: &[Drift], covered: Vec<CheckId>) -> Option<String> {
     let body = pr.pull_request.body.replace("\r\n", "\n");
     let listed = |id: &CheckId| {
-        let mut kinds = kinds(id.path()?).into_iter();
+        let path = id.path()?;
+        let took_additions = body.contains(&repo_file::additions_entry(path));
+        let mut kinds = kinds(path, took_additions).into_iter();
         kinds.find(|drift| body.contains(&format!("\n- {drift}\n")))
     };
     let settled = |id: &CheckId| id.path().is_some_and(|path| pr.settled.contains_key(path));
@@ -113,10 +116,13 @@ fn written_for(covered: &[CheckId]) -> Vec<FilePr> {
         drift,
         replacement: None,
     };
-    let mut prs: Vec<FilePr> = paths.iter().copied().flat_map(kinds).map(single).collect();
+    // A file may take additions now, but not when the PR was opened, or the reverse.
+    let either = |path: &&str| [true, false].map(|takes| kinds(path, takes));
+    let drifts = paths.iter().flat_map(either).flatten();
+    let mut prs: Vec<FilePr> = drifts.map(single).collect();
     for old in &paths {
         for new in paths.iter().filter(|new| *new != old) {
-            let [missing, _, _] = kinds(new);
+            let [missing, _, _] = kinds(new, false);
             prs.push(FilePr {
                 drift: Drift::RetiredFile {
                     path: old.to_string(),
@@ -131,7 +137,7 @@ fn written_for(covered: &[CheckId]) -> Vec<FilePr> {
 
 /// Each kind of drift the file at `path` can have: missing, changed, retired.
 /// Without its content, which no title or body shows.
-fn kinds(path: &str) -> [Drift; 3] {
+fn kinds(path: &str, takes_additions: bool) -> [Drift; 3] {
     let (path, expected) = (path.to_string(), String::new());
     [
         Drift::MissingFile {
@@ -141,6 +147,7 @@ fn kinds(path: &str) -> [Drift; 3] {
         Drift::ChangedFile {
             path: path.clone(),
             expected,
+            takes_additions,
         },
         Drift::RetiredFile {
             path,

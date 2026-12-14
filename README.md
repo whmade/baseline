@@ -382,9 +382,10 @@ and a blank line, the bug report at the end of its "Versions" list. The text goe
 invalid.
 
 An addition is in `.github/baseline.yml` and in the synced file. Change the two in one PR, or only
-`.github/baseline.yml` and let the check's PR bring the synced file along. If the text is elsewhere
-in the synced file, the next check opens a PR that moves it. An exception for the whole file stays
-the last resort: the repo then misses every later change to it.
+`.github/baseline.yml` and let the check's PR bring the synced file along. Every PR of the check
+that changes one of these files has the entry ready to paste. If the text is elsewhere in the
+synced file, the next check opens a PR that moves it. An exception for the whole file stays the
+last resort: the repo then misses every later change to it.
 
 ## This repo's CI
 

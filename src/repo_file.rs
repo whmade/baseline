@@ -134,6 +134,10 @@ const BASE_LAYER: &str = "base";
 /// replace.
 const REASON_PLACEHOLDER: &str = "<why this repo differs>";
 
+/// The text in the additions snippets of reports, for the maintainer to
+/// replace.
+const ADDITION_PLACEHOLDER: &str = "<what this repo adds>";
+
 /// Reads a baseline file; `Err` says what makes it invalid.
 pub fn parse(text: &str) -> Result<RepoBaselineFile, String> {
     serde_norway::from_str(text).map_err(|error| format!("unreadable: {error}"))
@@ -293,7 +297,15 @@ impl RepoBaselineFile {
                  path, move to a release where it does, or remove it from `additions`"
             )
         };
-        refused.map(problem).collect()
+        let mut problems: Vec<String> = refused.map(problem).collect();
+        for (path, text) in &self.additions {
+            if text.contains(ADDITION_PLACEHOLDER) {
+                problems.push(format!(
+                    "the additions to `{path}` still have the placeholder text"
+                ));
+            }
+        }
+        problems
     }
 
     /// What makes the exceptions invalid; `known` tells whether a check id is
@@ -388,6 +400,18 @@ pub fn detect_layers(has_rust_marker: bool) -> Vec<String> {
         layers.push("rust".to_string());
     }
     layers
+}
+
+/// An `additions:` block, ready to paste, with an entry per path.
+pub fn additions_snippet(paths: &[&str]) -> String {
+    let entries = paths.iter().copied().map(additions_entry);
+    format!("additions:\n{}", entries.collect::<String>())
+}
+
+/// The entry of [`additions_snippet`] for `path`, with a placeholder for the
+/// text.
+pub fn additions_entry(path: &str) -> String {
+    format!("  {path}: |\n    {ADDITION_PLACEHOLDER}\n")
 }
 
 /// An `exceptions:` block, ready to paste, with an entry per check id;
