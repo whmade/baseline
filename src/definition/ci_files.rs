@@ -1,7 +1,7 @@
 //! Renders the real definition in `layers/` and checks the files that tie a
 //! repo to the shared workflows: the callers, the news fragment config, the
-//! labels and the Dependabot config. Also checks that the release form and the
-//! workflow reading it agree.
+//! labels and the Dependabot config. Also checks that the release form, the
+//! workflow reading it, its label and the agents doc on releases agree.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -285,19 +285,34 @@ fn the_release_workflow_reads_the_release_form_of_the_maintainers_issues_only() 
     let text = baseline_file(".github/workflows/release-on-issue.yml");
     let workflow = yaml(&text);
 
+    let start_label = workflow["env"]["START_LABEL"].as_str().expect("a label");
     let expected = format!(
         "github.event.issue.user.id == {maintainer} \
          && github.event.issue.state == 'open' \
          && startsWith(github.event.issue.body, '### {}') \
-         && (github.event.action == 'opened' || github.event.assignee.login == '{}')",
-        labels[0],
-        workflow["env"]["APP_LOGIN"].as_str().expect("a login")
+         && github.event.label.name == '{start_label}'",
+        labels[0]
     );
     assert_eq!(workflow["jobs"]["read-request"]["if"], expected);
     for label in labels {
         let reads = format!("$(field \"{label}\")");
         assert!(text.contains(&reads), "no {reads}");
     }
+}
+
+#[test]
+fn the_label_that_starts_a_release_is_baselines_own_and_the_one_the_agents_doc_adds() {
+    let workflow = yaml(&baseline_file(".github/workflows/release-on-issue.yml"));
+    let start_label = workflow["env"]["START_LABEL"].as_str().expect("a label");
+
+    let labels = yaml(&baseline_file(REPO_LABELS));
+    let files = render("plain", &["base"]);
+    let doc = content(&files, "docs/agents/releases.md");
+
+    let mut own = labels.as_sequence().expect("a list of labels").iter();
+    assert!(own.any(|label| label["name"] == start_label));
+    let command = format!("--add-label {start_label}`");
+    assert!(doc.contains(&command), "no {command}");
 }
 
 #[test]

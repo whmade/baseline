@@ -1,0 +1,4 @@
+# The labels only this repo has. `labels.yml` has those of every repo.
+- name: "start-release"
+  color: "0e8a16"
+  description: "Prepares the release that this release issue asks for"

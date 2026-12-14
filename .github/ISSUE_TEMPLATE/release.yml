@@ -5,8 +5,8 @@ body:
   - type: markdown
     attributes:
       value: >-
-        Opening this issue starts nothing. The baseline App comments on it; assign
-        the App to open the PR "Version X.Y.Z" in the repo.
+        This issue starts nothing until it has the label `start-release`, which
+        opens the PR "Version X.Y.Z" in the repo.
         Only the maintainer's issues count. This issue is public, also for a private repo.
   - type: dropdown
     id: repo-to-release

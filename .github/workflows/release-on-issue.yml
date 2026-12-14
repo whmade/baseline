@@ -1,29 +1,30 @@
 name: Release on Issue
 
 # Prepares the release that an issue of the form "Release" asks for once someone
-# assigns the baseline App to it, links the version's PR on the issue and closes
-# it. Only the maintainer's open issues count. The issue lives in this repo, since one
-# in another repo can't start a workflow here without a credential there.
+# adds the label `start-release` to it, links the version's PR on the issue and
+# closes it. Only the maintainer's open issues count. The issue lives in this
+# repo, since one in another repo can't start a workflow here without a
+# credential there.
 
 on:
   issues:
-    types: [opened, assigned]
+    types: [labeled]
 
 permissions: {}
 
 env:
-  APP_LOGIN: whmade-baseline[bot]
+  START_LABEL: start-release
 
 jobs:
   read-request:
     # The id of the maintainer, whme (a login can change hands), the form's first
-    # field, and the login of the App (env isn't available here). Every other job
-    # needs this one.
+    # field, and the label (env isn't available here). Every other job needs this
+    # one.
     if: >-
       github.event.issue.user.id == 43786929
       && github.event.issue.state == 'open'
       && startsWith(github.event.issue.body, '### Repo to release')
-      && (github.event.action == 'opened' || github.event.assignee.login == 'whmade-baseline[bot]')
+      && github.event.label.name == 'start-release'
     runs-on: ubuntu-latest
     outputs:
       allowed: ${{ steps.access.outputs.allowed }}
@@ -31,9 +32,9 @@ jobs:
       branch: ${{ steps.fields.outputs.branch }}
       release-type: ${{ steps.fields.outputs.release-type }}
     steps:
-      # The triage role can assign an issue; running Prepare Release by hand
-      # needs write access.
-      - name: Check the assigner's access
+      # The triage role can add a label; running Prepare Release by hand needs
+      # write access.
+      - name: Check the sender's access
         id: access
         env:
           GH_TOKEN: ${{ github.token }}
@@ -63,34 +64,8 @@ jobs:
             echo "release-type=$(field "Release type")"
           } | tee -a "$GITHUB_OUTPUT"
 
-  # GitHub lets an App be assigned only to an issue it has commented on.
-  make-app-assignable:
-    if: github.event.action == 'opened' && needs.read-request.outputs.allowed == 'true'
-    needs: read-request
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/create-github-app-token@v3.4.0
-        id: app-token
-        with:
-          client-id: ${{ vars.BASELINE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.BASELINE_APP_PRIVATE_KEY }}
-          permission-issues: write
-      - name: Comment as the App
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          GH_REPO: ${{ github.repository }}
-          ISSUE: ${{ github.event.issue.number }}
-        run: |
-          gh issue comment "$ISSUE" --body "Nothing has started yet. To prepare this release, assign \`$APP_LOGIN\` to this issue. Until then you can still edit the values.
-
-          If the assignee menu doesn't offer it:
-
-          \`\`\`sh
-          gh api --method POST repos/$GITHUB_REPOSITORY/issues/$ISSUE/assignees -f 'assignees[]=$APP_LOGIN'
-          \`\`\`"
-
   prepare-release:
-    if: github.event.action == 'assigned' && needs.read-request.outputs.allowed == 'true'
+    if: needs.read-request.outputs.allowed == 'true'
     needs: read-request
     permissions:
       contents: read
@@ -103,17 +78,18 @@ jobs:
       BASELINE_APP_PRIVATE_KEY: ${{ secrets.BASELINE_APP_PRIVATE_KEY }}
 
   report:
-    if: always() && github.event.action == 'assigned' && needs.read-request.result != 'skipped'
+    if: always() && needs.read-request.result != 'skipped'
     needs: [read-request, prepare-release]
     runs-on: ubuntu-latest
     permissions:
       issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ISSUE: ${{ github.event.issue.number }}
     steps:
       - name: Answer on the issue
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          ISSUE: ${{ github.event.issue.number }}
           ALLOWED: ${{ needs.read-request.outputs.allowed }}
           RESULT: ${{ needs.prepare-release.result }}
           PR: ${{ needs.prepare-release.outputs.pr }}
@@ -121,14 +97,19 @@ jobs:
           repo_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY
           run_url=$repo_url/actions/runs/$GITHUB_RUN_ID
           if [[ $ALLOWED == false ]]; then
-            gh issue comment "$ISSUE" \
-              --body "The release wasn't prepared: whoever assigns \`$APP_LOGIN\` needs write access to $GITHUB_REPOSITORY. To try again, unassign it first."
+            answer="The release wasn't prepared: whoever adds the label \`$START_LABEL\` needs write access to $GITHUB_REPOSITORY."
           elif [[ $RESULT == success ]]; then
-            gh issue close "$ISSUE" --comment "Prepared: $PR
+            answer="Prepared: $PR
 
           Merging it starts the release; the [README]($repo_url#release) has the steps after that."
           else
-            gh issue comment "$ISSUE" --body "The release wasn't prepared; [the run]($run_url) says why.
+            answer="The release wasn't prepared; [the run]($run_url) says why.
 
-          To try again, edit the values if they were wrong, then unassign \`$APP_LOGIN\` and assign it again."
+          To try again, edit the values if they were wrong, then add the label \`$START_LABEL\` again."
           fi
+          gh issue comment "$ISSUE" --body "$answer"
+          [[ $RESULT != success ]] || gh issue close "$ISSUE"
+      # Only adding a label starts a run, so the next try needs it gone.
+      - name: Remove the label
+        if: always()
+        run: gh issue edit "$ISSUE" --remove-label "$START_LABEL"
