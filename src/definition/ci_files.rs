@@ -312,6 +312,7 @@ fn the_release_workflow_reads_the_release_form_of_the_maintainers_issues_only() 
 fn the_issue_prepare_release_names_in_its_pr_is_the_one_read_from_it() {
     let prepare = baseline_file(".github/workflows/prepare-release.yml");
     let port = baseline_file(".github/workflows/reusable-port-release.yml");
+    let progress = baseline_file(".github/workflows/release-progress.yml");
 
     let (_, sentence) = prepare
         .split_once("requested=${ISSUE:+ ")
@@ -320,11 +321,35 @@ fn the_issue_prepare_release_names_in_its_pr_is_the_one_read_from_it() {
         .split_once("$GITHUB_REPOSITORY#$ISSUE")
         .expect("an issue");
     let reads = format!("capture(\"{words}(?<issue>whmade/baseline#[0-9]+)\")");
-    for workflow in [&prepare, &port] {
+    for workflow in [&prepare, &port, &progress] {
         assert!(workflow.contains(&reads), "no {reads}");
     }
     assert!(prepare.contains("release_branch=release-$version"));
     assert!(port.contains("--head \"release-$VERSION\""));
+    assert!(progress.contains("test(\"^release-[0-9]+[.][0-9]+[.][0-9]+$\")"));
+}
+
+#[test]
+fn the_release_progress_follows_the_job_that_drafts_baselines_releases() {
+    let text = baseline_file(".github/workflows/release-progress.yml");
+    let release = yaml(&baseline_file(".github/workflows/release.yml"));
+    let called = reusable_workflow("reusable-rust-release.yml");
+
+    let followed = &yaml(&text)["on"]["workflow_run"];
+
+    assert_eq!(followed["workflows"][0], release["name"]);
+    assert_eq!(followed["branches"], release["on"]["push"]["branches"]);
+    assert_eq!(
+        release["jobs"]["release"]["uses"],
+        "./.github/workflows/reusable-rust-release.yml"
+    );
+    let drafts = called["jobs"]["release"]["steps"]
+        .as_sequence()
+        .expect("steps")
+        .iter()
+        .any(|step| step["name"] == "Draft the release");
+    assert!(drafts, "the job \"release\" drafts the release");
+    assert!(text.contains("select(.name == \"release / release\")"));
 }
 
 #[test]

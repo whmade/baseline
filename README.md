@@ -28,7 +28,8 @@ This repo holds:
 - the workflows that run both on a schedule, as a GitHub App;
 - `prepare-release.yml`, which prepares a release of any Rust repo as the same App, and
   `release-on-issue.yml`, which runs it when an issue of the release form gets the label
-  `start-release`.
+  `start-release`;
+- `release-progress.yml`, which comments on that issue how a release of this repo goes on.
 
 `docs/spec.md` is the full specification.
 
@@ -202,7 +203,9 @@ under [Releases of Rust repos](docs/spec.md#releases-of-rust-repos).
    releases the version in its `Cargo.toml` as is. The run's log is public, also for a
    private repo.
 2. **Merge the PR.** It sets the version and turns the news fragments into the version's
-   `CHANGELOG.md` section. Merging it starts the release.
+   `CHANGELOG.md` section. Merging it starts the release. For a release of baseline, the issue
+   gets a link to the run, and one to the draft once the run is done. For any other repo, look at
+   its Actions tab.
 3. **Publish the draft.** `release.yml` builds the repo's targets and drafts the release `vX.Y.Z`
    with an archive and its `.sha256` per target, and the changelog section as notes. Review it
    on the Releases page and publish it. For a patch of an older minor version, untick "Set as
@@ -321,8 +324,8 @@ syncs, and `.github/baseline.yml` declares one ignore exception for each of the 
 
 PRs don't cover these; a change to them is first tried after it is merged:
 
-- preparing, drafting and porting a release, by the next release: a PR that changes the release
-  workflow only builds the archives;
+- preparing, drafting and porting a release and the comments on its issue, by the next release: a
+  PR that changes the release workflow only builds the archives;
 - the sticky PR comment, by the next PR: `post-pr-comment.yml` always runs as it is on `main`;
 - the label sync, by the next change to a [label file](#labels) on `main` or a manual run;
 - the Rust checks and the release's builds on ARM, macOS and Windows runners, by the repos
