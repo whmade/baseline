@@ -1,5 +1,6 @@
 //! Repo baseline file: the `.github/baseline.yml` declaring the release a
-//! repo follows, its layers, Rust targets, cargo flags, archives and exceptions.
+//! repo follows, its layers, Rust targets, cargo flags, archives, release notes
+//! and exceptions.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -51,6 +52,10 @@ pub struct RepoBaselineFile {
     pub cargo_flags: Option<CargoFlags>,
     #[expect(dead_code, reason = "like `targets`")]
     pub archive: Option<Archive>,
+    /// The path of the template for the notes of a release.
+    #[expect(dead_code, reason = "like `targets`")]
+    #[serde(default, rename = "release-notes", deserialize_with = "release_notes")]
+    pub release_notes: Option<String>,
     #[serde(default)]
     pub exceptions: Vec<Exception>,
 }
@@ -200,7 +205,7 @@ fn archive_files<'de, D: Deserializer<'de>>(
     let files: Option<Vec<String>> = Option::deserialize(deserializer)?;
     let mut names = HashSet::new();
     for path in files.iter().flatten() {
-        if path.is_empty() || path.contains(char::is_control) {
+        if unusable_path(path) {
             return Err(de::Error::custom(
                 "`archive.files` has a path that is empty or has control characters",
             ));
@@ -213,6 +218,21 @@ fn archive_files<'de, D: Deserializer<'de>>(
         }
     }
     Ok(files)
+}
+
+fn release_notes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    let path: Option<String> = Option::deserialize(deserializer)?;
+    if path.as_deref().is_some_and(unusable_path) {
+        return Err(de::Error::custom(
+            "`release-notes` is empty or has control characters",
+        ));
+    }
+    Ok(path)
+}
+
+/// The release workflow rejects the same paths.
+fn unusable_path(path: &str) -> bool {
+    path.is_empty() || path.contains(char::is_control)
 }
 
 impl RepoBaselineFile {

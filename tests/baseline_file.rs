@@ -216,6 +216,27 @@ fn an_archive_the_release_cannot_build_gets_an_issue_naming_the_problem() {
 }
 
 #[test]
+fn a_repo_may_name_a_template_for_its_release_notes() {
+    let text = "release: v1.0.0\nlayers: [base, rust]\nrelease-notes: templates/notes.md\n";
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("app", text));
+
+    let out = license_and_wiki().check(&mut org, &["--dry-run"]);
+
+    let valid = row("base, rust", 3, 3, 0);
+    assert_eq!(summary_row(&out, "app"), Some(valid), "{out}");
+}
+
+#[test]
+fn release_notes_without_a_usable_path_get_an_issue() {
+    for path in ["''", r#""a\nb""#] {
+        let body = invalid_file_issue(&format!("layers: [base, rust]\nrelease-notes: {path}\n"));
+
+        let problem = "`release-notes` is empty or has control characters";
+        assert!(body.contains(problem), "{path}: {body}");
+    }
+}
+
+#[test]
 fn an_exception_expecting_a_value_the_setting_cannot_have_gets_an_issue() {
     let body = invalid_file_issue(
         "release: v1.0.0\nlayers: [base]\n\

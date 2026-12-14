@@ -207,7 +207,7 @@ under [Releases of Rust repos](docs/spec.md#releases-of-rust-repos).
    gets a link to the run, and one to the draft once the run is done. For any other repo, look at
    its Actions tab.
 3. **Publish the draft.** `release.yml` builds the repo's targets and drafts the release `vX.Y.Z`
-   with an archive and its `.sha256` per target, and the changelog section as notes. Review it
+   with an archive and its `.sha256` per target, and its [release notes](#release-notes). Review it
    on the Releases page and publish it. For a patch of an older minor version, untick "Set as
    the latest release"; in baseline the check would otherwise give new repos that patch.
 4. **Merge the port.** Publishing starts `port-release.yml`, which opens a second PR "Version
@@ -290,6 +290,19 @@ archive:
 two only letters, digits, `.`, `_` and `-`. The files are paths from the repo root and lie next to
 the binary in the archive, without their directories. Missing files and equal names fail the build.
 
+### Release notes
+
+The notes of a release are the version's `CHANGELOG.md` section, unless `.github/baseline.yml` names
+a template for them by its path from the repo root:
+
+```yaml
+release-notes: templates/release_template.md
+```
+
+In the template, `{{VERSION}}` stands for the version without the `v` and `{{CHANGELOG}}` for that
+section. A PR that changes `.github/baseline.yml` fails if the template doesn't exist, but none
+fills it in. If a later PR moves or deletes the template, only the next release fails.
+
 ### Verify an archive
 
 To verify a downloaded archive (only public repos have the attestation):
@@ -359,7 +372,8 @@ PRs don't cover these; a change to them is first tried after it is merged:
   PR that changes the release workflow only builds the archives;
 - the sticky PR comment, by the next PR: `post-pr-comment.yml` always runs as it is on `main`;
 - the label sync, by the next change to a [label file](#labels) on `main` or a manual run;
-- an [archive](#archives) name and files that a repo sets, by the repos that do: this one doesn't;
+- an [archive](#archives) name, added files and a [release notes](#release-notes) template, by the
+  repos that set them: this one sets none;
 - the Rust checks and the release's builds on ARM, macOS and Windows runners, by the repos
   that list such [targets](#targets): this repo builds for x86_64 Linux only;
 - the flags of the Rust checks, by the repos that add [cargo flags](#cargo-flags): this repo adds

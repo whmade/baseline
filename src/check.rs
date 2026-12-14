@@ -144,6 +144,7 @@ fn check_repo(
                 targets: None,
                 cargo_flags: None,
                 archive: None,
+                release_notes: None,
                 exceptions: Vec::new(),
             };
             (RepoStatus::New, file)
