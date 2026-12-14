@@ -267,6 +267,7 @@ fn baseline_file(
                 targets: None,
                 cargo_flags: None,
                 archive: None,
+                release_notes: None,
                 exceptions: Vec::new(),
             }
         }

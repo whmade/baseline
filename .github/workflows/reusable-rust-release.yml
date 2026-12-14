@@ -20,15 +20,11 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       targets: ${{ steps.targets.outputs.targets }}
-      archive-name: ${{ steps.archive.outputs.archive-name }}
-      archive-files: ${{ steps.archive.outputs.archive-files }}
+      archive-name: ${{ steps.keys.outputs.archive-name }}
+      archive-files: ${{ steps.keys.outputs.archive-files }}
+      release-notes: ${{ steps.keys.outputs.release-notes }}
     steps:
       - uses: actions/checkout@v7.0.1
-        with:
-          sparse-checkout: |
-            .github/baseline.yml
-            Cargo.toml
-          sparse-checkout-cone-mode: false
       - name: Read the version
         id: version
         run: |
@@ -44,28 +40,40 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: $/.github/actions/rust-targets
         id: targets
-      - name: Read `archive` in the baseline file
-        id: archive
+      - name: Read `archive` and `release-notes` in the baseline file
+        id: keys
         run: |
           file=.github/baseline.yml
           [[ -f $file ]] || file=/dev/null
           config=$(yq --output-format json '.' "$file")
-          # `Archive` in src/repo_file.rs has the same rules, for the check.
+          # src/repo_file.rs has the same rules, for the check.
           # The files are separated by tabs, for the build's bash 3.2 on macOS.
           outputs=$(jq --raw-output '
-            .archive // {}
+            def usable(key): if test("^$|\\p{Cc}")
+              then error("unsupported path in `\(key)`: \(tojson)") else . end;
+            (."release-notes" | if . == null then "" else usable("release-notes") end) as $notes
+            | .archive // {}
             | if keys - ["files", "name"] != [] then error("unknown key in `archive`") else . end
             | (.name | if . == null then ""
                 elif contains("{{TARGET}}") | not then error("`archive.name` lacks `{{TARGET}}`")
                 elif gsub("\\{\\{(VERSION|TARGET)\\}\\}"; "-") | test("[^A-Za-z0-9._-]")
                 then error("`archive.name` has characters a release asset can\u0027t have: \(.)")
                 else . end) as $name
-            | (.files // [] | map(
-                if test("^$|\\p{Cc}") then error("unsupported path in `archive.files`: \(tojson)")
-                else . end)) as $files
-            | "archive-name=\($name)", "archive-files=\($files | join("\t"))"
+            | (.files // [] | map(usable("archive.files"))) as $files
+            | "archive-name=\($name)", "archive-files=\($files | join("\t"))",
+              "release-notes=\($notes)"
           ' <<< "$config")
           echo "$outputs" | tee -a "$GITHUB_OUTPUT"
+      # Not in the job that fills the template in: that one doesn't run on PRs.
+      - name: Check that the release notes template exists
+        if: steps.keys.outputs.release-notes != ''
+        env:
+          TEMPLATE: ${{ steps.keys.outputs.release-notes }}
+        run: |
+          if [[ ! -f ./$TEMPLATE ]]; then
+            echo "::error::The template $TEMPLATE for the release notes doesn't exist."
+            exit 1
+          fi
 
   find-unreleased-version:
     if: github.event_name == 'push'
@@ -186,18 +194,27 @@ jobs:
       TAG: v${{ needs.config.outputs.version }}
     steps:
       - uses: actions/checkout@v7.0.1
-        with:
-          sparse-checkout: CHANGELOG.md
-          sparse-checkout-cone-mode: false
-      - name: Extract the release notes
+      - name: Write the release notes
+        env:
+          TEMPLATE: ${{ needs.config.outputs.release-notes }}
         run: |
+          # Outside the checkout: the template itself may be a `notes.md`.
+          notes=$RUNNER_TEMP/notes.md
           awk -v version="$VERSION" '
             /^## / { if (found) exit; found = ($2 == version); next }
             found
-          ' CHANGELOG.md > notes.md
-          if ! grep -q '[^[:space:]]' notes.md; then
+          ' CHANGELOG.md > "$notes"
+          if ! grep -q '[^[:space:]]' "$notes"; then
             echo "::error::CHANGELOG.md has no section for $VERSION."
             exit 1
+          fi
+          if [[ -n $TEMPLATE ]]; then
+            text=$(< "./$TEMPLATE")
+            # The version first: the changelog may name a placeholder.
+            text=${text//'{{VERSION}}'/"$VERSION"}
+            # Without the inner quotes, an `&` in the changelog would be the match.
+            text=${text//'{{CHANGELOG}}'/"$(< "$notes")"}
+            printf '%s\n' "$text" > "$notes"
           fi
       - uses: actions/download-artifact@v8
         with:
@@ -216,4 +233,4 @@ jobs:
           fi
           gh release create "$TAG" dist/* \
             --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
-            --title "$TAG" --notes-file notes.md
+            --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
