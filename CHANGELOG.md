@@ -2,6 +2,32 @@
 
 <!-- changelogging: start -->
 
+## 1.2.0 (2026-12-14)
+
+### Features
+
+- Added `additions` to `.github/baseline.yml`: what a repo adds to
+  `.github/dependabot.yml` and `.github/ISSUE_TEMPLATE/bug_report.md`, which stay
+  in sync otherwise. An exception for the whole file is no longer needed for that.
+  The check's PRs for these files say how to add to them.
+
+- Added `archive` to `.github/baseline.yml`: the name of a release's archives,
+  for example with the version in it, and files to pack next to the binary.
+
+- Added `cargo-flags` to `.github/baseline.yml`: the flags a repo adds to
+  `cargo fmt`, `cargo clippy` and `cargo test` in the Rust checks, none by default.
+  On Windows, clippy and the tests now run in bash instead of PowerShell in every
+  repo, so they find the tools of Git Bash first in `PATH`.
+
+- Added `release-notes` to `.github/baseline.yml`: a template for the notes of a
+  release, with placeholders for the version and its changelog section.
+
+- Added a section to the check's PRs that lists the required checks they rename,
+  with the rulesets that require them and the commands to run, or changes to make
+  by hand, right before merging: GitHub blocks the merge until no ruleset requires
+  the old names. PRs that are already open get it, too, and lose it once it no
+  longer applies.
+
 ## 1.1.0 (2026-12-14)
 
 ### Features
