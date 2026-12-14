@@ -1,5 +1,5 @@
 //! Repo baseline file: the `.github/baseline.yml` declaring the release a
-//! repo follows, its layers, Rust targets, cargo flags and exceptions.
+//! repo follows, its layers, Rust targets, cargo flags, archives and exceptions.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -49,6 +49,8 @@ pub struct RepoBaselineFile {
     )]
     #[serde(default, rename = "cargo-flags")]
     pub cargo_flags: Option<CargoFlags>,
+    #[expect(dead_code, reason = "like `targets`")]
+    pub archive: Option<Archive>,
     #[serde(default)]
     pub exceptions: Vec<Exception>,
 }
@@ -83,6 +85,17 @@ pub struct CargoFlags {
     clippy: Vec<String>,
     #[serde(default)]
     test: Vec<String>,
+}
+
+/// `archive:`; `reusable-rust-release.yml` has the same rules and the defaults.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "parsed only to validate it")]
+pub struct Archive {
+    #[serde(default, deserialize_with = "archive_name")]
+    name: Option<String>,
+    #[serde(default, deserialize_with = "archive_files")]
+    files: Option<Vec<String>>,
 }
 
 /// An entry of `exceptions:`: the repo diverges from the baseline on the
@@ -157,6 +170,49 @@ fn some_targets<'de, D: Deserializer<'de>>(
         ));
     }
     Ok(targets)
+}
+
+/// Rejects characters GitHub replaces on upload: the `.sha256` would keep the old name.
+fn archive_name<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    let name: Option<String> = Option::deserialize(deserializer)?;
+    let Some(text) = &name else { return Ok(None) };
+    if !text.contains("{{TARGET}}") {
+        return Err(de::Error::custom(
+            "`archive.name` lacks `{{TARGET}}`, so all archives would have the same name",
+        ));
+    }
+    // "-" instead of nothing, which could join the rest to a placeholder.
+    let filled = text.replace("{{VERSION}}", "-");
+    let filled = filled.replace("{{TARGET}}", "-");
+    if filled.contains(|c: char| !c.is_ascii_alphanumeric() && !"._-".contains(c)) {
+        return Err(de::Error::custom(
+            "`archive.name` may hold only letters, digits, `.`, `_` and `-` \
+             besides `{{VERSION}}` and `{{TARGET}}`",
+        ));
+    }
+    Ok(name)
+}
+
+/// Rejects control characters since the workflow separates paths with tabs.
+fn archive_files<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    let files: Option<Vec<String>> = Option::deserialize(deserializer)?;
+    let mut names = HashSet::new();
+    for path in files.iter().flatten() {
+        if path.is_empty() || path.contains(char::is_control) {
+            return Err(de::Error::custom(
+                "`archive.files` has a path that is empty or has control characters",
+            ));
+        }
+        let name = path.rsplit('/').next().unwrap_or(path);
+        if !names.insert(name) {
+            return Err(de::Error::custom(format!(
+                "`archive.files` has two files named `{name}`"
+            )));
+        }
+    }
+    Ok(files)
 }
 
 impl RepoBaselineFile {

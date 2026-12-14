@@ -169,7 +169,7 @@ A new repo needs nothing but a README. On the next run (or right away, if I trig
 
 ### Per repo baseline file
 
-Each repo has one baseline file (in the repo's `.github` directory) declaring the `baseline` release it follows, its layers, the Rust targets it builds for, the flags it adds to the Rust checks and its exceptions. The shape agreed during design:
+Each repo has one baseline file (in the repo's `.github` directory) declaring the `baseline` release it follows, its layers, the Rust targets it builds for, the flags it adds to the Rust checks, its archives and its exceptions. The shape agreed during design:
 
 ```yaml
 release: v0.1.0
@@ -179,6 +179,9 @@ cargo-flags:
   fmt: [--, --config, max_width=120]
   clippy: [--all-features]
   test: [--all-features]
+archive:
+  name: git-foo-v{{VERSION}}-{{TARGET}}
+  files: [README.md, LICENSE]
 exceptions:
   - check: file:LICENSE
     reason: MIT, matching the Claude plugin ecosystem
@@ -190,6 +193,7 @@ exceptions:
 - `release` is the only place that names the release a repo follows: the check renders the callers' pins from it. The bundle PR writes the latest one. Only `baseline` itself names none, since its callers call its own workflows by local path.
 - `targets` lists the Rust targets the repo builds for: x86_64 and aarch64, each for Linux (musl), macOS and Windows. Without it, a repo builds for `x86_64-unknown-linux-musl` only. The reusable Rust workflows read it from the commit they run on, so a change takes effect in the PR that makes it, and the callers stay the same in every repo. The check only validates it.
 - `cargo-flags` lists the flags the repo adds to `cargo fmt`, `cargo clippy` and `cargo test` in the Rust checks, each optional. They go after the command's own flags, for clippy before `-- -D warnings`, and each item stays one argument. They are per repo because no flag fits all: `--all-features` breaks a repo whose features exclude each other. Like `targets`, the reusable workflow reads them from the commit it runs on, and the check only validates them.
+- `archive` sets the name of a release's archives, without the extension, and the files next to the binary. Each key is optional; without both, an archive is `<binary>-<target>` and holds only the binary. The release workflow reads them like `targets`, and the check only validates them. The name must have `{{TARGET}}`, since the archives of all targets end up in one directory, and no character GitHub replaces in the name of a release asset, or the `.sha256` would name a file that doesn't exist. No two files may have the same name, since they lie next to each other. PR builds and manual runs use the name too, so every build needs a version in `Cargo.toml`.
 - `reason` is mandatory.
 - Without `expected`, the item is ignored.
 - With `expected`, the item is compared against that value instead of the baseline's. `expected` applies to settings; files and updates (`release:vX.Y.Z`) take ignore exceptions only.
@@ -313,7 +317,7 @@ exceptions:
 - One Rust binary, `baseline`, with subcommands `check` (optional repo filter, dry run flag, a flag for the updates alone) and `automerge`, and for both a flag that hides private repos. Locally it uses the maintainer's `gh` login; in CI it uses an App installation token, given as `GH_TOKEN`, which wins whenever it is set and not empty.
 - Modules:
   - **Baseline definition:** loads layers, file kinds, file groups, retired files, settings and the ruleset, and renders files for a given repo.
-  - **Repo baseline file:** parses and validates the release, layers, targets, cargo flags and exceptions.
+  - **Repo baseline file:** parses and validates the release, layers, targets, cargo flags, archives and exceptions.
   - **Drift engine:** a pure function from the rendered baseline, the repo's actual state and its exceptions to a list of drift items with check ids.
   - **Reporter:** turns drift items plus the existing marked PRs and issues into actions (open PR, open stack, open issue, refresh PR, update its title and body, close PR, open bundle) and renders their text.
   - **Merger:** selects candidates and decides which to merge.
@@ -349,7 +353,7 @@ exceptions:
   - private repos: refused calls become warnings and open nothing;
   - opt out with no layers; archived repos skipped; dry run writes nothing;
   - merger: guards respected; merges Dependabot's PRs and the check's updates, no other PR of the check; refuses PRs with any commit not made by their author or not verified, and PRs from forks; merges only the head commit it checked; merges only with all required checks of the release the repo follows passed; verifies checks itself on private repos; never merges failing or pending PRs.
-- **Workflow YAML** has unit tests only for matching the files it relies on, such as the release form. It is otherwise covered by `baseline` running its own workflows in its CI, plus actionlint. No PR exercises a change to the sticky PR comment and label sync, which run only once it is on `main`, or to prepare release, the release issue, the release's draft step, the comments on its progress and the release port, which only a real release runs. `baseline` builds for x86_64 Linux only, so none exercises the Rust checks and the release's builds on ARM, macOS and Windows runners either, and it adds no `cargo-flags`, so none exercises the Rust checks with flags.
+- **Workflow YAML** has unit tests only for matching the files it relies on, such as the release form. It is otherwise covered by `baseline` running its own workflows in its CI, plus actionlint. No PR exercises a change to the sticky PR comment and label sync, which run only once it is on `main`, or to prepare release, the release issue, the release's draft step, the comments on its progress and the release port, which only a real release runs. `baseline` builds for x86_64 Linux only, so none exercises the Rust checks and the release's builds on ARM, macOS and Windows runners either, and it adds no `cargo-flags`, so none exercises the Rust checks with flags. Nor does one build archives with a name or files a repo sets in `archive`, since `baseline` sets none.
 - **Prior art:** cssh-rs `xtask`, which keeps side effects behind traits and tests them against one mock "plus fakes that give it state". This spec leans fully on the stateful fake.
 
 ## Out of Scope

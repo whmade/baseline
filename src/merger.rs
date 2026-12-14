@@ -266,6 +266,7 @@ fn baseline_file(
                 layers: repo_file::detect_layers(has_rust_marker),
                 targets: None,
                 cargo_flags: None,
+                archive: None,
                 exceptions: Vec::new(),
             }
         }
