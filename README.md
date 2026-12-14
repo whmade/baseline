@@ -178,9 +178,10 @@ under [Releases of Rust repos](docs/spec.md#releases-of-rust-repos).
    `X.Y-maintenance` for a patch.
 
    The issue starts nothing until it has the label `start-release`, as a comment on it says:
-   adding it, also while opening the issue, prepares the release. The issue then gets a link to
-   the PR, or to the run that failed. The workflow removes the label either way; to try again, add
-   it again. The issue stays open until the port is merged (step 4).
+   adding it, also while opening the issue, moves the issue to "In progress" and prepares the
+   release. The issue then gets a link to the PR, or to the run that failed. The workflow removes
+   the label either way; to try again, add it again. The issue stays open until the port is merged
+   (step 4).
    Only open release issues of the maintainer (`whme`) count: the workflow ignores the label on
    anyone else's. Whoever adds it needs write access to whmade/baseline. The issue is public.
 
