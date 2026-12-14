@@ -294,10 +294,35 @@ fn the_release_workflow_reads_the_release_form_of_the_maintainers_issues_only() 
         labels[0]
     );
     assert_eq!(workflow["jobs"]["read-request"]["if"], expected);
+    let expected = format!(
+        "github.event.action == 'opened' \
+         && github.event.issue.user.id == {maintainer} \
+         && startsWith(github.event.issue.body, '### {}') \
+         && !contains(github.event.issue.labels.*.name, '{start_label}')",
+        labels[0]
+    );
+    assert_eq!(workflow["jobs"]["explain-start"]["if"], expected);
     for label in labels {
         let reads = format!("$(field \"{label}\")");
         assert!(text.contains(&reads), "no {reads}");
     }
+}
+
+#[test]
+fn the_release_port_finds_the_issue_in_the_pr_prepare_release_opens() {
+    let prepare = baseline_file(".github/workflows/prepare-release.yml");
+    let port = baseline_file(".github/workflows/reusable-port-release.yml");
+
+    let (_, sentence) = prepare
+        .split_once("requested=${ISSUE:+ ")
+        .expect("a sentence");
+    let (words, _) = sentence
+        .split_once("$GITHUB_REPOSITORY#$ISSUE")
+        .expect("an issue");
+    let reads = format!("capture(\"{words}(?<issue>whmade/baseline#[0-9]+)\")");
+    assert!(port.contains(&reads), "no {reads}");
+    assert!(prepare.contains("release_branch=release-$version"));
+    assert!(port.contains("--head \"release-$VERSION\""));
 }
 
 #[test]
