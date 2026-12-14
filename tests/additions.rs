@@ -117,3 +117,90 @@ fn additions_for_a_path_that_takes_none_make_the_baseline_file_invalid() {
         assert!(issue.body.contains(&problem), "{}", issue.body);
     }
 }
+
+/// How a PR that rewrites `files` says to keep what the repo adds to them.
+fn hint(files: &str, entries: &str) -> String {
+    format!(
+        "\n## Keep additions\n\n\
+         If this PR drops something this repo added to {files}, put it back into \
+         the file and add it to `.github/baseline.yml`, both in this PR before \
+         merging. Extend its `additions:` key or the file's entry there if it \
+         already has one, and leave out an entry you don't need:\n\n\
+         ```yaml\nadditions:\n{entries}```\n\n\
+         Indent the text's first line like the placeholder and shift its other \
+         lines as far.\n\n\
+         The rest of the file then stays in sync. The check has a fixed place for \
+         the text in the file: if it is elsewhere, the next check opens a PR that \
+         moves it.\n\n\
+         ## Diverge\n\n\
+         To keep "
+    )
+}
+
+const LIST_ENTRY: &str = "  list.yml: |\n    <what this repo adds>\n";
+const THEIRS: &str = "list:\n  - ours\n  - theirs\n";
+
+#[test]
+fn a_file_pr_says_how_to_keep_additions_only_if_the_file_takes_them() {
+    let repo = repo("").with_file("list.yml", THEIRS);
+    let mut org = org_with("v1.0.0", repo.with_file("plain.yml", "theirs\n"));
+
+    let out = definition("ours").check(&mut org, &[]);
+
+    let [list, plain] = org.pull_requests("app")[..] else {
+        panic!("{out}")
+    };
+    let expected = hint("`list.yml`", LIST_ENTRY);
+    assert!(list.body.contains(&expected), "{}", list.body);
+    assert!(!plain.body.contains("additions"), "{}", plain.body);
+}
+
+#[test]
+fn the_bundle_pr_says_how_to_keep_additions_to_the_files_it_rewrites() {
+    let caller = format!("{CALLER}main\n");
+    let repo = FakeRepo::new("app").with_file("ci.yml", &caller);
+    let mut org = org_with("v1.0.0", repo.with_file("list.yml", THEIRS));
+    let mut lacking = org_with("v1.0.0", FakeRepo::new("app"));
+
+    definition("ours").check(&mut org, &[]);
+    definition("ours").check(&mut lacking, &[]);
+
+    let entries = format!("  ci.yml: |\n    <what this repo adds>\n{LIST_ENTRY}");
+    let body = &org.pull_requests("app")[0].body;
+    let expected = hint("`ci.yml` or `list.yml`", &entries);
+    assert!(body.contains(&expected), "{body}");
+    let body = &lacking.pull_requests("app")[0].body;
+    assert!(!body.contains("additions"), "{body}");
+}
+
+#[test]
+fn an_open_pr_gains_and_loses_the_hint_with_the_place_for_additions() {
+    let none = definition("ours").file("layers/base/synced/list.yml.jinja", "list:\n  - ours\n");
+    let takes = definition("ours");
+    for repo in [FakeRepo::new("app"), repo("")] {
+        let repo = repo.with_file("list.yml", THEIRS);
+        let body = |org: &FakeOrg| org.pull_requests("app")[0].body.clone();
+        let opened = |definition: &DefinitionDir| {
+            let mut org = org_with("v1.0.0", repo.clone());
+            definition.check(&mut org, &[]);
+            org
+        };
+        let mut org = opened(&none);
+
+        for definition in [&takes, &none] {
+            let out = definition.check(&mut org, &[]);
+            assert_eq!(body(&org), body(&opened(definition)), "{out}");
+        }
+        assert_ne!(body(&opened(&takes)), body(&opened(&none)));
+    }
+}
+
+#[test]
+fn an_addition_left_as_the_hints_placeholder_makes_the_baseline_file_invalid() {
+    let mut org = org_with("v1.0.0", repo(LIST_ENTRY));
+
+    let out = definition("ours").check(&mut org, &[]);
+
+    let problem = "- the additions to `list.yml` still have the placeholder text\n";
+    assert!(out.contains(problem), "{out}");
+}
