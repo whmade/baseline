@@ -143,6 +143,40 @@ fn a_repo_may_list_the_targets_it_builds_for() {
 }
 
 #[test]
+fn a_baseline_file_adding_flags_to_a_command_the_checks_do_not_run_gets_an_issue() {
+    let body =
+        invalid_file_issue("layers: [base, rust]\ncargo-flags:\n  build: [--all-features]\n");
+
+    let problem = "- unreadable: cargo-flags: unknown field `build`, \
+                   expected one of `fmt`, `clippy`, `test` at line 3 column 3\n";
+    assert!(body.contains(problem), "{body}");
+}
+
+#[test]
+fn a_baseline_file_giving_cargo_flags_as_a_text_gets_an_issue() {
+    let body = invalid_file_issue("layers: [base, rust]\ncargo-flags:\n  clippy: --all-features\n");
+
+    let problem = "- unreadable: cargo-flags.clippy: invalid type: \
+                   string \"--all-features\", expected a sequence at line 3 column 11\n";
+    assert!(body.contains(problem), "{body}");
+}
+
+#[test]
+fn a_repo_may_add_flags_to_some_of_the_cargo_commands() {
+    let text = "release: v1.0.0\nlayers: [base, rust]\n\
+                cargo-flags:\n  clippy: [--all-features]\n  test: [--, --test-threads, 1]\n";
+    let mut org = FakeOrg::new("whmade").with_repo(adopted("app", text));
+
+    let out = license_and_wiki().check(&mut org, &["--dry-run"]);
+
+    assert_eq!(
+        summary_row(&out, "app"),
+        Some(row("base, rust", 3, 3, 0)),
+        "{out}"
+    );
+}
+
+#[test]
 fn an_exception_expecting_a_value_the_setting_cannot_have_gets_an_issue() {
     let body = invalid_file_issue(
         "release: v1.0.0\nlayers: [base]\n\

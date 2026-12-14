@@ -1,7 +1,8 @@
 //! Renders the real definition in `layers/` and checks the files that tie a
 //! repo to the shared workflows: the callers, the news fragment config, the
 //! labels and the Dependabot config. Also checks that the release form, the
-//! workflow reading it, its label and the agents doc on releases agree.
+//! workflow reading it, its label and the agents doc on releases agree, and
+//! that the Rust checks add the cargo flags a baseline file may list.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -11,7 +12,7 @@ use serde_norway::Value;
 
 use super::{Definition, ExpectedFile, FileKind};
 use crate::github::{Repo, Visibility};
-use crate::reporter;
+use crate::{repo_file, reporter};
 
 /// The latest `baseline` release the files are rendered with.
 const RELEASE: &str = "v1.2.3";
@@ -405,6 +406,49 @@ fn the_news_fragment_check_accepts_the_label_of_the_checks_prs_instead_of_a_frag
     let override_label = news_check["env"]["OVERRIDE_LABEL"].as_str();
 
     assert_eq!(override_label, Some(reporter::PR_LABEL));
+}
+
+#[test]
+fn the_rust_checks_add_the_flags_of_a_baseline_file_to_each_cargo_command() {
+    let action = yaml(&baseline_file(".github/actions/cargo-flags/action.yml"));
+    let checks = reusable_workflow("reusable-rust-checks.yml");
+    let commands = [
+        ("fmt", "fmt", "${{ steps.cargo-flags.outputs.fmt }}"),
+        (
+            "clippy",
+            "clippy-and-test",
+            "${{ needs.targets.outputs.clippy-flags }} -- -D warnings",
+        ),
+        (
+            "test",
+            "clippy-and-test",
+            "${{ needs.targets.outputs.test-flags }}",
+        ),
+    ];
+
+    let outputs = action["outputs"].as_mapping().expect("outputs");
+    let outputs: Vec<&str> = outputs.keys().filter_map(Value::as_str).collect();
+    assert_eq!(outputs, commands.map(|(command, ..)| command));
+    for (command, job, flags) in commands {
+        let file = format!("layers: [base]\ncargo-flags: {{ {command}: [--verbose] }}\n");
+        assert_eq!(repo_file::parse(&file).err(), None);
+        let run = checks["jobs"][job]["steps"]
+            .as_sequence()
+            .expect("steps")
+            .iter()
+            .filter_map(|step| step["run"].as_str())
+            .find(|run| run.starts_with(&format!("cargo {command} ")))
+            .unwrap_or_else(|| panic!("no step runs cargo {command}"));
+        assert!(run.contains(flags), "{run}");
+    }
+    let shell = &checks["jobs"]["clippy-and-test"]["defaults"]["run"]["shell"];
+    assert_eq!(shell, "bash", "the flags are quoted for bash");
+    for command in ["clippy", "test"] {
+        assert_eq!(
+            checks["jobs"]["targets"]["outputs"][format!("{command}-flags")],
+            format!("${{{{ steps.cargo-flags.outputs.{command} }}}}")
+        );
+    }
 }
 
 #[test]
