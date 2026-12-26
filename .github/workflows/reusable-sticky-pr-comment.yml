@@ -50,7 +50,7 @@ jobs:
 
       - name: Post the comment
         if: steps.target.outputs.pr_number != ''
-        uses: marocchino/sticky-pull-request-comment@v4.0.0
+        uses: marocchino/sticky-pull-request-comment@v4.0.2
         with:
           number: ${{ steps.target.outputs.pr_number }}
           header: ${{ steps.target.outputs.header }}
